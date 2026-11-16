@@ -566,6 +566,7 @@
     { id: 'project', label: 'Project', icon: '\u2699', groups: ['project'], section: 'summary' },
     { id: 'geometry', label: 'Geometry', icon: '\u25A5', groups: ['geometry'], section: 'geometry' },
     { id: 'tower', label: 'Tower', icon: '\u25B3', groups: ['tower'], section: 'tower', structuralOnly: true, subtabs: true },
+    { id: 'guys', label: 'Guys', icon: '\u2571', groups: ['guys'], section: 'guys', guyedOnly: true },
     { id: 'platforms', label: 'Platforms', icon: '\u2550', groups: ['platforms'], section: 'geometry' },
     { id: 'zones', label: 'Shell zones', icon: '\u2630', groups: ['zones'], section: 'stability' },
     { id: 'loads', label: 'Loads', icon: '\u25A4', groups: ['allowances', 'dynamics'], section: 'geometry' },
@@ -874,10 +875,11 @@
         hint: 'Working stress: allowable stresses on unfactored loads, as in the reference reports. Limit state: factored loads (IS 800:2007 Table 4) against design strengths for foundation bolts, base / top / anchor plates, gussets, concrete bearing and bond, and flange joints. ' +
               'The shell stability check (IS 6533-2 cl 9.1.1), deflection, frequency and footing stability keep their own code basis in both methods.'
       });
-      S(b, 'Support type', 'support.type', [{ v: 'self', t: 'Self-supported' }, { v: 'structural', t: 'Structurally supported (lattice tower)' }], {
-        hint: 'Structurally supported: the stack is tied to a square lattice tower at the tie levels. The stack and tower are analysed as one 3D frame; the tower inputs appear under the Tower tab.',
+      S(b, 'Support type', 'support.type', [{ v: 'self', t: 'Self-supported' }, { v: 'structural', t: 'Structurally supported (lattice tower)' }, { v: 'guyed', t: 'Guyed (wire ropes to ground anchors)' }], {
+        hint: 'Structurally supported: the stack is tied to a lattice tower (square or three-leg) at the tie levels; the tower inputs appear under the Tower tab. Guyed: the stack is held by sets of wire ropes to ground anchors; the inputs appear under the Guys tab.',
         also: function (d) {
           d.support = d.support || {};
+          if (d.support.type === 'guyed') { var g0 = Engine.guyedConfig(d); d.support.guyed = Object.assign({}, d.support.guyed || {}, { levels: g0.levels.map(function (x) { return { el: x.el, radius: x.radius, dia: x.dia }; }) }); return; }
           var fresh = d.support.type === 'structural';
           d.support.tower = Object.assign(JSON.parse(JSON.stringify(Engine.defaultTower)), d.support.tower || {});
           // Switching to structurally supported: fit the tower to the stack (top platform 1.5 m below the stack top,
@@ -913,6 +915,38 @@
       N(b, 'Staircase to EL', 'geometry.staircaseToEl', 'm', 0.5);
     }
 
+    if (i.support && i.support.type === 'guyed' && (b = addGroup('guys', 'Guys'))) {
+      var gc = Engine.guyedConfig(i), gr = result.guyed, gH = i.geometry.totalHeight;
+      var setG = function (fn) { recompute(function (d) { d.support = d.support || {}; var g = d.support.guyed = d.support.guyed || {}; if (!g.levels || !g.levels.length) g.levels = gc.levels.map(function (x) { return { el: x.el, radius: x.radius, dia: x.dia }; }); fn(g); }); };
+      var gNum = function (label, unit, key, step, hint) { b.appendChild(field(label, unit, numberInput(gc[key], step, function (v) { setG(function (g) { g[key] = v; }); }))); if (hint) b.appendChild(el('p', 'hint', hint)); };
+      var gSel = function (label, key, opts, hint, num) { b.appendChild(field(label, null, select(String(gc[key]), opts, function (v) { setG(function (g) { g[key] = num ? Number(v) : v; }); }))); if (hint) b.appendChild(el('p', 'hint', hint)); };
+      b.appendChild(el('p', 'hint', 'The stack and its guys are analysed together. Each rope carries tension only and its sag is included. Wind is applied along each guy and midway between guys, with the guys cold and with the shell at its design temperature. Rules from IS 6533 (Part 2):1989 cl 7.13, 10.11.1 and 11.6.'));
+      gSel('Guys in each set', 'guysPerSet', [{ v: '3', t: '3 guys at 120\u00B0' }, { v: '4', t: '4 guys at 90\u00B0' }, { v: '6', t: '6 guys at 60\u00B0' }], 'Not less than three to a set, placed radially (cl 10.11.1).', true);
+      gNum('Plan direction of the first guy', '\u00B0', 'azimuth0', 5);
+      gSel('Stack base', 'stackBase', [{ v: 'pinned', t: 'Pinned (stack cannot stand without its guys)' }, { v: 'fixed', t: 'Fixed (base plate and bolts carry moment)' }]);
+      gc.levels.forEach(function (lv, k) {
+        var st = gr && gr.sets[k];
+        b.appendChild(field('Set ' + (k + 1) + ': level on the stack', 'm', numberInput(lv.el, 0.5, function (v) { setG(function (g) { g.levels[k].el = v; }); })));
+        b.appendChild(field('Set ' + (k + 1) + ': anchor radius', 'm', numberInput(lv.radius, 0.5, function (v) { setG(function (g) { g.levels[k].radius = v; }); })));
+        b.appendChild(field('Set ' + (k + 1) + ': rope diameter (0 = common)', 'mm', numberInput(lv.dia, 1, function (v) { setG(function (g) { g.levels[k].dia = v; }); })));
+        if (st) b.appendChild(el('p', 'hint', 'Set ' + (k + 1) + ': ' + st.angleDeg.toFixed(1) + '\u00B0 to the horizontal (limit 60\u00B0), rope ' + st.L.toFixed(2) + ' m, ' + (gH - lv.el).toFixed(1) + ' m below the outlet (3 m recommended). Erection tension ' + st.T0.toFixed(0) + ' kg, largest ' + st.Tdes.toFixed(0) + ' kg of ' + st.capacity.toFixed(0) + ' kg: ratio ' + st.ratio.toFixed(2) + ' ' + st.status + '.'));
+      });
+      var addLv = el('button', 'pill', 'Add a guy set'); addLv.style.cssText = 'cursor:pointer;background:none;color:var(--fg);margin:2px 6px 8px 0';
+      addLv.onclick = function () { setG(function (g) { var lo = g.levels.reduce(function (m, x) { return Math.min(m, x.el); }, 1e9), el2 = Math.round(lo / 2 * 2) / 2; g.levels.push({ el: el2, radius: el2, dia: 0 }); g.levels.sort(function (p, q) { return p.el - q.el; }); }); };
+      b.appendChild(addLv);
+      if (gc.levels.length > 1) { var delLv = el('button', 'pill', 'Remove the lowest set'); delLv.style.cssText = 'cursor:pointer;background:none;color:var(--fg);margin:2px 0 8px'; delLv.onclick = function () { setG(function (g) { g.levels.sort(function (p, q) { return p.el - q.el; }); g.levels.shift(); }); }; b.appendChild(delLv); }
+      gNum('Anchor level (from the stack base)', 'm', 'anchorEl', 0.1);
+      gSel('Rope', 'rope', Object.keys(Engine.ROPE_CLASSES).map(function (kk) { return { v: kk, t: Engine.ROPE_CLASSES[kk].label }; }), 'Galvanized steel wire rope to IS 2266 (cl 5.7). Area, breaking force and modulus are the nominal values of EN 1993-1-11 Annex C and Table 3.1; confirm against the rope maker\u2019s certificate.');
+      gNum('Rope diameter (common)', 'mm', 'ropeDia', 1);
+      gSel('Rope grade', 'ropeGrade', [{ v: '1570', t: '1570 N/mm\u00B2' }, { v: '1770', t: '1770 N/mm\u00B2' }, { v: '1960', t: '1960 N/mm\u00B2' }], null, true);
+      gNum('Certified minimum breaking force (0 = calculated)', 'kN', 'breakingLoadKn', 1, 'Applies to the common diameter. Calculated value: ' + Engine.ropeProps(Object.assign({}, gc, { breakingLoadKn: 0 }), 0).FminKn.toFixed(1) + ' kN.');
+      gNum('Rope modulus (0 = table value)', 'kN/mm\u00B2', 'ropeE', 5, 'Table value: ' + (Engine.ROPE_CLASSES[gc.rope] || {}).E + ' kN/mm\u00B2 (\u00B1 10), for a pre-stretched rope.');
+      gSel('Rope end termination', 'termination', Object.keys(Engine.ROPE_TERMINATIONS).map(function (kk) { return { v: kk, t: Engine.ROPE_TERMINATIONS[kk].label + ' (factor ' + Engine.ROPE_TERMINATIONS[kk].kc + ')' }; }));
+      gNum('Factor of safety on ropes and fittings', '', 'fos', 0.5, 'Minimum 3 (cl 7.13).');
+      gNum('Erection tension, % of the largest wind tension', '%', 'pretensionPct', 1, 'Between 15 and 30 % (cl 11.6). The tool finds the tension that meets this.');
+      gNum('Set erection tension per guy (0 = use the %)', 'kg', 'pretensionKg', 50);
+      gNum('Temperature when the guys are tensioned', '\u00B0C', 'erectionTemp', 5, 'The hot cases take the shell at its design temperature (Materials). The stack grows and tightens the ropes (cl 7.13.1).');
+    }
     if (i.support && i.support.type === 'structural' && (b = addGroup('tower', 'Geometry'))) {
       // the Tower inputs are split into sub-tabs: each SUB() starts a new group, shown one at a time by the page strip
       var SUB = function (title) { var gr = group(title, true); host.appendChild(gr); return gr._body; };
@@ -1714,8 +1748,8 @@
   };
   function opened(key) { return (RESULT_OPEN[STATE.section] || []).indexOf(key) >= 0 ? ' open' : ''; }
 
-  function isStructUI(inp) { return !!(inp && inp.support && inp.support.type === 'structural'); }
-  var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
+  function isStructUI(inp) { return !!(inp && inp.support && (inp.support.type === 'structural' || inp.support.type === 'guyed')); }
+  var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported or guyed stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
   var PRELIM_TEXT = 'INDEPENDENT CHECK REQUIRED BEFORE ISSUE. Structurally supported design: every check is on the tower basis, and the analysis has been validated against two STAAD jobs (Ankleshwar, Chakan). Base plates, joints, collars, guides and the raft have not yet been compared with an independent design: have the first jobs checked in STAAD or by a checking engineer. Pedestals and footing are by the client from the Foundation loads sheet.';
   function prelimBanner() { return '<div class="prelim-banner" style="padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(255,170,0,.12);color:#e0a000;font:600 11.5px/1.45 var(--body,inherit)">' + PRELIM_TEXT + '</div>'; }
   function renderResults() {
@@ -2199,6 +2233,7 @@
   /** Map a nav tab to the sheet sections shown beneath the 3D view. */
   var SHEETS_FOR = {
     tower: ['tower', 'fatigue'],
+    guys: ['guys'],
     geometry: ['geometry', 'loads'],
     cases: ['cases'],
     wind: ['wind', 'fatigue'],
@@ -2481,6 +2516,7 @@
     var railEl = document.getElementById('wbrail'); railEl.innerHTML = '';
     TABS.forEach(function (tb) {
       if (tb.structuralOnly && !(STATE.input.support && STATE.input.support.type === 'structural')) return;
+      if (tb.guyedOnly && !(STATE.input.support && STATE.input.support.type === 'guyed')) return;
       var b = el('button', 'wbtab' + (tb.id === t.id ? ' on' : ''), '<i>' + tb.icon + '</i><span>' + tb.label + '</span>');
       b.type = 'button'; b.title = tb.label;
       b.onclick = function () { selectTab(tb.id); };
@@ -2949,6 +2985,20 @@
       modelGroup.add(m);
     });
 
+    /* guyed stack: ropes from the stack to the ground anchors, anchor blocks */
+    if (r.guyed && r.guyed.layout) {
+      var gyl = r.guyed, ropeMat = new THREE.MeshStandardMaterial({ color: 0x8f9bab, metalness: 0.5, roughness: 0.5 }), blkMat = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9 });
+      var upG = new THREE.Vector3(0, 1, 0);
+      gyl.layout.plan.forEach(function (q) {
+        var st = gyl.sets[q.set], bad = STATE.showChecks && st && st.status === 'CHECK';
+        var a = new THREE.Vector3(q.top[0], q.top[1], q.top[2]), b3 = new THREE.Vector3(q.anchor[0], q.anchor[1], q.anchor[2]);
+        var len = a.distanceTo(b3), rad = Math.max((st ? st.rope.d : 16) / 2000, 0.02);
+        var mesh = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 6, 1, false), bad ? new THREE.MeshStandardMaterial({ color: 0xd64545 }) : ropeMat);
+        mesh.position.copy(a).add(b3).multiplyScalar(0.5); mesh.quaternion.setFromUnitVectors(upG, new THREE.Vector3().subVectors(b3, a).normalize());
+        mesh.userData = { kind: 'ground', guy: true }; modelGroup.add(mesh);
+        var blk = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.8), blkMat); blk.position.set(q.anchor[0], q.anchor[1] - 0.25, q.anchor[2]); blk.userData = { kind: 'ground', guy: true }; modelGroup.add(blk);
+      });
+    }
     /* supporting tower (structurally supported stacks): every generated member as a tube, true diameter;
        coloured by its IS 800 ratio when checks are shown. Plan origin moved so the stack sits on x = z = 0. */
     if (r.tower && r.tower.model) {

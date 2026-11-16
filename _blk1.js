@@ -146,6 +146,12 @@ var Engine = (() => {
     buildTower: () => buildTower,
     frameAnalyse: () => frameAnalyse,
     defaultTower: () => defaultTower,
+    defaultGuyed: () => defaultGuyed,
+    guyedConfig: () => guyedConfig,
+    guyedAnalysis: () => guyedAnalysis,
+    ropeProps: () => ropeProps,
+    ROPE_CLASSES: () => ROPE_CLASSES,
+    ROPE_TERMINATIONS: () => ROPE_TERMINATIONS,
     fitTowerToStack: () => fitTowerToStack,
     optimiseTower: () => optimiseTower,
     towerLadderPosition: () => towerLadderPosition,
@@ -1122,7 +1128,8 @@ var Engine = (() => {
   var LEGACY_COMBO_IDS = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"];
   var activeCombinations = (all) => all.filter((c) => c.enabled);
   function comboAxial(c, f2, i) {
-    return (c.factors.DL ?? 0) * (f2.DL[i] ?? 0) + (c.factors.LL ?? 0) * (f2.LL[i] ?? 0) + (c.factors.EQV ?? 0) * (f2.EQV?.[i] ?? 0);
+    // GUY: vertical pull of the guys on a guyed stack (working value, present in every combination)
+    return (c.factors.DL ?? 0) * (f2.DL[i] ?? 0) + (c.factors.LL ?? 0) * (f2.LL[i] ?? 0) + (c.factors.EQV ?? 0) * (f2.EQV?.[i] ?? 0) + (f2.GUY?.[i] ?? 0);
   }
   function comboMoment(c, f2, i) {
     return (c.factors.WLS ?? 0) * (f2.moment.WLS[i] ?? 0) + (c.factors.WLG ?? 0) * (f2.moment.WLG[i] ?? 0) + (c.factors.EQ ?? 0) * (f2.moment.EQ[i] ?? 0);
@@ -3949,6 +3956,200 @@ var Engine = (() => {
     }
     return { ...mode, refDeflectionCm, modesAcross, ctx: { tw, fa }, vortexSets };
   }
+  // ======== Guyed stack ========
+  // IS 6533 (Part 2):1989 cl 5.7 (ropes to IS 2266 / IS 2141, galvanized), 7.13 (factor of safety 3 on guy ropes and fittings),
+  // 7.13.1 (temperature effects), 10.11.1 (not less than three guys to a set, radial in plan, not steeper than 60 degrees to the
+  // horizontal, 3 m below the outlet recommended), 11.6 (tension after erection 15 to 30 % of the calculated maximum wind tension).
+  // Rope properties: EN 1993-1-11:2006 Annex C Table C.2 (metallic area factor C, minimum breaking force factor K, nominal values
+  // to EN 12385-2), Table 3.1 (modulus), Table 2.2 (unit weight 930e-7 N/mm3), Table 6.3 (termination loss factor), eq. 6.4/6.5
+  // (Fmin = K d2 Rr / 1000 kN). The cable sag is the parabolic form behind the Ernst modulus of EN 1993-1-11 cl 5.4.2.
+  var ROPE_CLASSES = {
+    "6x36WS CWR": { C: 0.455, K: 0.355, E: 100, label: "6x36WS, steel core (CWR)" },
+    "6x19 CWS": { C: 0.414, K: 0.332, E: 100, label: "6x19, steel core (CWS)" },
+    "6x36WS CF": { C: 0.393, K: 0.329, E: 80, label: "6x36WS, fibre core (CF)" },
+    "6x19 CF": { C: 0.357, K: 0.307, E: 80, label: "6x19, fibre core (CF)" }
+  };
+  var ROPE_TERMINATIONS = { socket: { kc: 1, label: "Metal or resin filled socket" }, ferrule: { kc: 0.9, label: "Ferrule-secured eye or swaged socket" }, grips: { kc: 0.8, label: "U-bolt (bulldog) grips" } };
+  var defaultGuyed = {
+    levels: [],                    // [{ el (m above the stack base), radius (m, anchor circle), dia (mm, 0 = common diameter) }]
+    guysPerSet: 3,                 // IS 6533-2 cl 10.11.1: not less than three
+    azimuth0: 0,                   // degrees, plan direction of the first guy from +x
+    anchorEl: 0,                   // m, anchor level relative to the stack base
+    rope: "6x36WS CWR", ropeDia: 16, ropeGrade: 1770, ropeE: 0,   // ropeE 0 = Table 3.1 value for the rope class (kN/mm2)
+    breakingLoadKn: 0,             // 0 = K d2 Rr / 1000; else the maker's certified minimum breaking force
+    termination: "grips",
+    pretensionPct: 20,             // % of the calculated maximum wind tension (cl 11.6: 15 to 30)
+    pretensionKg: 0,               // > 0 = a set erection tension per guy instead
+    fos: 3,                        // cl 7.13
+    stackBase: "pinned",
+    erectionTemp: 30,              // degC at which the guys are tensioned
+    guyCf: 1.3                     // IS 875-3:2015 Table 30, thick stranded cables, D Vd < 6 m2/s
+  };
+  function isGuyed(input) { return input.support?.type === "guyed"; }
+  function guyedConfig(input) {
+    const g = { ...defaultGuyed, ...(input.support?.guyed || {}) }, H = input.geometry.totalHeight;
+    let lv = (g.levels || []).map((x) => ({ el: Number(x.el), radius: Number(x.radius), dia: Number(x.dia) || 0 })).filter((x) => x.el > 0);
+    if (!lv.length) { const el = Math.round(Math.min(0.75 * H, H - 3) * 2) / 2; lv = [{ el, radius: el, dia: 0 }]; }
+    lv.forEach((x) => { if (!(x.radius > 0)) x.radius = x.el; });
+    lv.sort((p, q) => p.el - q.el);
+    return { ...g, levels: lv, guysPerSet: Math.max(3, Math.round(Number(g.guysPerSet) || 3)) };
+  }
+  function ropeProps(G, dia) {
+    const rc = ROPE_CLASSES[G.rope] || ROPE_CLASSES["6x36WS CWR"], d = dia || G.ropeDia, kc = (ROPE_TERMINATIONS[G.termination] || ROPE_TERMINATIONS.grips).kc;
+    const Am = rc.C * d * d;                                  // mm2
+    const FminKn = G.breakingLoadKn > 0 && !dia ? G.breakingLoadKn : rc.K * d * d * G.ropeGrade / 1e3;
+    const Ekn = G.ropeE > 0 ? G.ropeE : rc.E;
+    return { d, cls: G.rope in ROPE_CLASSES ? G.rope : "6x36WS CWR", label: rc.label, Am, FminKn, Fmin: FminKn * 101.9716, kc, E: Ekn, EA: Ekn * 1e3 * Am / 9.80665 /* kg */, w: 930e-7 * Am * 1e3 / 9.80665 /* kg/m */ };
+  }
+  /** Tension of a guy whose chord is longer by delta (m) than at the erection tension T0: elastic stretch plus the take-up of sag
+   *  (parabolic cable, load normal to the chord w cos(theta)): delta = (T - T0) L / EA + (w lh)^2 L / 24 x (1/T0^2 - 1/T^2). */
+  function guyTension(q, delta) {
+    const f = (T) => (T - q.T0) * q.L / q.EA + q.c * (1 / (q.T0 * q.T0) - 1 / (T * T)) - delta;
+    let lo = 1e-3, hi = q.T0 + Math.max(0, delta) * q.EA / q.L + 1;
+    for (let k = 0; k < 80; k++) { const m = 0.5 * (lo + hi); if (f(m) > 0) hi = m; else lo = m; }
+    return 0.5 * (lo + hi);
+  }
+  var guyTangent = (q, T) => 1 / (q.L / q.EA + 2 * q.c / (T * T * T));
+  function guyedAnalysis(input, segments, loads, stackWind, E_stack, seisParams) {
+    const t0 = Date.now(), G = guyedConfig(input), H = input.geometry.totalHeight, n = G.guysPerSet, grav = 9.80665;
+    const nodes = new Map(); let nid = 1; const node = (x, y, z) => { nodes.set(nid, [x, y, z]); return nid++; };
+    const els0 = new Set([0, H]); segments.forEach((s) => { els0.add(+s.elTop.toFixed(6)); els0.add(+s.elBottom.toFixed(6)); });
+    for (const lv of G.levels) { if (lv.el > H + 1e-9) throw new Error(`Guy level ${lv.el} m is above the stack top (${H} m).`); els0.add(+lv.el.toFixed(6)); }
+    const els = [...els0].filter((e) => e >= 0 && e <= H + 1e-9).sort((p, q) => p - q);
+    const stackNodes = els.map((e) => node(0, e, 0));
+    const segAt = (y) => segments.find((s) => y <= s.elTop + 1e-9 && y >= s.elBottom - 1e-9) || segments[segments.length - 1];
+    const Es = E_stack * 1e4; const stackMembers = []; let mid = 1;
+    for (let k = 0; k < els.length - 1; k++) { const s = segAt((els[k] + els[k + 1]) / 2); const D = (s.avgOd - s.corrodedThickness) / 1e3, t = s.corrodedThickness / 1e3; const A = Math.PI * D * t, I = Math.PI * D ** 3 * t / 8;
+      stackMembers.push({ id: mid++, i: stackNodes[k], j: stackNodes[k + 1], group: "stack", E: Es, G: Es / 2.6, A, Iz: I, Iy: I, J: 2 * I, massPerM: 0, segIndex: s.index, y0: els[k], y1: els[k + 1], segLen: Math.max(1e-6, s.elTop - s.elBottom) }); }
+    // guys
+    const guys = []; const sets = G.levels.map((lv, li) => {
+      const rp = ropeProps(G, lv.dia), sn = stackNodes[els.findIndex((e) => Math.abs(e - lv.el) < 1e-6)];
+      const dy = lv.el - G.anchorEl; if (!(dy > 0)) throw new Error(`Guy level ${lv.el} m is not above the anchor level (${G.anchorEl} m).`);
+      const L = Math.hypot(lv.radius, dy), ang = Math.atan2(dy, lv.radius);
+      const list = [];
+      for (let k = 0; k < n; k++) { const az = (G.azimuth0 + k * 360 / n) * Math.PI / 180; const an = node(lv.radius * Math.cos(az), G.anchorEl, lv.radius * Math.sin(az));
+        const e = [lv.radius * Math.cos(az) / L, -dy / L, lv.radius * Math.sin(az) / L];
+        const q = { id: mid++, set: li, k, az, azDeg: (G.azimuth0 + k * 360 / n) % 360, i: sn, j: an, e, L, lh: lv.radius, EA: rp.EA, c: (rp.w * lv.radius) ** 2 * L / 24, w: rp.w, T0: 0 }; guys.push(q); list.push(q); }
+      return { ...lv, index: li, rope: rp, L, angleDeg: ang * 180 / Math.PI, sin: dy / L, cos: lv.radius / L, node: sn, guys: list };
+    });
+    const supports = new Map(); supports.set(stackNodes[0], G.stackBase === "fixed" ? [1, 1, 1, 1, 1, 1] : [1, 1, 1, 0, 1, 0]);
+    for (const q of guys) supports.set(q.j, [1, 1, 1, 1, 1, 1]);
+    const ERef = 1e10;   // kg/m2, carrier modulus of the guy elements: only EA / L enters
+    const model = (kts) => ({ nodes, supports, members: [...stackMembers, ...guys.map((q, a) => ({ id: q.id, i: q.i, j: q.j, group: "guy", truss: true, E: ERef, G: ERef / 2.6, A: kts[a] * q.L / ERef, Iz: 1e-12, Iy: 1e-12, J: 1e-12, massPerM: 0 }))] });
+    const down = [0, -1, 0];
+    const deadLoads = () => { const mem = []; for (const sm of stackMembers) { const l = loads[sm.segIndex - 1]; if (l) mem.push({ member: sm.id, type: "UNI", vec: down, w: l.totalWithStrakes / sm.segLen }); } return mem; };
+    const liveLoads = () => { const mem = []; for (const sm of stackMembers) { const l = loads[sm.segIndex - 1]; if (l && l.imposed) mem.push({ member: sm.id, type: "UNI", vec: down, w: l.imposed / sm.segLen }); } return mem; };
+    // weight carried at each stack node from above (kg), for the erection state
+    const wAbove = (y) => { let w = 0; for (const sm of stackMembers) { const l = loads[sm.segIndex - 1]; if (!l) continue; const a = Math.max(sm.y0, y), b = sm.y1; if (b > a) w += l.totalWithStrakes / sm.segLen * (b - a); } return w; };
+    const dTshell = Math.max(0, (input.materials.shellDesignTemp ?? 250) - G.erectionTemp), alpha = 12e-6;
+    const dirs = []; for (let k = 0; k < 2 * n; k++) dirs.push(((G.azimuth0 + k * 180 / n) % 360 + 360) % 360);
+    const pdS = designPressures(input, segments, stackWind.ka ?? 1, "gust");
+    /** One non-linear solve. spec: { wind: {deg, set} | null, hot: bool, live: bool } */
+    const solve = (spec) => {
+      // erection reference: vertical shortening of the stack at each guy level under dead load + erection tensions
+      const Nerect = (y) => wAbove(y) + sets.reduce((s, st) => s + (st.el > y + 1e-9 ? st.guys.reduce((a, q) => a + q.T0 * st.sin, 0) : 0), 0);
+      const shortAt = (y) => { let d = 0; for (const sm of stackMembers) { if (sm.y0 >= y - 1e-9) break; const b = Math.min(sm.y1, y); d += Nerect((sm.y0 + b) / 2) * (b - sm.y0) / (sm.E * sm.A); } return d; };
+      const ue = sets.map((st) => -shortAt(st.el));               // m, vertical displacement of the attachment at erection (down)
+      const mem = deadLoads(); if (spec.live) mem.push(...liveLoads()); const nodal0 = [];
+      if (spec.wind) { const th = spec.wind.deg * Math.PI / 180, dir = [Math.cos(th), 0, Math.sin(th)], sw = stackWind[spec.wind.set];
+        for (const sm of stackMembers) { const f3 = sw[sm.segIndex - 1] || 0; if (f3) mem.push({ member: sm.id, type: "UNI", vec: dir, w: f3 / sm.segLen }); }
+        // wind on the ropes: IS 875-3 Table 30, on the length seen across the wind; half goes to the stack, half to the anchor
+        for (const st of sets) { let F = 0; const si = segAt(Math.max(0, (st.el + G.anchorEl) / 2)).index - 1; const ratio = stackWind.S[si] > 0 ? sw[si] / stackWind.S[si] : 1;
+          for (const q of st.guys) { const cosw = q.e[0] * dir[0] + q.e[2] * dir[2]; F += G.guyCf * (pdS[si]?.pd ?? 0) * ratio * st.rope.d / 1e3 * q.L * Math.sqrt(Math.max(0, 1 - cosw * cosw)) / 2; }
+          if (F) nodal0.push({ node: st.node, F: [F * dir[0], 0, F * dir[2], 0, 0, 0] }); }
+      }
+      let T = guys.map((q) => q.T0), up = guys.map((q, a) => q.e[1] * ue[q.set]), geoN = null, fa = null, it = 0, err = 1e9, relax = 1;
+      const delta = (q, uproj) => -(uproj - q.e[1] * ue[q.set]) - (spec.hot ? alpha * dTshell * sets[q.set].el * q.e[1] : 0);
+      let prevErr = 1e9;
+      for (it = 0; it < 80; it++) {
+        const kts = guys.map((q, a) => guyTangent(q, T[a]));
+        fa = frameAnalyse(model(kts), geoN ? { geoN } : {});
+        const nodal = nodal0.slice();
+        guys.forEach((q, a) => { const f3 = T[a] + kts[a] * up[a]; nodal.push({ node: q.i, F: [f3 * q.e[0], f3 * q.e[1], f3 * q.e[2], 0, 0, 0] }); });
+        fa.run({ id: "C", member: mem, nodal });
+        const upN = guys.map((q) => { const u = fa.disp("C", q.i); return u[0] * q.e[0] + u[1] * q.e[1] + u[2] * q.e[2]; });
+        const Tn = guys.map((q, a) => guyTension(q, delta(q, upN[a])));
+        err = Math.max(...Tn.map((v, a) => Math.abs(v - T[a])));
+        if (err > prevErr * 0.95 && it > 4) relax = Math.max(0.2, relax * 0.6);
+        prevErr = err;
+        T = T.map((v, a) => v + relax * (Tn[a] - v)); up = up.map((v, a) => v + relax * (upN[a] - v));
+        geoN = new Map(); for (const sm of stackMembers) geoN.set(sm.id, -Math.abs(fa.station("C", sm.id, 0)[0]));
+        if (err < 0.05 + 1e-5 * Math.max(...T) && it > 1) break;
+      }
+      const mom = segments.map(() => 0), shr = segments.map(() => 0), ax = segments.map(() => 0);
+      segments.forEach((s, i) => { const y = s.elBottom; const sm = stackMembers.find((q) => y >= q.y0 - 1e-9 && y < q.y1 - 1e-9) || stackMembers[0]; const f3 = fa.station("C", sm.id, Math.max(0, y - sm.y0));
+        mom[i] = Math.hypot(f3[4], f3[5]); shr[i] = Math.hypot(f3[1], f3[2]);
+        ax[i] = sets.reduce((a, st) => a + (st.el > y + 1e-9 ? st.guys.reduce((b, q) => b + T[guys.indexOf(q)] * st.sin, 0) : 0), 0); });
+      let defl = 0, deflEl = 0; for (let k = 0; k < stackNodes.length; k++) { const u = fa.disp("C", stackNodes[k]); const h = Math.hypot(u[0], u[2]); if (h > defl) { defl = h; deflEl = els[k]; } }
+      const uTop = fa.disp("C", stackNodes[stackNodes.length - 1]);
+      const rb = fa.results.get("C").reactions.get(stackNodes[0]);
+      return { spec, T, mom, shr, ax, defl, deflEl, topDefl: Math.hypot(uTop[0], uTop[2]), base: rb, iterations: it + 1, converged: err < 0.5 + 1e-4 * Math.max(...T), fa, kts: guys.map((q, a) => guyTangent(q, T[a])), geoN };
+    };
+    // erection tension: a set value, or the cl 11.6 share of the calculated maximum wind tension (fixed-point)
+    const windSpecs = (set, hot) => dirs.map((deg) => ({ wind: { deg, set }, hot, live: false }));
+    const setT0 = (vals) => sets.forEach((st, li) => st.guys.forEach((q) => { q.T0 = vals[li]; }));
+    const maxWindT = (res) => sets.map((st) => Math.max(...res.map((r) => Math.max(...st.guys.map((q) => r.T[guys.indexOf(q)])))));
+    let pretIter = 0, coldS;
+    if (G.pretensionKg > 0) { setT0(sets.map(() => G.pretensionKg)); coldS = windSpecs("S", false).map(solve); }
+    else {
+      const pct = Math.max(1, G.pretensionPct) / 100; let cur = sets.map((st) => 0.05 * st.rope.Fmin);
+      for (pretIter = 0; pretIter < 12; pretIter++) { setT0(cur); coldS = windSpecs("S", false).map(solve); const mx = maxWindT(coldS); const nxt = mx.map((v) => pct * v);
+        const ch = Math.max(...nxt.map((v, i) => Math.abs(v - cur[i]) / Math.max(v, 1))); cur = nxt.map((v, i) => 0.5 * (v + cur[i])); if (ch < 0.004) break; }
+      setT0(cur); coldS = windSpecs("S", false).map(solve);
+    }
+    const hasG = stackWind.G && stackWind.G.some((v) => v > 0);
+    const runs = [...coldS, ...windSpecs("S", true).map(solve), ...(hasG ? [...windSpecs("G", false).map(solve), ...windSpecs("G", true).map(solve)] : [])];
+    const still = [solve({ wind: null, hot: false, live: true }), solve({ wind: null, hot: true, live: true })];
+    const envField = (set) => { const rs = runs.filter((r) => r.spec.wind.set === set); return { moment: segments.map((_, i) => Math.max(...rs.map((r) => r.mom[i]))), shear: segments.map((_, i) => Math.max(...rs.map((r) => r.shr[i]))) }; };
+    const fieldS = envField("S"), fieldG = hasG ? envField("G") : fieldS;
+    const all = [...runs, ...still];
+    const guyAxial = segments.map((_, i) => Math.max(...all.map((r) => r.ax[i])));
+    // linearised frame at the erection state: frequencies and the response spectrum
+    const ref = still[0]; const fa0 = frameAnalyse(model(guys.map((q) => guyTangent(q, q.T0))), ref.geoN ? { geoN: ref.geoN } : {});
+    fa0.run({ id: "DL", member: deadLoads(), nodal: [] }); fa0.run({ id: "LL", member: liveLoads(), nodal: [] });
+    const Fdl = fa0.results.get("DL").applied; const mass = new Map(); fa0.ids.forEach((id, k) => { const w = Math.abs(Fdl[k * 6 + 1]); if (w) mass.set(id, w / grav); });
+    for (const st of sets) mass.set(st.node, (mass.get(st.node) || 0) + st.guys.length * st.rope.w * st.L / 2 / grav);   // half of each rope rides on the stack
+    const ms = fa0.modes(mass, 6, 60, [0, 2]);
+    const modes = ms.map((m) => ({ frequency: m.frequency, period: m.period }));
+    let fieldEQ = null, seismic = null, eqT = guys.map(() => 0);
+    if (seisParams && seisParams.Z > 0) {
+      const seis = towerSeismic(input, { T: { seismicLiveFraction: 0, seismicModes: 12, responseReductionR: input.assumptions.responseReductionR ?? 2 }, legBase: guys.map((q) => q.j), stackNodes }, fa0, seisParams);
+      if (seis) { const mom = segments.map(() => 0), shr = segments.map(() => 0);
+        segments.forEach((s, i) => { const y = s.elBottom; const sm = stackMembers.find((q) => y >= q.y0 - 1e-9 && y < q.y1 - 1e-9) || stackMembers[0]; for (const d of ["EX", "EZ"]) { const f3 = seis.station[d](sm.id, Math.max(0, y - sm.y0)); mom[i] = Math.max(mom[i], Math.hypot(f3[4], f3[5])); shr[i] = Math.max(shr[i], Math.hypot(f3[1], f3[2])); } });
+        fieldEQ = { moment: mom, shear: shr }; seismic = seis.summary;
+        eqT = guys.map((q) => Math.max(Math.abs(seis.station.EX(q.id, 0)[0]), Math.abs(seis.station.EZ(q.id, 0)[0]))); }
+    }
+    // results per set
+    const label = (r) => r.spec.wind ? `Wind ${r.spec.wind.deg}° (${r.spec.wind.set === "S" ? "3 s gust" : "gust factor"})${r.spec.hot ? ", hot" : ", cold"}` : `No wind${r.spec.hot ? ", hot" : ", cold"}`;
+    const setRows = sets.map((st) => {
+      let Tmax = 0, cmax = "", Tmin = 1e99; for (const r of all) for (const q of st.guys) { const v = r.T[guys.indexOf(q)]; if (v > Tmax) { Tmax = v; cmax = label(r); } Tmin = Math.min(Tmin, v); }
+      const TwCold = Math.max(...coldS.map((r) => Math.max(...st.guys.map((q) => r.T[guys.indexOf(q)]))));
+      const Teq = st.guys[0].T0 + Math.max(...st.guys.map((q) => eqT[guys.indexOf(q)]));
+      // the solve gives the tension on the chord (mid-length); the top end carries half the rope weight over the rise more
+      const dTop = st.rope.w * (st.el - G.anchorEl) / 2;
+      const Tdes = Math.max(Tmax, Teq) + dTop, cdes = Teq > Tmax ? "Seismic (response spectrum) + erection tension" : cmax;
+      const cap = st.rope.Fmin * st.rope.kc / G.fos, T0 = st.guys[0].T0, hotT = Math.max(...st.guys.map((q) => still[1].T[guys.indexOf(q)]));
+      const pct = TwCold > 0 ? T0 / TwCold * 100 : 0;
+      const sagErect = st.rope.w * st.cos * st.L * st.L / (8 * T0);
+      const checks = [
+        { what: "Rope tension", value: Tdes, limit: cap, unit: "kg", ok: Tdes <= cap + 1e-6, clause: "IS 6533-2 cl 7.13", ratio: Tdes / cap },
+        { what: "Erection tension, % of the maximum wind tension", value: pct, limit: "15 to 30", unit: "%", ok: pct >= 15 - 0.05 && pct <= 30 + 0.05, clause: "IS 6533-2 cl 11.6" },
+        { what: "Guy angle to the horizontal", value: st.angleDeg, limit: 60, unit: "°", ok: st.angleDeg <= 60 + 1e-6, clause: "IS 6533-2 cl 10.11.1" },
+        { what: "Guys in the set", value: n, limit: 3, unit: "nos", ok: n >= 3, clause: "IS 6533-2 cl 10.11.1" }
+      ];
+      return { level: st.el, radius: st.radius, L: st.L, angleDeg: st.angleDeg, n, rope: st.rope, T0, T0pctBreak: T0 / st.rope.Fmin * 100, erectPct: pct, sagErect, Tmax, TmaxCase: cmax, Thot: hotT, Teq, Tdes, TdesCase: cdes, Tmin, slack: Tmin < 0.02 * T0, TwCold,
+        capacity: cap, ratio: Tdes / cap, fosActual: st.rope.Fmin * st.rope.kc / Tdes, fittingMbl: G.fos * Tdes, topExtra: dTop, belowTop: H - st.el, anchor: { tension: Tdes, horizontal: Tdes * st.cos, uplift: Tdes * st.sin, combo: cdes },
+        checks, status: checks.every((c3) => c3.ok) ? "PASS" : "CHECK" };
+    });
+    const caseRows = all.map((r) => ({ name: label(r), wind: r.spec.wind, hot: r.spec.hot, tensions: sets.map((st) => st.guys.map((q) => r.T[guys.indexOf(q)])), topDeflCm: r.topDefl * 100, maxDeflCm: r.defl * 100, maxDeflEl: r.deflEl, baseMoment: r.mom[r.mom.length - 1], baseShear: r.shr[r.shr.length - 1], baseV: r.base[1], guyAxialBase: r.ax[r.ax.length - 1], iterations: r.iterations, converged: r.converged }));
+    const topDeflectionCm = Math.max(...runs.map((r) => r.defl)) * 100;
+    const notConverged = all.filter((r) => !r.converged).length;
+    const baseEnv = { vertical: Math.max(...all.map((r) => r.base[1])), verticalMin: Math.min(...all.map((r) => r.base[1])), shear: Math.max(...runs.map((r) => Math.hypot(r.base[0], r.base[2]))), moment: Math.max(...runs.map((r) => r.mom[r.mom.length - 1])) };
+    const layout = { plan: guys.map((q) => ({ set: q.set, k: q.k, azDeg: q.azDeg, top: nodes.get(q.i), anchor: nodes.get(q.j) })), dirs };
+    const status = setRows.some((r) => r.status === "CHECK") || notConverged ? "CHECK" : "PASS";
+    return { config: G, sets: setRows, cases: caseRows, fieldS, fieldG, fieldEQ, seismic, guyAxial, topDeflectionCm, modes, modesAcross: modes.map((m) => ({ ...m, stackShare: 1 })), baseEnv, layout, dTshell, pretIter, notConverged, status,
+      nodes: nodes.size, members: stackMembers.length + guys.length, solves: all.length, ms: Date.now() - t0, refFa: { fa: fa0, stackNodes, stackMembers, mass } };
+  }
   // src/engine/validation.ts
   var f = (severity, id, title, detail, where, clause) => ({ id, severity, title, detail, where, clause });
   var round2 = (v, d = 1) => Number(v.toFixed(d));
@@ -3960,6 +4161,22 @@ var Engine = (() => {
     if (r.designMethod === "LS") out.push(f("info", "method-LS", "Limit-state design method selected",
       "Foundation bolts, base / top / anchor plates, gussets, concrete bearing and bond, cone breakout and shell flange joints are checked on factored loads (IS 800:2007 Table 4) against IS 800:2007 design strengths. The shell stability check (IS 6533-2 cl 9.1.1), deflection, frequency, footing stability and lifting lugs keep their working-stress / code basis. Anchor bolts and embedment come out lighter than under working stress because IS 800:2007 carries a lower overall factor of safety on bolts than the 1.5 on bolt moment used in the reference reports; the 1.5 is not applied again in limit state (assumption lsBoltMomentFactor = 1).",
       "Design method", "IS 800:2007 cl 10.3, 8.2, 7.1.2; IS 456:2000 cl 26.2.1.1, 34.4"));
+    if (r.guyed) {
+      const gy = r.guyed, Gc = gy.config;
+      out.push(f("advice", "guyed-scope", "Guyed stack: what the tool covers",
+        `Stack and ${gy.sets.length} set(s) of ${Gc.guysPerSet} guys analysed together as a non-linear model (${gy.nodes} nodes, ${gy.solves} load cases: ${gy.layout.dirs.length} wind directions, 3 s gust and gust factor, guys cold and with the shell at ${r.input.materials.shellDesignTemp ?? 250} \u00B0C, plus no wind). Each rope carries tension only and its sag is included; the stack carries the vertical pull of the guys and the second-order (P-delta) moments. ` +
+        `Not designed by the tool: the guy band and lugs on the shell, shackles, rigging screws and thimbles (their required minimum breaking load is listed), the anchor blocks (loads listed for the client), and the erection sequence. With a ${Gc.stackBase} base the stack ${Gc.stackBase === "pinned" ? "cannot stand without its guys: it needs temporary guys or a crane until all ropes are tensioned" : "must be checked as a free-standing stack for the erection wind until the ropes are tensioned"}. Fatigue under vortex shedding is not evaluated for a guyed stack in this version. Rope area, breaking force and modulus are the nominal values of EN 1993-1-11 Annex C / Table 3.1; confirm them against the rope maker's certificate to IS 2266.`,
+        "Guys", "IS 6533 (Part 2):1989 cl 5.7, 7.13, 10.11.1, 11.6; EN 1993-1-11:2006"));
+      if (gy.notConverged) out.push(f("error", "guyed-converge", "Guy analysis did not converge", `${gy.notConverged} load case(s) did not settle. Raise the erection tension or the rope size; a very slack guy system has no stable solution.`, "Guys", "non-linear analysis"));
+      for (const st of gy.sets) {
+        const bad = st.checks.filter((c3) => !c3.ok);
+        out.push(f(bad.length ? "error" : "info", "guyed-set", bad.length ? `Guys at ${round2(st.level, 2)} m fail: ${bad.map((c3) => c3.what.toLowerCase()).join(", ")}` : `Guys at ${round2(st.level, 2)} m pass (rope ratio ${round2(st.ratio, 2)})`,
+          `${st.n} x ${st.rope.d} mm ${st.rope.label}, grade ${Gc.ropeGrade}, ${round2(st.L, 2)} m long at ${round2(st.angleDeg, 1)}\u00B0 to the horizontal, anchors on a ${round2(st.radius, 2)} m radius. Minimum breaking force ${round2(st.rope.Fmin, 0)} kg; with the termination factor ${st.rope.kc} and a factor of safety of ${Gc.fos} the rope may carry ${round2(st.capacity, 0)} kg. Largest tension ${round2(st.Tdes, 0)} kg (${st.TdesCase}); actual factor of safety ${round2(st.fosActual, 2)}. Erection tension ${round2(st.T0, 0)} kg per guy = ${round2(st.erectPct, 1)} % of the largest wind tension with the guys cold (${round2(st.TwCold, 0)} kg); the limits are 15 to 30 %. With the shell hot and no wind the tension is ${round2(st.Thot, 0)} kg.` +
+          (bad.length ? " Failing: " + bad.map((c3) => `${c3.what} ${round2(c3.value, 1)} ${c3.unit} against ${typeof c3.limit === "number" ? round2(c3.limit, 1) : c3.limit} ${c3.unit} (${c3.clause})`).join("; ") + "." : ""), "Guys", "IS 6533 (Part 2):1989 cl 7.13, 7.13.1, 10.11.1, 11.6"));
+        if (st.belowTop < 3 - 1e-9) out.push(f("advice", "guyed-top", `Guys at ${round2(st.level, 2)} m are ${round2(st.belowTop, 2)} m below the outlet`, "A distance of at least 3 m below the outlet is recommended, to keep the ropes out of the flue gas.", "Guys", "IS 6533 (Part 2):1989 cl 10.11.1"));
+        if (st.Thot > 1.5 * st.T0) out.push(f("advice", "guyed-hot", `Guys at ${round2(st.level, 2)} m tighten from ${round2(st.T0, 0)} to ${round2(st.Thot, 0)} kg when the stack is hot`, `The shell grows ${round2(12e-6 * gy.dTshell * st.level * 1e3, 0)} mm at this level between ${Gc.erectionTemp} \u00B0C and the design temperature, and stretches the ropes. The hot cases are included in the rope and shell checks. Set the erection tension with the stack cold; do not re-tension with the stack hot.`, "Guys", "IS 6533 (Part 2):1989 cl 7.13.1"));
+      }
+    }
     if (r.tower) {
       const tw = r.tower, T = tw.config, m = tw.method;
       out.push(f("advice", "tower-detailing", "Confirm on the drawings", "Every check in the tool is on a structurally supported basis, and the bolted connections are now detailed (pitch, edge and end distances, gauge, gussets, knife plates, welds). Still to confirm on the drawings: the final gusset shapes and the guide arrangement (the tool sizes a pin-in-slot guide). Pedestals and the concrete footing are by the client from the support reactions. Analysis validated against two STAAD jobs (Ankleshwar, Chakan).", "Supporting structure"));
@@ -4082,7 +4299,8 @@ var Engine = (() => {
     if (r.base.slopingAngleStatus !== "PASS") {
       out.push(f(r.base.slopingAngle < 58 ? "error" : "warning", "chair-angle", "Gusset sloping edge below 60\xB0", `${round2(r.base.slopingAngle, 1)}\xB0 to the horizontal. Raise the chair height or narrow the gusset \u2014 at a fixed 60\xB0 the chair must be at least gusset width \xD7 tan 60\xB0.`, "Base design", "IS 6533-2 cl.10.2"));
     }
-    if (r.pDelta && r.pDelta.anyDiverged) {
+    // the cantilever P-delta figures do not describe a tied or guyed stack: those models carry their own second-order analysis
+    if (r.tower || r.guyed) { /* nothing */ } else if (r.pDelta && r.pDelta.anyDiverged) {
       out.push(f("error", "pdelta-diverged", "P-delta iteration did not settle", `The second-order iteration did not converge for at least one load case. The vertical load is close to the elastic critical load (P/Pcr about ${round2(r.pDelta.pOverPcr, 2)}). The shell is too slender or too heavy for this analysis; stiffen it before relying on any result.`, "Stability", "Second-order analysis"));
     } else if (r.pDelta && r.pDelta.significant) {
       const w = r.pDelta.rows.find((x) => x.key === "WLG");
@@ -4714,8 +4932,18 @@ var Engine = (() => {
       frequency1 = { ...frequency1, f1: tm.frequency, period: tm.period };
       towerRefDeflCm = tm.refDeflectionCm; towerCtx = tm.ctx; towerModesAcross = tm.modesAcross; towerVortexSets = tm.vortexSets;
     }
-    let across = acrossWind(input, zones, segments, preLoads, frequency1.f1, structural ? towerRefDeflCm : void 0);
-    if (structural && towerModesAcross) {
+    const guyed = isGuyed(input);
+    if (guyed) {
+      // Guyed stack: the first frequency comes from the stack + guys model at the erection tension. The erection tension follows the
+      // static wind (cl 11.6), so a first pass is made on the 3 s gust forces before the gust factor and vortex checks.
+      const pre = guyedAnalysis(input, segments, preLoads, { S: lateralForces(input, zones, segments, designPressures(input, segments, 1, "gust").map((p) => p.pd), {}), G: [], ka: 1 }, E_ACTIVE, null);
+      frequency1 = { ...frequency1, f1: pre.modes[0].frequency, period: pre.modes[0].period };
+      const rf = pre.refFa, refF = lateralForces(input, zones, segments, segments.map(() => 101.9716), {});
+      rf.fa.run({ id: "REF", member: rf.stackMembers.map((sm) => ({ member: sm.id, type: "UNI", vec: [1, 0, 0], w: (refF[sm.segIndex - 1] || 0) / sm.segLen })), nodal: [] });
+      towerRefDeflCm = Math.max(...rf.stackNodes.map((id) => Math.abs(rf.fa.disp("REF", id)[0]))) * 100; towerModesAcross = pre.modesAcross;
+    }
+    let across = acrossWind(input, zones, segments, preLoads, frequency1.f1, structural || guyed ? towerRefDeflCm : void 0);
+    if ((structural || guyed) && towerModesAcross) {
       // Tied stack: the vortex screening of IS 6533 (Part 2) cl 8.4 (critical speed 5 D f against the band from 0.33 (0.5 lined) to
       // 0.8 of the hourly design speed) is applied to every frame mode in which the stack carries at least 30 % of the kinetic energy.
       // The BS 4076 slenderness factor C is a free-cantilever measure and is not used for a tied stack.
@@ -4780,6 +5008,20 @@ var Engine = (() => {
       gefWind.baseMoment = tower.fieldG.moment[tower.fieldG.moment.length - 1] ?? 0; gefWind.baseShear = tower.fieldG.shear[tower.fieldG.shear.length - 1] ?? 0;
       topDeflectionCm = tower.topDeflectionCm;
     }
+    let guyedRes = null;
+    if (guyed) {
+      // Stack wind fields come from the non-linear stack + guys model: worst wind direction, cold and hot
+      guyedRes = guyedAnalysis(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total), ka }, E_ACTIVE, (() => {
+        const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
+        return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
+      })());
+      staticWind.moment = guyedRes.fieldS.moment; staticWind.shear = guyedRes.fieldS.shear;
+      staticWind.baseMoment = guyedRes.fieldS.moment[guyedRes.fieldS.moment.length - 1] ?? 0; staticWind.baseShear = guyedRes.fieldS.shear[guyedRes.fieldS.shear.length - 1] ?? 0;
+      gefWind.moment = guyedRes.fieldG.moment; gefWind.shear = guyedRes.fieldG.shear;
+      gefWind.baseMoment = guyedRes.fieldG.moment[guyedRes.fieldG.moment.length - 1] ?? 0; gefWind.baseShear = guyedRes.fieldG.shear[guyedRes.fieldG.shear.length - 1] ?? 0;
+      topDeflectionCm = guyedRes.topDeflectionCm;
+      delete guyedRes.refFa;
+    }
     const seismic1 = seismicLoads(input, segments, nodes1, grandTotal1, frequency1.period, frequency1.cgHeight);
     const nSegAll = segments.length;
     const axialDL1 = [];
@@ -4823,7 +5065,8 @@ var Engine = (() => {
     const nodes = lumpedMasses(input, segments, loads);
     const frequencySimple = naturalFrequency(segments, nodes);
     const femModes = femModal(input, segments, nodes, 10);
-    const frequency = structural && tower ? { ...frequencySimple, f1: tower.modes[0].frequency, period: tower.modes[0].period, source: "stack + tower frame" }
+    const frequency = guyedRes ? { ...frequencySimple, f1: guyedRes.modes[0].frequency, period: guyedRes.modes[0].period, source: "stack + guys model" }
+      : structural && tower ? { ...frequencySimple, f1: tower.modes[0].frequency, period: tower.modes[0].period, source: "stack + tower frame" }
       : useFem ? { ...frequencySimple, f1: femModes.modes[0].frequency, period: femModes.modes[0].period } : frequencySimple;
     const grandTotal = loads.reduce((s, l) => s + l.totalWithStrakes, 0) + input.assumptions.assumedBasePartsKg;
     const seismicStatic = seismicLoads(input, segments, nodes, grandTotal, frequency.period, frequency.cgHeight);
@@ -4845,6 +5088,10 @@ var Engine = (() => {
       moment: { ...fields1.moment, EQ: segments.map((_, i) => seismic.distribution[i + 1]?.moment ?? 0) },
       shear: { ...fields1.shear, EQ: segments.map((_, i) => seismic.distribution[i + 1]?.shear ?? 0) }
     };
+    if (guyedRes) {
+      // Guyed: the vertical pull of the guys is carried by the shell below each guy level, in every combination (largest of all cases)
+      for (const fl of [fields, fields1]) { fl.GUY = guyedRes.guyAxial.slice(); if (guyedRes.fieldEQ) { fl.moment.EQ = guyedRes.fieldEQ.moment.slice(); fl.shear.EQ = guyedRes.fieldEQ.shear.slice(); } }
+    }
     if (tower && tower.fieldEQ) {
       // Structurally supported: the stack's seismic moments and shears come from the response spectrum on the stack + tower frame
       for (const fl of [fields, fields1]) { fl.moment.EQ = tower.fieldEQ.moment.slice(); fl.shear.EQ = tower.fieldEQ.shear.slice(); }
@@ -4953,6 +5200,8 @@ var Engine = (() => {
     let fatigue;
     try { fatigue = vortexFatigue(input, { segments, zones, across, flanges, base, structural, nodes, femModes, vortexSets: towerVortexSets, tower, minDeadWeight: grandTotalMin }); }
     catch (e) { fatigue = { on: true, status: "CHECK", rows: [], modes: [], error: String(e && e.message || e) }; }
+    // guyed: the fatigue routine works on the free cantilever or the tower frame; it is not applied to a guyed stack in this version
+    if (guyed) fatigue = { on: false, status: "PASS", rows: [], modes: [], notEvaluated: "guyed" };
     const stabilityStatus = stability.reduce((a, r) => worst(a, r.status), "PASS");
     const flangeStatus = flanges.reduce((a, r) => worst(a, r.status), "PASS");
     const baseStatus = Object.values(base.checks).reduce((a, s) => worst(a, s), "PASS");
@@ -4969,7 +5218,7 @@ var Engine = (() => {
     // structurally supported: the raft replaces the stack-alone pad and the stack-alone overturning check
     const overall = (towerDesign
       ? [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, ovalling.status, liftingLugs.status, clause911.status, towerStatus, towerDesignStatus, fatigue.status]
-      : [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, globalStabilityStatus, footing.status, padFooting.specified ? padFooting.status : "PASS", ovalling.status, liftingLugs.status, clause911.status, towerStatus, fatigue.status]).reduce(worst, "PASS");
+      : [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, globalStabilityStatus, footing.status, padFooting.specified ? padFooting.status : "PASS", ovalling.status, liftingLugs.status, clause911.status, towerStatus, fatigue.status, guyedRes ? guyedRes.status : "PASS"]).reduce(worst, "PASS");
     const governingName = input.combinations.find((c) => c.id === governingCombo)?.name ?? governingCombo;
     const governingCase = `${governingCombo} \u2014 ${governingName}`;
     const result = {
@@ -5086,13 +5335,14 @@ var Engine = (() => {
           liftingLugs: liftingLugs.status,
           clause911: clause911.status,
           tower: towerStatus,
+          guys: guyedRes ? guyedRes.status : void 0,
           towerDesign: towerDesignStatus,
           legPlates: towerDesign?.legPlates.status, joints: towerDesign?.joints.status, collars: towerDesign?.collars.status, raft: towerDesign?.raft.status, details: towerDesign?.details.status, guides: towerDesign?.guides.status,
           fatigue: fatigue.status
         }
       },
-      support: { type: structural ? "structural" : "self" },
-      tower, towerDesign, fatigue
+      support: { type: structural ? "structural" : guyed ? "guyed" : "self" },
+      tower, towerDesign, fatigue, guyed: guyedRes
     };
     return { ...result, findings: validate(result) };
   }
@@ -5129,9 +5379,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "3.9.0";
+  var ENGINE_VERSION = "4.0.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.0.0", change: "New support type: guyed stack. Stack and sets of wire-rope guys analysed together as a non-linear model: each rope carries tension only and follows the elastic stretch plus the take-up of sag (parabolic cable, the form behind the Ernst modulus of EN 1993-1-11 cl 5.4.2; within 0.4 % of the exact elastic catenary), with second-order (P-delta) effects in the stack. Wind along each guy and midway between guys, 3 s gust and gust factor, guys cold and with the shell at design temperature (IS 6533 (Part 2):1989 cl 7.13.1); wind on the ropes from IS 875 (Part 3):2015 Table 30. Checks to IS 6533 (Part 2):1989: factor of safety 3 on the rope (cl 7.13), erection tension 15 to 30 % of the largest wind tension (cl 11.6), not less than three guys to a set and not steeper than 60 degrees (cl 10.11.1). Rope area, breaking force and modulus from EN 1993-1-11:2006 Annex C, Table 3.1 and Table 6.3. Frequencies and response spectrum on the model linearised at the erection tension. The shell checks take the model's moments and shears plus the vertical pull of the guys. Anchor and fitting loads listed for the client. Not covered: guy band and lugs, anchor blocks, fatigue of a guyed stack. Also: the cantilever P-delta finding is no longer shown for tied or guyed stacks." },
     { version: "3.9.0", change: "Structurally supported: three-leg (equilateral triangular) tower as an alternative to the square tower. Legs 1 and 2 on the front face, leg 3 at the back, stack at the centroid; same tie frame, struts, decks, taper and bracing patterns. Wind on the tower from IS 875 (Part 3):2015 Table 33 (flat-sided members, triangular column) or Table 35 (all circular members), the same load for every wind direction (cl 7.4.3.5 (c), (e)), shared by the three legs; 8 directions (square onto each face, onto each leg, along the front face). Ladder: one outside ladder on a face, or on the stack. Foundation loads, STAAD file, tower GA, bill of materials and 3D model follow the three legs; the reference raft is a square centred on the stack. Square towers are unchanged." },
     { version: "3.8.0", change: "Structurally supported: tapered square tower (base width narrowing in a straight line to a top width at a chosen elevation, centred on the stack) and bracing pattern by height zone (inverted V, X, V, single alternating diagonal). Deck loads, wind solidity, access checks, layout review, STAAD export, GA drawing and the 3D view follow the width at each level. On a tapered tower the ladders go inside (a vertical ladder cannot run outside an inclined face). A straight tower with one pattern gives the same results as before." },
     { version: "3.7.0", change: "Structurally supported: tower general arrangement as an editable DXF from the Fabrication tab: elevations on two faces (levels, panel heights, leg and bracing sizes, stack and collars), plans at the tower top, a deck, a tie level and the base (base plates, anchor bolts), member schedule, connection schedule, tie guides, anchor bolts and foundation loads, design data, notes and title block. A drafting aid: ladders, railing and grating are not drawn." },
@@ -6789,6 +7040,36 @@ var Engine = (() => {
       }
       return [basis, windT, ...(seisT ? [seisT] : []), grpT, memT, reacT, boltT, ...step3];
     })() : [];
+    const guyTables = r.guyed ? (() => {
+      const gy = r.guyed, Gc = gy.config, k = (v, d = 0) => n(v, d);
+      const basis = { title: "Guyed stack: basis", note: "Stack and guys analysed together. Each rope carries tension only; its tension follows the chord length by the elastic stretch plus the take-up of sag (parabolic cable, the form behind the Ernst modulus of EN 1993-1-11 cl 5.4.2). Second-order (P-delta) effects of the stack's weight and the guys' vertical pull are included. Wind directions: along each guy and midway between guys.",
+        columns: ["Item", "Value", "Basis"], rows: [
+          ["Guy sets", `${gy.sets.length} (${gy.sets.map((s2) => k(s2.level, 2) + " m").join(", ")})`, "input"],
+          ["Guys in each set", String(Gc.guysPerSet), "IS 6533 (Part 2):1989 cl 10.11.1: not less than three, radial in plan"],
+          ["Stack base", Gc.stackBase, "input"],
+          ["Rope", `${(ROPE_CLASSES[Gc.rope] || ROPE_CLASSES["6x36WS CWR"]).label}, grade ${Gc.ropeGrade} N/mm\u00B2, galvanized`, "IS 6533 (Part 2):1989 cl 5.7 (IS 2266); EN 1993-1-11 Annex C"],
+          ["Minimum breaking force", Gc.breakingLoadKn > 0 ? `${k(Gc.breakingLoadKn, 1)} kN (entered)` : "K d\u00B2 Rr / 1000 kN", "EN 1993-1-11 eq. 6.4, 6.5, Table C.2"],
+          ["Termination", `${(ROPE_TERMINATIONS[Gc.termination] || ROPE_TERMINATIONS.grips).label}, factor ${(ROPE_TERMINATIONS[Gc.termination] || ROPE_TERMINATIONS.grips).kc}`, "EN 1993-1-11 Table 6.3"],
+          ["Factor of safety on ropes and fittings", String(Gc.fos), "IS 6533 (Part 2):1989 cl 7.13"],
+          ["Erection tension", Gc.pretensionKg > 0 ? `${k(Gc.pretensionKg, 0)} kg per guy (entered)` : `${k(Gc.pretensionPct, 0)} % of the largest wind tension`, "IS 6533 (Part 2):1989 cl 11.6: 15 to 30 %"],
+          ["Shell temperature rise", `${k(gy.dTshell, 0)} \u00B0C (erection at ${Gc.erectionTemp} \u00B0C)`, "IS 6533 (Part 2):1989 cl 7.13.1; \u03B1 = 12e-6 /\u00B0C"],
+          ["Wind on the ropes", `Cf = ${Gc.guyCf}; half to the stack, half to the anchor`, "IS 875 (Part 3):2015 Table 30"],
+          ["First frequencies", gy.modes.slice(0, 4).map((m2) => k(m2.frequency, 3)).join(", ") + " Hz", "linearised at the erection tension"],
+          ["Largest deflection of the stack", `${k(gy.topDeflectionCm, 1)} cm`, "worst wind case"]
+        ] };
+      const setT = { title: "Guy ropes", note: "Tension at the top end of the rope. Capacity = minimum breaking force x termination factor / factor of safety.",
+        columns: ["Level (m)", "Anchor radius (m)", "Angle (\u00B0)", "Length (m)", "Rope dia (mm)", "Area (mm\u00B2)", "Mass (kg/m)", "Breaking force (kg)", "Erection tension (kg)", "% of wind tension", "Sag at erection (m)", "Hot, no wind (kg)", "Largest tension (kg)", "Governing case", "Capacity (kg)", "Ratio", "Status"],
+        rows: gy.sets.map((s2) => [k(s2.level, 2), k(s2.radius, 2), k(s2.angleDeg, 1), k(s2.L, 2), s2.rope.d, k(s2.rope.Am, 1), k(s2.rope.w, 3), k(s2.rope.Fmin, 0), k(s2.T0, 0), k(s2.erectPct, 1), k(s2.sagErect, 3), k(s2.Thot, 0), k(s2.Tdes, 0), s2.TdesCase, k(s2.capacity, 0), k(s2.ratio, 3), s2.status]), status: gy.sets.map((s2) => s2.status) };
+      const chkT = { title: "Guy checks (IS 6533 (Part 2):1989)", columns: ["Level (m)", "Check", "Value", "Limit", "Clause", "Status"],
+        rows: gy.sets.flatMap((s2) => s2.checks.map((c3) => [k(s2.level, 2), c3.what, `${k(c3.value, c3.unit === "kg" || c3.unit === "nos" ? 0 : 1)} ${c3.unit}`, `${typeof c3.limit === "number" ? k(c3.limit, 0) : c3.limit} ${c3.unit}`, c3.clause, c3.ok ? "PASS" : "CHECK"])), status: gy.sets.flatMap((s2) => s2.checks.map((c3) => c3.ok ? "PASS" : "CHECK")) };
+      const anchT = { title: "Guy anchors and fittings: loads for the client", note: "Working loads at each anchor, along the rope. The anchor block, its uplift and sliding checks, and the fittings are by others. Fittings (shackles, rigging screws to IS 3121, thimbles) need a minimum breaking load of not less than the value shown.",
+        columns: ["Level (m)", "Anchors", "Radius (m)", "Rope tension (kg)", "Horizontal pull (kg)", "Uplift (kg)", "Case", "Fittings: minimum breaking load (kg)"],
+        rows: gy.sets.map((s2) => [k(s2.level, 2), s2.n, k(s2.radius, 2), k(s2.anchor.tension, 0), k(s2.anchor.horizontal, 0), k(s2.anchor.uplift, 0), s2.anchor.combo, k(s2.fittingMbl, 0)]) };
+      const caseT = { title: "Load cases: guy tensions and stack response", note: "Tension in each guy of each set, in plan order from the first guy. Wind direction in degrees from +x. Stack base vertical includes the guys' pull.",
+        columns: ["Case", ...gy.sets.map((s2) => `Tensions at ${k(s2.level, 2)} m (kg)`), "Top deflection (cm)", "Largest deflection (cm) at (m)", "Base moment (kg\u00B7m)", "Base shear (kg)", "Base vertical (kg)", "Iterations"],
+        rows: gy.cases.map((c3) => [c3.name, ...c3.tensions.map((t2) => t2.map((v) => k(v, 0)).join(" / ")), k(c3.topDeflCm, 2), `${k(c3.maxDeflCm, 2)} at ${k(c3.maxDeflEl, 1)}`, k(c3.baseMoment, 0), k(c3.baseShear, 0), k(c3.baseV, 0), c3.iterations]) };
+      return [basis, setT, chkT, anchT, caseT];
+    })() : [];
     if (r.tower) {
       // Structurally supported: preliminary basis flagged in the roll-up, tower row added.
       const twSt = r.summary.status.tower ?? "PASS";
@@ -6804,6 +7085,7 @@ var Engine = (() => {
     }
     const sheetsOut = [
       ...(r.tower ? [{ id: "tower", title: "Supporting tower", tables: towerTables }] : []),
+      ...(r.guyed ? [{ id: "guys", title: "Guys", tables: guyTables }] : []),
       { id: "geometry", title: "Geometry", tables: [zoneTable, segmentTable, platformTable] },
       { id: "loads", title: "Loads & dynamics", tables: [loadsTable, weightTable, massTable, stiffnessTable, rayleighTable, modalTable, femTable, pDeltaTable, spectrumTable, modeShapeTable] },
       { id: "wind", title: "Wind", tables: [speedTable, acrossTable, gustTable, staticWindTable, gefWindTable, deflectionCaseTable, nodeDispTable, deflectionTable] },
@@ -6812,7 +7094,7 @@ var Engine = (() => {
       { id: "foundation", title: "Foundation", tables: [foundationComboTable, baseGeom, baseCalc, baseIteration, basePartD, baseChecks] },
       { id: "flanges", title: "Flanges", tables: [flangeTable] },
       { id: "fatigue", title: "Fatigue", tables: [fatBasisTable, fatModeTable, fatDetailTable] },
-      { id: "fdnloads", title: "Foundation loads (for the client)", tables: fdnTables },
+      { id: "fdnloads", title: "Foundation loads (for the client)", tables: r.guyed ? [...fdnTables, guyTables[3]] : fdnTables },
       { id: "cases", title: "Load cases", tables: [caseTable, comboTable, reactionTable, memberStressTable, memberForcesTable] },
       { id: "fabrication", title: "Fabrication", tables: [devTable, bomTable, recTable, boltTable, weldTable, liftingLugTable] },
       { id: "summary", title: "Summary", tables: [summaryTable, statusTable, findingsTable] }
@@ -8056,9 +8338,9 @@ ${fmt(e.pos.y)}\r
     maxPasses: 60
   };
   var ceilTo = (v, step) => Math.ceil(v / step - 1e-9) * step;
-  const STRUCT_OPT_MSG = "Not available for a structurally supported stack in this version: this optimiser targets the free-standing cantilever (base moment, H/200 deflection, cantilever anchors). Size these by hand from the 3D frame results.";
+  const STRUCT_OPT_MSG = "Not available for a structurally supported or guyed stack in this version: this optimiser targets the free-standing cantilever (base moment, H/200 deflection, cantilever anchors). Size these by hand from the 3D frame results.";
   function optimiseThicknesses(input, options = {}) {
-    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
     const opt = { ...defaultOptimiseOptions, ...options };
     const base = solve(input);
     const weightBefore = base.summary.totalWeight;
@@ -8210,7 +8492,7 @@ ${fmt(e.pos.y)}\r
      allowable (default 90 %), using the forces already worked out for the foundation combinations. Bolts, concrete bearing and embedment are NOT
      cured by plate thickness; they are reported separately. It suggests; it never applies on its own. */
   function optimiseBaseChair(input, options = {}) {
-    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
     const margin = options.margin ?? 0.9;
     const minPlate = options.minPlate ?? 8;
     const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -8292,7 +8574,7 @@ ${fmt(e.pos.y)}\r
       input.design.method (WS: IS 800:1984 allowables; LS: IS 800:2007 design strengths on factored loads). */
   var ANCHOR_BOLT_SIZES = [20, 24, 27, 30, 33, 36, 39, 42, 45, 48, 52, 56, 64];
   function optimiseAnchorBolts(input, options = {}) {
-    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
     const margin = options.margin ?? 0.9;
     const minSize = options.minSize ?? 24;   // practical floor, an assumption (not a code clause): very small anchor bolts at a large count are impractical on a chimney base
     const sizes = (options.sizes ?? ANCHOR_BOLT_SIZES).filter((d) => d >= minSize);
@@ -8397,7 +8679,7 @@ ${fmt(e.pos.y)}\r
     };
   }
   function compareStrakeOptions(input, options = {}) {
-    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
     const build = (override) => {
       const trial = { ...input, strakesOverride: override };
       const opt = optimiseThicknesses(trial, options);
