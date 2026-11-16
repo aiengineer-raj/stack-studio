@@ -1,0 +1,15 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+const p=await b.newPage({viewport:{width:1600,height:1000}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);
+await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(1000);
+const inp=await p.$('input[type=file]');await inp.setInputFiles(__dirname+'/jobs/Chakan-30m-600-structurally-supported.stack.json');await p.waitForTimeout(6000);
+const tab=async(re)=>{await p.evaluate((re)=>{const t=[...document.querySelectorAll('.wbtab')].find(b=>new RegExp(re,'i').test(b.title||b.textContent));if(t)t.click()},re);await p.waitForTimeout(1500);};
+await tab('^Platforms$');
+await p.evaluate(()=>{const bt=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Add platform');bt.click()});await p.waitForTimeout(6000);
+console.log(await p.evaluate(()=>[...document.querySelectorAll('select')].filter(s=>/EL /.test(s.options[0]?.text||'')).map(s=>s.value).join(',')));
+await p.screenshot({path:'plat_tab.png'});
+await tab('^3D$');await p.waitForTimeout(3000);await p.evaluate(()=>{const bt=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Iso');bt&&bt.click()});await p.waitForTimeout(4000);
+await p.screenshot({path:'plat_3d.png'});console.log('model panel',await p.evaluate(()=>{const t=document.body.innerText;const i=t.indexOf('Platforms\ntower');return t.slice(i,i+60)}));
+console.log('errs',errs);await b.close();})();

@@ -1,0 +1,12 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1600,height:1000}});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>d.dismiss());
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(800);
+const tab=async(re)=>{await p.evaluate((re)=>{const t=[...document.querySelectorAll('.wbtab')].find(b=>new RegExp(re,'i').test(b.title||b.textContent));if(t)t.click()},re);await p.waitForTimeout(2000);};
+const has=(re)=>p.evaluate((re)=>new RegExp(re).test(document.body.innerHTML),re);
+await tab('^Base$');console.log('self base tab: fdn sheet',await has('Design loads at the stack base'));
+await p.setInputFiles('#f-file',__dirname+'/jobs/Chakan-30m-600-structurally-supported.stack.json');await p.waitForTimeout(8000);
+await tab('^Tower$');console.log('tower: guides table',await has('Tie guides \\(sliding'),'guide inputs',await has('Erection temperature'),'detailing',await has('Connection detailing \\(IS 800'));
+await tab('^Base$');console.log('base: fdn sheet',await has('Design loads per support'),'cast-in',await has('Anchor bolts and base plates to be cast in'));
+await tab('^Report$');console.log('report: fdn',await has('Foundation loads \\(for the client\\)'),'guides rollup',await has('Tie guides \\(thermal sliding\\)'));
+console.log('errs',errs);await b.close();})();

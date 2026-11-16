@@ -1,0 +1,17 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});const p=await b.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1.5});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>{if(!/^Opened/.test(d.message()))errs.push('dialog: '+d.message().slice(0,200));d.dismiss()});
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(800);
+await p.setInputFiles('#f-file',__dirname+'/jobs/30m-1100-Aurangabad.stack.json');await p.waitForTimeout(5000);
+const tab=async(re)=>{await p.evaluate((re)=>{[...document.querySelectorAll('.wbtab')].find(b=>new RegExp(re,'i').test(b.title||b.textContent)).click()},re);await p.waitForTimeout(2500);};
+await tab('^Project$');await p.evaluate(()=>{const f=[...document.querySelectorAll('#inputs .field')].find(x=>/^Support type/.test(x.textContent));const s=f.querySelector('select');s.value='guyed';s.dispatchEvent(new Event('change'));});await p.waitForTimeout(6000);
+await tab('Guys');const t0=Date.now();
+await p.evaluate(()=>{const x=[...document.querySelectorAll('#inputs button')].find(b=>b.textContent.includes('Suggest rope size'));setTimeout(()=>x.click(),0);});
+await p.waitForSelector('.sg-actions',{timeout:500000});console.log('seconds',Math.round((Date.now()-t0)/1000));
+await p.evaluate(()=>document.querySelector('.sg-actions').scrollIntoView({block:'end'}));await p.waitForTimeout(600);
+await p.screenshot({path:__dirname+'/out/app-optimiser-guys.png'});
+console.log(await p.evaluate(()=>[...document.querySelectorAll('.suggest tbody tr')].map(r=>[...r.children].map(c=>c.textContent).join(' | ')).join('\n')));
+await p.evaluate(()=>document.querySelector('.sg-actions button.apply').click());await p.waitForTimeout(8000);
+console.log('after apply:',await p.evaluate(()=>[...document.querySelectorAll('#inputs p.hint')].map(x=>x.textContent).filter(t=>/^Set \d: /.test(t)).join(' || ')));
+console.log('final status',await p.evaluate(()=>document.body.innerText.match(/FINAL STATUS\s*\n?\s*●?\s*(\w+)/)?.[1]),'defl',await p.evaluate(()=>document.body.innerText.match(/Top deflection\s*\n?\s*([\d.]+)/)?.[1]));
+console.log('errs',errs);await b.close();})();

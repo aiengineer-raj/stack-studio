@@ -5503,9 +5503,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.10.0";
+  var ENGINE_VERSION = "4.11.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.11.0", change: "Structure supported stacks: tap any tower member in the 3D model to identify it. The member turns yellow and a card shows its number, type, section, position (leg or face), level, joints, length, slenderness, largest tension and compression, governing case and stress ratio. The numbers are the same as report Appendix A." },
     { version: "4.10.0", change: "Word report: a new button beside Print report downloads the report as an editable Word file (.docx) with the same sections, tables, figures, landscape pages for wide tables, page header and page numbers. The numbers are read from the report; nothing is recalculated." },
     { version: "4.9.1", change: "The Fabrication tab is removed from all support types (self-supported, tied, structure supported, three-leg, guyed). The analysis, results and printed report are unchanged." },
     { version: "4.9.0", change: "Printed report, tower jobs: Appendix A lists every tower member. Elevation of each face with the member numbers marked; a summary by group, level band and section with the worst ratio; a schedule of all members (number, group, section, joints, levels, length, slenderness, largest tension and compression, governing combination, ratio, status); and a joint list with coordinates." },

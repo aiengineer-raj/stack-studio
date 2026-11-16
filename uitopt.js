@@ -1,0 +1,15 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});const p=await b.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1.5});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>{if(!/^Opened/.test(d.message()))errs.push('dialog: '+d.message().slice(0,200));d.dismiss()});
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(800);
+await p.setInputFiles('#f-file',__dirname+'/jobs/Chakan-30m-600-structurally-supported.stack.json');await p.waitForTimeout(12000);
+await p.evaluate(()=>{[...document.querySelectorAll('.wbtab')].find(b=>/^Tower$/i.test(b.title||b.textContent.replace(/^\W+/,''))||/Tower/.test(b.textContent)).click()});await p.waitForTimeout(2500);
+await p.evaluate(()=>{[...document.querySelectorAll('#inputs .wbpt')].find(s=>s.textContent==='Design & seismic').click()});await p.waitForTimeout(1500);
+const steel0=await p.evaluate(()=>document.body.innerText.match(/Tower steel[^\n]*/)?.[0]);
+const t0=Date.now();await p.evaluate(()=>{const x=document.querySelector('#run-tower-opt');setTimeout(()=>x.click(),0);});
+await p.waitForFunction(()=>[...document.querySelectorAll('#inputs button')].some(b=>b.textContent==='Apply these sections'),{timeout:500000});console.log('seconds',Math.round((Date.now()-t0)/1000));
+await p.evaluate(()=>[...document.querySelectorAll('#inputs button')].find(b=>b.textContent==='Apply these sections').scrollIntoView({block:'end'}));await p.waitForTimeout(600);
+await p.screenshot({path:__dirname+'/out/app-optimiser-tower.png'});
+console.log(await p.evaluate(()=>{const bx=[...document.querySelectorAll('#inputs button')].find(b=>b.textContent==='Apply these sections').parentElement;return bx.innerText.slice(0,900)}));
+await p.evaluate(()=>[...document.querySelectorAll('#inputs button')].find(b=>b.textContent==='Apply these sections').click());await p.waitForTimeout(14000);
+console.log('errs',errs);await b.close();})();

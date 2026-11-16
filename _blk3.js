@@ -2850,6 +2850,7 @@
     renderSheets();
     renderReport();
     renderWorkbench();
+    try { renderMemberCard(); } catch (eCard) {}
   }
 
   /* ── Workbench shell: menu bar, icon rail, page title, status bar ─────
@@ -3402,6 +3403,7 @@
         if (tv3 === 'loadpath') { var Nf = lpForce(twr, m.id), rel = Math.abs(Nf) / lpMax; rad = 0.012 + 0.085 * Math.sqrt(rel); nSide = 8;
           matT = glowMat(rel < 0.01 ? 0x6b7480 : Nf < 0 ? 0xe0453a : 0x3a8ae0); if (STATE.lpSel === m.id) matT = glowMat(0xffd400); }
         else if (tv3 === 'build') matT = STATE.buildSel === m.id ? glowMat(0xffd400) : m.custom ? glowMat(0x35c46a) : m.edited ? glowMat(0xb08cf0) : u > 1 ? glowMat(0xd64545) : null;
+        if (!tv3 && STATE.memSel === m.id) { matT = glowMat(0xffd400); rad = Math.max(rad * 1.5, 0.035); }
         var geo = new THREE.CylinderGeometry(rad, rad, len, nSide, 1, false);
         var mesh = new THREE.Mesh(geo, matT || towerMat(hex));
         mesh.position.copy(a).add(b).multiplyScalar(0.5);
@@ -4061,6 +4063,7 @@
       // not an instant cut -- the deliberate "select and focus" gesture,
       // distinct from the existing hover highlight which stays instant.
       if (!moved && towerView() && towerClick()) return;
+      if (!moved && memberTap(e)) return;
       if (!moved && is3d() && STATE.focus != null && !BEND.uOn.value) {
         STATE.probeSeg = STATE.focus; applyView3(); render3dPanel(); update3dChrome();
         return;
@@ -4423,6 +4426,7 @@
   }
 
   function update3dChrome() {
+    try { renderMemberCard(); } catch (eCard2) {}
     ensure3dChrome();
     if (!result || !is3d()) return;
     var t = document.getElementById('v3tabs');
@@ -4478,6 +4482,86 @@
     } else { STATE.editStack = (STATE.editStack || []).concat([prev]); STATE.buildMsg = { bad: false, text: okMsg }; }
     STATE.buildSel = null; STATE.buildPick = null;
     rebuildModel(); render3dPanel(); update3dChrome();
+  }
+  /* ── Tap a tower member to identify it ────────────────────────────────
+     Works in every 3D view of a structure supported stack (the load path and build views keep their own panels).
+     A tap that lands on a member selects it; a near miss picks the member closest to the tap on screen, because the
+     members are thin. The card only reads values already in the result: the same numbers as report Appendix A. */
+  var MEM_GROUP = { leg: 'Leg', bracing: 'Bracing', horizontal: 'Horizontal', topPerimeter: 'Top perimeter beam', topGrid: 'Top grid beam', deckGrid: 'Deck beam', tieFrame: 'Tie frame', strut: 'Tie strut' };
+  function memberTap(e) {
+    if (!result || !result.tower || !camera || !modelGroup || towerView() || BEND.uOn.value) return false;
+    var cv = $('#gl'); if (!cv) return false;
+    var rect = cv.getBoundingClientRect();
+    if (e && e.clientX != null) { pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1; pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1; }
+    raycaster.setFromCamera(pointer, camera);
+    var hits = raycaster.intersectObjects(modelGroup.children, false), mid = null;
+    for (var i = 0; i < hits.length; i++) { var u = hits[i].object.userData || {}; if (!hits[i].object.visible) continue; if (u.member != null && u.tower) { mid = u.member; } break; }
+    if (mid == null) {
+      // nearest member on screen, within a finger's width
+      var px = (pointer.x * 0.5 + 0.5) * rect.width, py = (-pointer.y * 0.5 + 0.5) * rect.height, tol = e && e.pointerType === 'touch' ? 22 : 10, best = tol, bestZ = Infinity;
+      var A = new THREE.Vector3(), B = new THREE.Vector3();
+      modelGroup.children.forEach(function (o) {
+        var u = o.userData || {}; if (u.member == null || !u.tower || !o.visible || !o.geometry || !o.geometry.parameters) return;
+        var half = o.geometry.parameters.height / 2;
+        A.set(0, half, 0); B.set(0, -half, 0); o.localToWorld(A); o.localToWorld(B); A.project(camera); B.project(camera);
+        if (A.z > 1 || B.z > 1) return;
+        var ax = (A.x * 0.5 + 0.5) * rect.width, ay = (-A.y * 0.5 + 0.5) * rect.height, bx = (B.x * 0.5 + 0.5) * rect.width, by = (-B.y * 0.5 + 0.5) * rect.height;
+        var dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, t = L2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)) : 0;
+        var d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy)), z = A.z + t * (B.z - A.z);
+        if (d < best - 1.5 || (d <= best + 1.5 && d <= tol && z < bestZ)) { best = Math.min(best, d); bestZ = z; mid = u.member; }
+      });
+      // a tap on the stack shell or another solid part in front is not a tap on a member behind it
+      if (mid != null && hits.length && hits[0].object.visible && (hits[0].object.userData || {}).member == null && hits[0].object.userData && hits[0].object.userData.segment) mid = null;
+    }
+    if (mid == null) { if (STATE.memSel != null) { STATE.memSel = null; rebuildModel(); renderMemberCard(); } return false; }
+    STATE.memSel = STATE.memSel === mid ? null : mid;
+    rebuildModel(); renderMemberCard();
+    return true;
+  }
+  function hEsc(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function memberWhere(tw, m, nd) {
+    var g = tw.geometry, nL = g.nLegs, a = nd[m.i], b = nd[m.j];
+    var legsAt = function (y) { var best = null; (g.legPlanAt || []).forEach(function (q) { if (!best || Math.abs(q.y - y) < Math.abs(best.y - y)) best = q; }); return best ? best.legs : g.legPlan; };
+    var nearLeg = function (p) { var L = legsAt(p[1]), k = -1, d = 1e9; L.forEach(function (q, ix) { var dd = Math.hypot(p[0] - q[0], p[2] - q[1]); if (dd < d) { d = dd; k = ix; } }); return d < 0.03 ? k : -1; };
+    if (m.group === 'leg') { var k = nearLeg(a); if (k < 0) k = nearLeg(b); return k >= 0 ? 'Leg L' + (k + 1) : 'Leg'; }
+    var onFace = function (p, f) { var L = legsAt(p[1]), p0 = L[f], p1 = L[(f + 1) % nL], ux = p1[0] - p0[0], uz = p1[1] - p0[1], ul = Math.hypot(ux, uz) || 1; return Math.abs((p[0] - p0[0]) * uz - (p[2] - p0[1]) * ux) / ul < 0.03; };
+    for (var f = 0; f < nL; f++) if (onFace(a, f) && onFace(b, f)) return 'Face ' + (f + 1) + ' (between legs L' + (f + 1) + ' and L' + ((f + 1) % nL + 1) + ')';
+    return 'Inside the tower, in plan';
+  }
+  function renderMemberCard() {
+    var stage = $('#stage'); if (!stage) return;
+    var card = document.getElementById('memcard'), hint = document.getElementById('memhint');
+    var tw = result && result.tower, show3d = tw && !towerView() && !$('#stage').hidden;
+    var row = tw && STATE.memSel != null ? tw.memberRows.filter(function (x) { return x.id === STATE.memSel; })[0] : null;
+    if (STATE.memSel != null && !row) STATE.memSel = null;
+    if (!hint) { hint = document.createElement('div'); hint.id = 'memhint'; hint.style.cssText = 'position:absolute;left:12px;top:12px;z-index:6;padding:5px 10px;font:600 11px/1.3 Arial,sans-serif;background:rgba(15,20,27,0.78);color:#e6ebf2;border-left:3px solid #ffd400;pointer-events:none'; hint.textContent = 'Tap any tower member to see which one it is'; stage.appendChild(hint); }
+    hint.style.display = show3d && !row ? '' : 'none';
+    hint.style.top = (is3d() ? 62 : 12) + 'px';
+    if (!row || !show3d) { if (card) card.remove(); return; }
+    var nd = towerNodeMap(tw), m = tw.model.members.filter(function (q) { return q.id === row.id; })[0];
+    if (!m) { if (card) card.remove(); return; }
+    var a = nd[m.i], b = nd[m.j], LS = tw.method === 'LS', T = LS ? row.nEnv.lsT : row.nEnv.wsT, C = LS ? row.nEnv.lsC : row.nEnv.wsC;
+    var ok = row.design.ratio <= 1 && row.slOk, why = row.design.ratio > 1 ? 'over-stressed' : !row.slOk ? 'too slender' : '';
+    var el0 = Math.min(a[1], b[1]), el1 = Math.max(a[1], b[1]);
+    var line = function (k, v) { return '<div style="display:flex;gap:10px;padding:2px 0;border-top:1px solid rgba(255,255,255,0.08)"><span style="flex:0 0 124px;color:#9fb0c4">' + k + '</span><span style="flex:1;font-weight:600;color:#f2f5f9;text-align:right">' + v + '</span></div>'; };
+    if (!card) { card = document.createElement('div'); card.id = 'memcard'; stage.appendChild(card); }
+    card.style.cssText = 'position:absolute;left:12px;top:' + (is3d() ? 62 : 12) + 'px;max-height:calc(100% - ' + (is3d() ? 120 : 24) + 'px);overflow:auto;z-index:7;width:300px;max-width:calc(100% - 24px);padding:10px 12px 10px;font:12px/1.4 Arial,sans-serif;background:rgba(15,20,27,0.93);color:#e6ebf2;border-left:4px solid #ffd400;box-shadow:0 6px 22px rgba(0,0,0,0.45)';
+    card.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px;color:#fff;flex:1">Member ' + row.id + ' · ' + (MEM_GROUP[m.group] || m.group) + '</b>' +
+      '<span style="padding:2px 7px;font:700 10.5px/1.3 Arial,sans-serif;color:#fff;background:' + (ok ? '#17703a' : '#b3261e') + '">' + (ok ? 'OK' : 'FAILS') + '</span>' +
+      '<button type="button" id="memcard-x" title="Close" style="border:0;background:none;color:#cfd8e3;font:700 16px/1 Arial,sans-serif;cursor:pointer;padding:0 2px">×</button></div>' +
+      '<div>' +
+      line('Section', hEsc(m.section) + (m.custom ? ' (added by you)' : m.edited ? ' (resized by you)' : '')) +
+      line('Where', memberWhere(tw, m, nd)) +
+      line('Level', el1 - el0 < 0.005 ? 'EL ' + num(el0, 2) + ' m' : 'EL ' + num(el0, 2) + ' to ' + num(el1, 2) + ' m') +
+      line('Joints', m.i + ' to ' + m.j) +
+      line('Length', num(row.L, 3) + ' m') +
+      line('Slenderness KL/r', num(row.KLr, 1) + ' (limit ' + row.slLimit + ')') +
+      line('Largest tension', num(Math.max(0, T), 0) + ' kg') +
+      line('Largest compression', num(Math.abs(Math.min(0, C)), 0) + ' kg') +
+      line('Governing case', hEsc(row.design.comboName || row.design.combo || '—')) +
+      line('Stress ratio', '<span style="color:' + (ok ? '#7fe0a0' : '#ff8f87') + '">' + num(row.design.ratio, 3) + (why ? ' · ' + why : '') + '</span>') +
+      '</div><div style="margin-top:6px;font-size:10.5px;color:#9fb0c4">Shown in yellow in the model. Listed as No. ' + row.id + ' in report Appendix A. Tap it again, or empty space, to clear.</div>';
+    card.querySelector('#memcard-x').onclick = function () { STATE.memSel = null; rebuildModel(); renderMemberCard(); };
   }
   function towerClick() {
     var v = towerView(); if (!v) return false;
@@ -5531,7 +5615,7 @@
     var TW = function (mm) { return Math.round(mm * 56.6929); }, EMU = function (mm) { return Math.round(mm * 36000); };
     var COL = { PASS: '17703A', CHECK: 'B3261E', FAIL: 'B3261E', REVIEW: 'A06A00' };
     var INLINE = { A: 1, B: 1, STRONG: 1, I: 1, EM: 1, SUB: 1, SUP: 1, SPAN: 1, BR: 1, CODE: 1, SMALL: 1, U: 1, MARK: 1, ABBR: 1, LABEL: 1, FONT: 1, VAR: 1, TT: 1 };
-    var esc = function (s) { return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var esc = function (s) { return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
     var bmName = function (id) { return 'bm_' + String(id).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 36); };
     var has = function (e, c) { return !!(e.classList && e.classList.contains(c)); };
     function statusOf(e) { if (!e.classList) return null; for (var k in COL) if (e.classList.contains(k) || e.classList.contains('s-' + k)) return COL[k]; return null; }

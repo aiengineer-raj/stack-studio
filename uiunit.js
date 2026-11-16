@@ -1,0 +1,12 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+const p=await b.newPage({viewport:{width:1600,height:1000}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);
+await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(1000);
+const tab=async(re)=>{await p.evaluate((re)=>{const t=[...document.querySelectorAll('.wbtab')].find(b=>new RegExp(re,'i').test(b.title||b.textContent));if(t)t.click()},re);await p.waitForTimeout(1500);};
+const has=(re)=>p.evaluate((re)=>new RegExp(re).test(document.body.innerText),re);
+await tab('^Loads$');console.log('self: unit weight shown',await has('Platform unit weight'));
+await tab('^Project$');await p.evaluate(()=>{const s=[...document.querySelectorAll('select')].find(e=>[...e.options].map(o=>o.value).join(',')==='self,structural');s.value='structural';s.dispatchEvent(new Event('change'))});await p.waitForTimeout(5000);
+await tab('^Loads$');console.log('structural: unit weight shown',await has('Platform unit weight'),'hint',await has('no platform unit weight here'));
+console.log('errs',errs);await b.close();})();

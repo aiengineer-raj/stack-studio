@@ -1,0 +1,20 @@
+const {chromium}=require('playwright');
+const OUT=process.argv[2]||'.';
+(async()=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+const p=await b.newPage({viewport:{width:1600,height:1000}});
+const errs=[];p.on('pageerror',e=>errs.push('PAGE:'+e.message));p.on('console',m=>{if(m.type()==='error'&&!/ERR_|firebase|net::|Failed to load/i.test(m.text()))errs.push('CON:'+m.text())});
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);
+await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(1200);
+const tab=async(re)=>{await p.evaluate((re)=>{const t=[...document.querySelectorAll('.wbtab')].find(b=>new RegExp(re,'i').test(b.title||b.textContent));if(t)t.click()},re);await p.waitForTimeout(1500);};
+const has=(re)=>p.evaluate((re)=>new RegExp(re).test(document.body.innerText),re);
+await tab('^Project$');
+await p.evaluate(()=>{const s=[...document.querySelectorAll('select')].find(e=>[...e.options].map(o=>o.value).join(',')==='self,structural');s.value='structural';s.dispatchEvent(new Event('change'))});
+await p.waitForTimeout(4000);
+await tab('^Tower$'); console.log('opt btn',await has('Suggest tower sections'),'fit hint',await has('Fitted to the stack'),'ladder sel',await has('Inside the tower, switching'));
+await p.screenshot({path:OUT+'/ui_tower.png'});
+await tab('^Platforms$'); console.log('plat hint',await has('built as a tower deck'));
+await tab('^Results$'); console.log('findings',await p.evaluate(()=>[...document.querySelectorAll('.finding .ttl, .finding b, .finding h4')].map(x=>x.textContent).filter(t=>/deck|ladder|entry|headroom|path/i.test(t)).join(' | ')));
+await tab('^3D$'); await p.waitForTimeout(2500);
+for(const v of ['Iso','Plan','Top close-up','Base close-up']){await p.evaluate((v)=>{const bt=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===v);if(bt)bt.click()},v);await p.waitForTimeout(1500);await p.screenshot({path:OUT+'/ui3d_'+v.replace(/\W/g,'')+'.png'});}
+console.log('errors:',JSON.stringify(errs.slice(0,10)));await b.close();})();

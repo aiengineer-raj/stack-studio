@@ -1,0 +1,24 @@
+const { chromium } = require('playwright-core');
+(async()=>{
+ const b=await chromium.launch({executablePath:'/opt/pw-browsers/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+ const p=await b.newPage({viewport:{width:1600,height:900}});
+ const errs=[];p.on('pageerror',e=>errs.push(e.message.slice(0,200)));
+ await p.route('**/three.min.js',r=>r.fulfill({path:'/tmp/t3/node_modules/three/build/three.min.js',contentType:'text/javascript'}));
+ await p.route('**/firebase-bridge.js',r=>r.fulfill({body:'',contentType:'text/javascript'}));
+ await p.route(/fonts\.(googleapis|gstatic)/,r=>r.abort());
+ await p.goto('file:///home/claude/work-viewfix/stack-studio.html');
+ await p.waitForTimeout(1500);
+ await p.evaluate(()=>window.onFirebaseAuthChange({uid:'x',email:'a@b.c'}));
+ await p.waitForTimeout(4000);
+ const tab=async t=>{await p.getByRole('button',{name:t,exact:true}).first().click();await p.waitForTimeout(900)};
+ await tab('Compare');
+ console.log('before:', await p.evaluate(()=>document.querySelector('.refcheck p+p, .refcheck p:nth-of-type(2)')?.innerText));
+ await p.click('#hyd-load'); await p.waitForTimeout(2500);
+ const txt=await p.evaluate(()=>document.querySelector('#hyd-compare-table').innerText);
+ console.log(txt.split('\n').slice(0,12).join('\n'));
+ console.log('after:', await p.evaluate(()=>document.querySelector('.refcheck').innerText.match(/The current design[^\n]*/)[0]));
+ await p.getByRole('button',{name:'Undo',exact:true}).first().click(); await p.waitForTimeout(2000);
+ console.log('undo:', await p.evaluate(()=>(document.querySelector('.refcheck')||{innerText:''}).innerText.match(/The current design[^\n]*/)?.[0]));
+ console.log('ERR',errs);
+ await b.close();
+})();

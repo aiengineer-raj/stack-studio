@@ -1,0 +1,25 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});const p=await b.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1.5});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>d.dismiss());
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'raj.patil@vedaengg.com'}));await p.waitForTimeout(800);
+await p.setInputFiles('#f-file',__dirname+'/jobs/Chakan-30m-600-structurally-supported.stack.json');await p.waitForTimeout(8000);
+const tab=async(re)=>{await p.evaluate((re)=>{[...document.querySelectorAll('.wbtab')].find(b=>new RegExp(re,'i').test(b.title||b.textContent)).click()},re);await p.waitForTimeout(2500);};
+const sub=async(t)=>{await p.evaluate((t)=>{[...document.querySelectorAll('#inputs .wbpt')].find(s=>s.textContent===t).click()},t);await p.waitForTimeout(1200);};
+await tab('^Tower$');await sub('Geometry');
+const setSel=async(re,v)=>{await p.evaluate(([re,v])=>{const f=[...document.querySelectorAll('#inputs .field')].find(x=>new RegExp(re).test(x.textContent));const s=f.querySelector('select');s.value=v;s.dispatchEvent(new Event('change'));},[re,v]);await p.waitForTimeout(10000);};
+const val=(re)=>p.evaluate((re)=>{const f=[...document.querySelectorAll('#inputs .field')].find(x=>new RegExp(re).test(x.textContent));const e=f&&f.querySelector('input,select');return e?e.value:'none'},re);
+await setSel('^Tower plan','3');
+console.log('plan',await val('^Tower plan'),'base width',await val('Tower width at the base'));
+console.log('version',await p.evaluate(()=>Engine.ENGINE_VERSION));
+console.log('plan row:',await p.evaluate(()=>{const t=[...document.querySelectorAll('#sheets td')].find(x=>/Equilateral triangle/.test(x.textContent));return t?t.textContent:'none'}));
+console.log('wind title:',await p.evaluate(()=>{const t=[...document.querySelectorAll('#sheets *')].find(x=>x.children.length===0&&/Wind on the tower, per panel/.test(x.textContent));return t?t.textContent:'none'}));
+await p.screenshot({path:__dirname+'/out/app-tower-three-leg.png'});
+await sub('Supports & access');console.log('ladder',await val('^Cat ladder'));
+await tab('^Footing$');console.log('fdn legs:',await p.evaluate(()=>[...new Set([...document.querySelectorAll('#sheets td')].map(x=>x.textContent).filter(t=>/^Leg \d$/.test(t)))].join(',')));
+await tab('^3D$');await p.waitForTimeout(3500);await p.screenshot({path:__dirname+'/out/app-3d-three-leg.png'});
+await p.evaluate(()=>{const bt=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Plan'||b.textContent.trim()==='Top');if(bt)bt.click()});await p.waitForTimeout(2500);
+await p.screenshot({path:__dirname+'/out/app-3d-three-leg-plan.png'});
+await tab('Fabrication');await p.click('#fab-generate-ga');await p.waitForSelector('#fab-download-ga',{timeout:20000});console.log('GA:',await p.evaluate(()=>document.querySelector('.fabgen-summary p').textContent));
+// back to square: must return to the original
+await tab('^Tower$');await sub('Geometry');await setSel('^Tower plan','4');console.log('back to square: plan',await val('^Tower plan'),'status',await p.evaluate(()=>window.STATE&&STATE.result?STATE.result.summary.status.overall:'?'));
+console.log('errs',errs);await b.close();})();

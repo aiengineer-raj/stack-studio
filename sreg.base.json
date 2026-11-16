@@ -1,0 +1,30 @@
+{
+ "ank": {
+  "ms": 1280,
+  "overall": "CHECK",
+  "members": 448,
+  "steelKg": 5434.5,
+  "comp": 20604.4,
+  "upl": -14728.9,
+  "worst": 1.1971,
+  "f1": 1.3905,
+  "topDefl": 6.55,
+  "stackBaseM": 19045,
+  "totalW": 11207.9,
+  "access": null
+ },
+ "def": {
+  "ms": 1279,
+  "overall": "CHECK",
+  "members": 441,
+  "steelKg": 4963.4,
+  "comp": 29307,
+  "upl": -23779.9,
+  "worst": 1.5044,
+  "f1": 1.6535,
+  "topDefl": 7.063,
+  "stackBaseM": 8835.4,
+  "totalW": 9497,
+  "access": null
+ }
+}

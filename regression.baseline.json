@@ -1,0 +1,58 @@
+{
+ "Hyderabad 30 m x 1000 (STAAD report)": {
+  "designMoment": 59694.424503196016,
+  "designShear": 3629.3535476232382,
+  "G": 2.2934024865565648,
+  "f1": 0.9641452194444613,
+  "deflection": 13.230112937703472,
+  "boltLoad": 9198.129932186577,
+  "basePlateStress": 1618.787016670402,
+  "gussetStress": 214.708915317147,
+  "embedment": 689.2315658705339,
+  "totalWeight": 13442.270265791976,
+  "anchorBearing": 31.73835735259717,
+  "designMomentAtReportG": 58955.1429774314
+ },
+ "HLL Bhuj 18 m x 400 (Dynastac)": {
+  "designMoment": 13522.94953996397,
+  "designShear": 1418.7852029283724,
+  "G": 3.6370950086315443,
+  "f1": 1.3735322587559937,
+  "deflection": 9.082927071541183,
+  "boltLoad": 6461.910835181451,
+  "basePlateStress": 1116.0557048881747,
+  "gussetStress": 205.40085299368883,
+  "embedment": 629.0183799622051,
+  "totalWeight": 3767.319712067082,
+  "anchorBearing": 24.27892384938262,
+  "designMomentAtReportG": 15957.927765918625
+ },
+ "Haridwar 41 m x 650 (Dynastac)": {
+  "designMoment": 125853.70944179059,
+  "designShear": 5593.385601720092,
+  "G": 3.0596457653742344,
+  "f1": 0.9137345532489353,
+  "deflection": 16.941638796891983,
+  "boltLoad": 9111.012027751407,
+  "basePlateStress": 1462.1891225159318,
+  "gussetStress": 225.18566554007433,
+  "embedment": 682.703672686605,
+  "totalWeight": 22502.69184935574,
+  "anchorBearing": 31.437755034174,
+  "designMomentAtReportG": 110772.31337114846
+ },
+ "Sakshi Agro 30 m x 400 (Dynastac)": {
+  "designMoment": 31046.49476509035,
+  "designShear": 1757.509475207239,
+  "G": 3.3068418396373507,
+  "f1": 0.7536828927411988,
+  "deflection": 13.673507171428096,
+  "boltLoad": 8192.59709225924,
+  "basePlateStress": 1962.9382591147469,
+  "gussetStress": 264.7898219864008,
+  "embedment": 613.8852749497865,
+  "totalWeight": 11808.21346442893,
+  "anchorBearing": 28.268743329021497,
+  "designMomentAtReportG": 28090.58214508903
+ }
+}

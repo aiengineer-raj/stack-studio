@@ -1,0 +1,11 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1500,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.route('**/three.min.js',r=>r.fulfill({path:__dirname+'/three.min.js'}));await p.route(/firebase|googleapis|gstatic/,r=>r.abort());
+await p.goto('file://'+__dirname+'/stack-studio.html');await p.waitForTimeout(1500);
+await p.evaluate(()=>window.onFirebaseAuthChange&&window.onFirebaseAuthChange({email:'t@vedaengg.com'}));
+await p.setInputFiles('#f-file',process.argv[2]);await p.waitForTimeout(8000);
+await p.evaluate(()=>{[...document.querySelectorAll('.wbtab')].find(b=>/^Report$/i.test((b.title||b.textContent).trim())).click()});await p.waitForTimeout(4000);
+const info=await p.evaluate(()=>{const R=document.querySelector('#reportpane');const c={};R.querySelectorAll('*').forEach(e=>{if(e.closest('svg')&&e.tagName!=='svg')return;const k=e.tagName.toLowerCase()+(e.className&&typeof e.className==='string'?'.'+e.className.trim().split(/\s+/).join('.'):'');c[k]=(c[k]||0)+1});
+const top=[...R.children].map(e=>e.tagName.toLowerCase()+(e.className?'.'+e.className:'')+(e.id?'#'+e.id:'')+' ['+e.children.length+'] '+(e.textContent||'').slice(0,50).replace(/\s+/g,' '));
+return {c,top:top.slice(0,80),n:R.children.length,rowspan:R.querySelectorAll('[rowspan]').length,colspan:R.querySelectorAll('[colspan]').length,svg:R.querySelectorAll('svg').length,img:R.querySelectorAll('img').length,inl:R.querySelectorAll('[style]').length,len:R.innerHTML.length}});
+console.log(JSON.stringify(info,null,0).slice(0,6000));console.log(errs);await b.close()})();
