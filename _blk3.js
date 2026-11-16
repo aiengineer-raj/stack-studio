@@ -805,7 +805,10 @@
     /* numeric field bound to a path */
     function N(body, label, path, unit, step, opts) {
       opts = opts || {};
-      body.appendChild(field(label, unit, numberInput(getPath(i, path) != null ? getPath(i, path) : (opts.dflt != null ? opts.dflt : 0), step || 1, function (v) {
+      // an input a saved design does not carry shows the value the engine uses: the tower default, or the one given here
+      var dflt0 = opts.dflt;
+      if (dflt0 == null && path.indexOf('support.tower.') === 0) { var dv0 = getPath(Engine.defaultTower, path.slice(14)); if (typeof dv0 === 'number') dflt0 = dv0; }
+      body.appendChild(field(label, unit, numberInput(getPath(i, path) != null ? getPath(i, path) : (dflt0 != null ? dflt0 : 0), step || 1, function (v) {
         recompute(function (d) { setPath(d, path, v); if (opts.also) opts.also(d); });
       }), { hint: opts.hint, assumption: opts.assumption }));
     }
@@ -929,6 +932,25 @@
           recompute(function (d) { setPath(d, path, arr); });
         }), { hint: hint }));
       }
+      // STAAD.Pro export of the frame exactly as analysed
+      (function () {
+        var env = (tw0.stackBase || 'envelope') === 'envelope';
+        var mk = function (label, base) {
+          var bt = el('button', 'pill', label); bt.style.cssText = 'cursor:pointer;background:none;color:var(--blue-glow);margin:2px 8px 8px 0';
+          bt.onclick = function () {
+            var sf = null; try { sf = Engine.staadFile(result, base); } catch (err) { alert('Could not write the STAAD file: ' + err.message); return; }
+            if (!sf) { alert('Run a structurally supported design first.'); return; }
+            var blob = new Blob([sf.text], { type: 'text/plain' }), a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = String(STATE.designName || 'stack').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') + (base ? '-' + base + '-base' : '') + '.std';
+            a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+          };
+          return bt;
+        };
+        if (env) { b.appendChild(mk('Download STAAD file, stack base fixed (.std)', 'fixed')); b.appendChild(mk('Download STAAD file, stack base pinned (.std)', 'pinned')); }
+        else b.appendChild(mk('Download STAAD file (.std)', null));
+        b.appendChild(el('p', 'hint', 'Writes this frame for STAAD.Pro exactly as the tool analyses it: joints, members, sections, supports, releases, every load case and every combination (seismic left out: add it in STAAD). Open it in STAAD, run it, and compare the support reactions with the Foundation loads sheet.'));
+      })();
       b.appendChild(el('p', 'hint', 'Square tower, legs at the four corners, stack on the centre line. Elevations are from the stack base. The stack is tied to the tower at the tie levels by four struts released at the stack end, so the stack carries its own weight and the tower takes the horizontal load.'));
       N(b, 'Tower width (c/c of legs)', 'support.tower.baseWidth', 'm', 0.05);
       LIST(b, 'Horizontal levels', 'support.tower.levels', 'm', 'Every level gets horizontals on all four faces; the highest is the top platform. Separate with commas.');

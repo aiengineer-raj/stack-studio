@@ -139,6 +139,7 @@ var Engine = (() => {
     units: () => units,
     validate: () => validate,
     towerAnalysis: () => towerAnalysis,
+    staadFile: () => staadFile,
     towerSectionList: () => towerSectionList,
     towerSection: () => towerSection,
     buildTower: () => buildTower,
@@ -3106,7 +3107,7 @@ var Engine = (() => {
     const steelKg = tw.members.filter((m) => m.group !== "stack").reduce((s, m) => s + m.massPerM * fa.members.get(m.id).L, 0);
     const groupsKg = {}; tw.members.filter((m) => m.group !== "stack").forEach((m) => { groupsKg[m.group] = (groupsKg[m.group] || 0) + m.massPerM * fa.members.get(m.id).L; });
     const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
-    return {
+    const outT = {
       config: T, method: LS ? "LS" : "WS", nodes: tw.nodes.size, members: tw.members.length, dof: fa.dofCount, ms: Date.now() - t0,
       geometry: { W: tw.W, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, deckInfo: (tw.deckInfo || []).map((d) => ({ ...d, live: d.type === "Service" ? (input.allowances?.liveLoadService ?? T.gratingLive) : d.type === "Landing" ? (input.allowances?.liveLoadLanding ?? T.gratingLive) : T.gratingLive })), hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos, railGaps: tw.railGaps },
       access: towerAccessChecks(tw),
@@ -3117,6 +3118,111 @@ var Engine = (() => {
       fieldS, fieldG, fieldEQ, seismic: seis ? seis.summary : null, topDeflectionCm: topDefl, towerTopDeflectionCm: towerTopDefl, modes,
       bolts, steelKg, steelKgWithFactor: steelKg * T.selfWeightFactor, groupsKg, weak: fa.weak, pDelta, collarLoads, dlReactions: dlReac
     };
+    // STAAD file of this frame, built only when asked for (kept off the saved result: not enumerable)
+    Object.defineProperty(outT, "staadFile", { enumerable: false, value: () => towerStaadText(input, tw, cases, combos, {
+      title: `${input.project?.title || input.project?.name || "Stack"}: ${input.geometry.totalHeight} m stack in a ${tw.W} m square tower`, stackBase: towerConfig(input).stackBase, Estack: E_stack, segments, seismic: !!seis,
+      windNote: "8 directions (0, 90, 180, 270 on a face; 45, 135, 225, 315 onto a corner)" + (windG.length ? "; set S = static wind, set G = gust-factor wind on the stack" : "") }) });
+    return outT;
+  }
+  /** STAAD.Pro input file (.std) of the stack + tower frame exactly as analysed here: joints, members, sections, materials, supports,
+   *  releases, every primary load case as explicit member and joint loads (no SELFWEIGHT, so the reactions can be compared one to one)
+   *  and the working and factored combinations as REPEAT LOAD cases (valid for a P-delta run). Units metre and kg (force).
+   *  Seismic is by response spectrum in this tool and is not written: add it in STAAD. */
+  function towerStaadText(input, tw, cases, combos, info) {
+    const T = tw.T, L = [];
+    const f = (v, d = 4) => { const s = (Math.abs(v) < 5e-10 ? 0 : v).toFixed(d); return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s; };
+    const ranges = (ids) => { const a = [...ids].sort((p, q) => p - q), out = []; for (let i = 0; i < a.length; i++) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; out.push(j - i >= 2 ? `${a[i]} TO ${a[j]}` : j > i ? `${a[i]} ${a[j]}` : `${a[i]}`); i = j; } return out; };
+    // STAAD reads at most 79 characters a line; a trailing hyphen continues the command
+    const wrap = (tokens, tail = "") => { let line = ""; const body = [...tokens]; if (tail) body.push(tail); body.forEach((tk, k) => { if (line && (line + " " + tk).length > 74) { L.push(line + " -"); line = tk; } else line = line ? line + " " + tk : tk; }); if (line) L.push(line); };
+    const semi = (items) => { let line = ""; for (const it of items) { if (line && (line + " " + it).length > 76) { L.push(line); line = it; } else line = line ? line + " " + it : it; } if (line) L.push(line); };
+    L.push("STAAD SPACE");
+    L.push("START JOB INFORMATION", `ENGINEER DATE ${new Date().toISOString().slice(0, 10)}`, "END JOB INFORMATION");
+    const cmt = (txt) => { for (const part of String(txt).match(/.{1,74}(\s|$)/g) || []) L.push("* " + part.trim()); };
+    cmt(info.title);
+    cmt(`Written by Stack Studio engine ${ENGINE_VERSION}: the same frame model the tool analyses.`);
+    cmt("Y is vertical; elevations are from the stack base. Leg 1 at (0,0,0); the tower runs to x = +W, z = -W.");
+    cmt(`Stack base: ${info.stackBase}. Legs: ${T.legSupport}. Stack sections use the corroded shell thickness.`);
+    cmt("Loads are written explicitly (no SELFWEIGHT) so that support reactions match the tool case by case.");
+    cmt("Tower self weight is the section mass x " + f(T.selfWeightFactor, 3) + " (connections).");
+    cmt("Bracing members are MEMBER TRUSS. Struts are released at the stack (FY MX MY MZ) so the stack can slide up.");
+    if (info.seismic) cmt("SEISMIC IS NOT INCLUDED: the tool uses a response spectrum (IS 1893). Add it in STAAD if it governs.");
+    cmt("Wind cases: " + info.windNote);
+    cmt("Load numbers: primary cases from 1; working combinations from 101; factored combinations from 201.");
+    L.push("UNIT METER KG");
+    L.push("JOINT COORDINATES");
+    semi([...tw.nodes].sort((p, q) => p[0] - q[0]).map(([id, p]) => `${id} ${f(p[0])} ${f(p[1])} ${f(p[2])};`));
+    L.push("MEMBER INCIDENCES");
+    semi(tw.members.map((m) => `${m.id} ${m.i} ${m.j};`));
+    const truss = tw.members.filter((m) => m.truss).map((m) => m.id);
+    if (truss.length) { L.push("MEMBER TRUSS"); wrap(ranges(truss)); }
+    // materials: tower steel and the stack shell (modulus reduced for temperature); real densities, though no SELFWEIGHT is used
+    const Es = T.E * 1e4, Est = (info.Estack || T.E) * 1e4;
+    L.push("DEFINE MATERIAL START", "ISOTROPIC TOWERSTEEL", `E ${f(Es, 0)}`, "POISSON 0.3", "DENSITY 7850", "ALPHA 1.2E-05", "DAMP 0.02",
+      "ISOTROPIC STACKSHELL", `E ${f(Est, 0)}`, "POISSON 0.3", "DENSITY 7850", "ALPHA 1.2E-05", "DAMP 0.02", "END DEFINE MATERIAL");
+    L.push("MEMBER PROPERTY INDIAN");
+    const bySec = new Map();
+    for (const m of tw.members) {
+      let spec;
+      if (m.group === "stack") { const sg = info.segments[m.segIndex - 1]; const od = sg.avgOd / 1e3, tc = sg.corrodedThickness / 1e3; spec = `TABLE ST PIPE OD ${f(od, 5)} ID ${f(od - 2 * tc, 5)}`; }
+      else { const s = m.sec;
+        if (s.type === "pipe") spec = `TABLE ST PIPE OD ${f(s.D / 1e3, 5)} ID ${f((s.D - 2 * s.t) / 1e3, 5)}`;
+        else if (s.type === "shs") spec = `TABLE ST TUBE TH ${f(s.t / 1e3, 5)} WT ${f(s.D / 1e3, 5)} DT ${f(s.D / 1e3, 5)}`;
+        else if (s.type === "angle") spec = `TABLE ST ISA${s.b}X${s.b}X${s.t}`;
+        else if (s.type === "dangle") spec = `TABLE LD ISA${s.b}X${s.b}X${s.t} SP ${f((T.joints?.bracing?.t ?? 8) / 1e3, 4)}`;
+        else if (s.type === "channel") spec = `TABLE ST ${m.secKey}`;
+        else spec = `PRIS AX ${f(m.A, 8)} IX ${f(m.J, 10)} IY ${f(m.Iy, 10)} IZ ${f(m.Iz, 10)}`;
+      }
+      const arr = bySec.get(spec) || []; arr.push(m.id); bySec.set(spec, arr);
+    }
+    for (const [spec, ids] of bySec) wrap(ranges(ids), spec);
+    L.push("CONSTANTS");
+    const stackIds = tw.members.filter((m) => m.group === "stack").map((m) => m.id), towerIds = tw.members.filter((m) => m.group !== "stack").map((m) => m.id);
+    wrap(["MATERIAL TOWERSTEEL MEMB", ...ranges(towerIds)]);
+    wrap(["MATERIAL STACKSHELL MEMB", ...ranges(stackIds)]);
+    // releases: local dof order of the tool = FX FY FZ MX MY MZ at the start (0-5) and the end (6-11)
+    const relBy = new Map(); const DOF = ["FX", "FY", "FZ", "MX", "MY", "MZ"];
+    for (const m of tw.members) if (m.rel && !m.truss) for (const [end, o] of [["START", 0], ["END", 6]]) { const r = DOF.filter((_, k) => m.rel[o + k]); if (r.length) { const key = `${end} ${r.join(" ")}`; const arr = relBy.get(key) || []; arr.push(m.id); relBy.set(key, arr); } }
+    if (relBy.size) { L.push("MEMBER RELEASE"); for (const [spec, ids] of relBy) wrap(ranges(ids), spec); }
+    L.push("SUPPORTS");
+    const supBy = new Map();
+    for (const [id, fl] of tw.supports) { const all = fl.every(Boolean), pin = fl[0] && fl[1] && fl[2] && !fl[3] && !fl[4] && !fl[5]; const spec = all ? "FIXED" : pin ? "PINNED" : "FIXED BUT " + DOF.filter((_, k) => !fl[k]).join(" "); const arr = supBy.get(spec) || []; arr.push(id); supBy.set(spec, arr); }
+    for (const [spec, ids] of supBy) wrap(ranges(ids), spec);
+    // primary load cases
+    const AX = ["GX", "GY", "GZ"], num = new Map();
+    cases.forEach((lc, k) => {
+      const no = k + 1; num.set(lc.id, no);
+      const title = lc.id === "DL" ? "DEAD LOAD (STEEL, GRATING, RAILING, LADDERS, STACK)" : lc.id === "LL" ? "IMPOSED LOAD ON DECKS AND STACK PLATFORMS" : lc.id === "T" ? "DUCT LOAD ON THE STACK" : `WIND ${lc.dir} DEG${lc.corner ? " (CORNER)" : ""}${lc.set === "G" ? " GUST SET" : ""}`;
+      L.push(`LOAD ${no} LOADTYPE ${lc.id === "DL" ? "Dead" : lc.id === "LL" ? "Live" : lc.set ? "Wind" : "None"} TITLE ${title}`);
+      const nl = (lc.nodal || []).filter((x) => x.F.some((v) => Math.abs(v) > 1e-9));
+      if (nl.length) { L.push("JOINT LOAD"); for (const x of nl) L.push(`${x.node} ` + ["FX", "FY", "FZ", "MX", "MY", "MZ"].map((nm, d) => Math.abs(x.F[d] || 0) > 1e-9 ? `${nm} ${f(x.F[d], 3)}` : "").filter(Boolean).join(" ")); }
+      // member loads: sum what lands on one member in one direction, then group members that carry the same value
+      const uni = new Map(), con = [];
+      for (const ml of lc.member || []) for (let d = 0; d < 3; d++) { const c = ml.vec[d] * (ml.type === "UNI" ? ml.w : ml.P); if (Math.abs(c) < 1e-9) continue;
+        if (ml.type === "UNI") { const key = ml.member + "|" + d; uni.set(key, (uni.get(key) || 0) + c); }
+        else { const mm = tw.members.find((q) => q.id === ml.member), p = tw.nodes.get(mm.i), q2 = tw.nodes.get(mm.j), len = Math.hypot(q2[0] - p[0], q2[1] - p[1], q2[2] - p[2]); con.push({ member: ml.member, d, P: c, a: ml.a == null ? len / 2 : ml.a }); } }
+      const lines = new Map();
+      for (const [key, w] of uni) { if (Math.abs(w) < 1e-9) continue; const [id, d] = key.split("|").map(Number); const spec = `UNI ${AX[d]} ${f(w, 4)}`; const arr = lines.get(spec) || []; arr.push(id); lines.set(spec, arr); }
+      if (lines.size || con.length) { L.push("MEMBER LOAD"); for (const [spec, ids] of lines) wrap(ranges(ids), spec); for (const c of con) L.push(`${c.member} CON ${AX[c.d]} ${f(c.P, 3)} ${f(c.a, 4)}`); }
+    });
+    // combinations as REPEAT LOAD primary cases (seismic ones left out)
+    const writeCombos = (list, start, tag) => { const map = []; list.filter((c) => !c.seismic).forEach((c, k) => { const no = start + k; map.push({ no, id: c.id, name: c.name });
+      L.push(`LOAD ${no} LOADTYPE None TITLE ${tag} ${c.name.replace(/°/g, " DEG").replace(/−/g, "-").replace(/[^\x20-\x7E]/g, "").toUpperCase()}`); L.push("REPEAT LOAD");
+      wrap(Object.entries(c.f).filter(([k2]) => num.has(k2)).map(([k2, v]) => `${num.get(k2)} ${f(v, 3)}`)); }); return map; };
+    const wsMap = writeCombos(combos.ws, 101, "WORKING"), lsMap = writeCombos(combos.ls, 201, "FACTORED");
+    L.push(T.secondOrder !== false ? "PDELTA 10 ANALYSIS" : "PERFORM ANALYSIS");
+    L.push("LOAD LIST " + ranges([...cases.map((_, k) => k + 1), ...wsMap.map((x) => x.no)]).join(" "));
+    L.push("PRINT SUPPORT REACTION");
+    L.push("LOAD LIST " + ranges(lsMap.map((x) => x.no)).join(" "));
+    L.push("PRINT SUPPORT REACTION");
+    // code check on the factored cases (IS 800:2007 limit state); yield stresses as used by the tool
+    const tubes = tw.members.filter((m) => m.group !== "stack" && (m.sec.type === "pipe" || m.sec.type === "shs")).map((m) => m.id), rolled = tw.members.filter((m) => m.group !== "stack" && !(m.sec.type === "pipe" || m.sec.type === "shs")).map((m) => m.id);
+    cmt("Member check to IS 800:2007 (limit state) on the factored cases. Delete from here to FINISH if only the analysis is wanted.");
+    L.push("PARAMETER 1", "CODE IS800 LSD");
+    if (tubes.length) wrap([`FYLD ${f(T.fy * 1e4, 0)} MEMB`, ...ranges(tubes)]);
+    if (rolled.length) wrap([`FYLD ${f((T.fyRolled || 2549) * 1e4, 0)} MEMB`, ...ranges(rolled)]);
+    if (towerIds.length) wrap(["CHECK CODE MEMB", ...ranges(towerIds)]);
+    L.push("FINISH");
+    return { text: L.join("\r\n") + "\r\n", caseNumbers: Object.fromEntries(num), ws: wsMap, ls: lsMap, joints: tw.nodes.size, members: tw.members.length };
   }
   /** Stack base "envelope": the frame is solved with the stack base fixed and again pinned; each member, the stack shell,
    *  the legs and their bolts are designed for the worse of the two. */
@@ -3146,7 +3252,7 @@ var Engine = (() => {
     const maxField = (f1, f2) => f1 && f2 ? { moment: f1.moment.map((v, i) => Math.max(v, f2.moment[i])), shear: f1.shear.map((v, i) => Math.max(v, f2.shear[i])) } : (f1 || f2);
     const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
     const T = { ...A.config, stackBase: "envelope" };
-    return {
+    const outE = {
       ...A, config: T, ms: A.ms + B.ms, collarLoads: A.collarLoads.map((cl, k) => ({ ...cl, rows: [...cl.rows, ...(B.collarLoads[k]?.rows || []).map((r) => ({ ...r, name: r.name + " (pinned)" }))] })), modes: (B.modes[0]?.frequency ?? 1e9) < (A.modes[0]?.frequency ?? 1e9) ? B.modes : A.modes,
       wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
       memberRows, worstWS: worst("ws"), worstLS: worst("ls"), slenderFails: memberRows.filter((r) => !r.slOk),
@@ -3156,8 +3262,13 @@ var Engine = (() => {
       pDelta: A.pDelta && B.pDelta ? { ...A.pDelta, ampStackTop: Math.max(A.pDelta.ampStackTop, B.pDelta.ampStackTop), ampTowerTop: Math.max(A.pDelta.ampTowerTop, B.pDelta.ampTowerTop), ampLegReaction: Math.max(A.pDelta.ampLegReaction, B.pDelta.ampLegReaction) } : (A.pDelta || B.pDelta),
       envelope: { fixed: { topDeflectionCm: A.topDeflectionCm, f1: A.modes[0]?.frequency, stackBaseMoment: A.fieldS.moment[A.fieldS.moment.length - 1], worst: (LS ? A.worstLS?.ls : A.worstWS?.ws)?.ratio }, pinned: { topDeflectionCm: B.topDeflectionCm, f1: B.modes[0]?.frequency, stackBaseMoment: B.fieldS.moment[B.fieldS.moment.length - 1], worst: (LS ? B.worstLS?.ls : B.worstWS?.ws)?.ratio } }
     };
+    // STAAD files of both frames: the fixed-base one by default, the pinned-base one on request
+    Object.defineProperty(outE, "staadFile", { enumerable: false, value: (base) => (base === "pinned" ? B : A).staadFile() });
+    return outE;
   }
 
+  /** STAAD.Pro input of a solved structurally supported design: { text, caseNumbers, ws, ls, joints, members } or null. */
+  function staadFile(result, base) { return result && result.tower && typeof result.tower.staadFile === "function" ? result.tower.staadFile(base) : null; }
   // ======== Step 3: leg base plates, raft under the tower and stack, bolted joints, tie collars ========
   var MPA = 10.19716;   // kg/cm2 per MPa
   /** IS 800:2007 cl 7.4: square slab base under each leg, factored (limit state) leg reactions. */
@@ -3346,6 +3457,50 @@ var Engine = (() => {
     const w = rows.reduce((b, r) => (!b || r.ratio > b.ratio ? r : b), null);
     return { rows, worst: w, status: rows.some((r) => r.status === "CHECK") ? "CHECK" : rows.some((r) => r.status === "REVIEW") ? "REVIEW" : "PASS", erectionTemp: Te, shellTemp: Ts, tolerance: tol, friction: mu,
       basis: `Thermal growth of the stack from its base, alpha = 12 x 10^-6 /degC (IS 800:2007 cl 2.2.4.1(e)), shell ${Ts} degC against ${Te} degC at erection (assumption). Guide: two ${tp} mm plates welded to the shell above the collar, either side of the strut-end lug, with a vertical slot = hole + growth + 2 x ${tol} mm tolerance (assumption). Pin = the strut bolt (${c.n} x M${d} ${c.grade} joint; one pin per strut at the guide). Factored strut forces. Sliding friction ${mu} (steel on steel, assumption) gives a vertical drag on the strut, shown for information.` };
+  }
+  /** Layout review of the tower (step 6): looks at the arrangement the user typed, not at member strength. Each row says whether it rests
+   *  on a code clause or on common practice; practice rows never fail the design, they only advise. */
+  function towerLayoutChecks(input, T, tw, segments) {
+    const g = tw.geometry, W = g.W, H = input.geometry.totalHeight, rows = [];
+    const add = (what, value, guide, level, basis, note) => rows.push({ what, value, guide, level, basis, note });   // level: ok | advice | warning | error
+    const lv = [0, ...g.levels], panels = lv.slice(1).map((y, k) => ({ y0: lv[k], y1: y, h: y - lv[k] }));
+    // 1. bracing angle to the horizontal, panel by panel
+    const half = T.bracing === "X" ? W : W / 2, ang = panels.map((p) => Math.atan2(p.h, half) * 180 / Math.PI);
+    const aMin = Math.min(...ang), aMax = Math.max(...ang), flat = panels.filter((_, k) => ang[k] < 30), steep = panels.filter((_, k) => ang[k] > 60);
+    add("Bracing angle to the horizontal", `${aMin.toFixed(0)}° to ${aMax.toFixed(0)}°`, "30° to 60°", flat.length || steep.length ? "advice" : "ok", "Practice (no IS clause)",
+      flat.length ? `Flat in ${flat.length === panels.length ? "every panel" : "the panel" + (flat.length > 1 ? "s" : "") + " from " + flat.map((p) => p.y0).join(", ") + " m"}: the brace is long for the height it braces; use a taller panel or X bracing.` : steep.length ? `Steep in ${steep.length === panels.length ? "every panel" : "the panel" + (steep.length > 1 ? "s" : "") + " from " + steep.map((p) => p.y0).join(", ") + " m"}: the brace carries a large axial force for the shear it resists and the leg's unbraced length is long; add a level${T.bracing === "X" ? "" : " or use X bracing"}.` : "");
+    // 2. panel regularity
+    const hMin = Math.min(...panels.map((p) => p.h)), hMax = Math.max(...panels.map((p) => p.h));
+    add("Panel heights", `${round2(hMin, 2)} to ${round2(hMax, 2)} m`, "largest not over twice the smallest", hMax > 2 * hMin + 1e-9 ? "advice" : "ok", "Practice (no IS clause)", hMax > 2 * hMin + 1e-9 ? "Uneven panels give uneven brace angles and leg lengths; check that the short panel is intended." : "");
+    // 3. tower proportions (information: deflection and frequency checks govern)
+    add("Tower height / width", round2(g.top / W, 1), "no limit in IS", "ok", "Information", `Slender towers are governed by the deflection (${round2(tw.towerTopDeflectionCm ?? 0, 1)} cm at the tower top) and frequency (${round2(tw.modes?.[0]?.frequency ?? 0, 2)} Hz) checks.`);
+    // 4. stack against the tie frame, collar and tower
+    const topSeg = segments[0], odMax = Math.max(...g.ties.map((t) => (segments.find((s) => t <= s.elTop + 1e-9 && t >= s.elBottom - 1e-9) || topSeg).avgOd)) / 1e3;
+    const ins = (input.allowances?.insulationThickness ?? 0) / 1e3, a = g.tieHalfSize;
+    const dT = Math.max(0, (input.materials.shellDesignTemp ?? 250) - (T.guide?.erectionTemp ?? 30)), grow = 12e-6 * dT * odMax / 2;
+    const gap = a - odMax / 2 - ins - grow;
+    if (g.ties.length) {
+      add("Clear gap, stack (hot, with insulation) to tie frame", `${round2(gap * 1e3, 0)} mm`, "> 0", gap <= 0 ? "error" : "ok", "Geometry", gap <= 0 ? "The tie frame is inside the stack surface. Increase the tie frame half-size." : "");
+      const cb = (T.collar?.b ?? 150) / 1e3;
+      add("Collar ring width against that gap", `${round2(cb * 1e3, 0)} mm ring in a ${round2((a - odMax / 2) * 1e3, 0)} mm gap`, "ring narrower than the gap, or set clear of the frame", cb > a - odMax / 2 + 1e-9 ? "advice" : "ok", "Practice (no IS clause)", cb > a - odMax / 2 + 1e-9 ? "In plan the collar ring reaches past the tie frame beams. Detail it just above or below the frame so the stack can slide, or narrow the ring, or increase the tie frame half-size." : "");
+      add("Tie frame inside the tower", `half-size ${round2(a, 3)} m in a ${round2(W, 2)} m tower`, `< ${round2(W / 2, 3)} m`, a >= W / 2 - 1e-9 ? "error" : "ok", "Geometry", a >= W / 2 - 1e-9 ? "The tie frame is as wide as the tower. Reduce the half-size or widen the tower." : "");
+      // 5. stack spans between ties and the cantilever above the top tie
+      const sp = [g.ties[0], ...g.ties.slice(1).map((t, k) => t - g.ties[k])], spans = g.ties.slice(1).map((t, k) => t - g.ties[k]);
+      const avg = spans.length ? spans.reduce((s, x) => s + x, 0) / spans.length : g.ties[0], cant = H - g.ties[g.ties.length - 1];
+      add("Stack span between ties / diameter", spans.length ? `${round2(Math.min(...spans) / odMax, 1)} to ${round2(Math.max(...spans) / odMax, 1)}` : "one tie", "no limit in IS", "ok", "Information", "Long spans lower the span frequency: see the vortex screening and the Fatigue sheet.");
+      add("Stack cantilever above the top tie", `${round2(cant, 2)} m`, `not over the tie spacing (${round2(avg, 2)} m)`, cant > avg + 1e-9 ? "advice" : "ok", "Practice (no IS clause)", cant > avg + 1e-9 ? "The free top is longer than a span between ties: it sways and sheds vortices like a short self-supported stack. Add a tie nearer the top or raise the tower." : "");
+      const topGap = g.top - g.ties[g.ties.length - 1];
+      add("Top tie below the tower top", `${round2(topGap, 2)} m`, "within one panel", topGap > hMax + 1e-9 ? "advice" : "ok", "Practice (no IS clause)", topGap > hMax + 1e-9 ? "The upper part of the tower holds nothing; tie the stack at or near the top platform." : "");
+    }
+    // 6. leg sections should not grow with height
+    const ls = T.legSections.map((z) => ({ ...z, A: towerSection(z.section).A }));
+    const up = ls.slice(1).filter((z, k) => z.A > ls[k].A + 1e-9);
+    add("Leg sections by height", ls.map((z) => z.section).join(" / "), "same or lighter going up", up.length ? "advice" : "ok", "Practice (no IS clause)", up.length ? `${up.map((z) => z.section).join(", ")} is heavier than the zone below it. Check the zone order.` : "");
+    // 7. site wind speed is one of the IS 875 zone values
+    const vb = input.wind.basicWindSpeed, zonesV = [33, 39, 44, 47, 50, 55];
+    add("Basic wind speed", `${vb} m/s`, zonesV.join(", ") + " m/s", zonesV.includes(vb) ? "ok" : "warning", "IS 875 (Part 3):2015 cl 6.2, Fig. 1 / Annex A", zonesV.includes(vb) ? "" : "Not one of the six zone speeds of IS 875-3. Confirm the value against the wind map for the site, or note the source if it is site-specific.");
+    const worst = rows.some((r) => r.level === "error") ? "CHECK" : rows.some((r) => r.level === "warning") ? "REVIEW" : "PASS";
+    return { rows, status: worst, flagged: rows.filter((r) => r.level !== "ok") };
   }
   /** Tie collar: flat ring round the stack loaded by the radial strut forces and held by tangential shear from the shell.
    *  Thin ring (Roark, ring supported by tangential shear): M(th) = PR[-3/(4pi) - 3/(4pi)(1 - cos th) + sin(th)/2 + (1 - cos th - th sin(th)/2)/pi], th from the load. */
@@ -3647,6 +3802,8 @@ var Engine = (() => {
         const lp = TD.legPlates.worst;
         if (lp) out.push(f(lp.ratio > 1 ? "error" : "info", "tower-legplate", lp.ratio > 1 ? `Leg base plate fails: ratio ${round2(lp.ratio, 2)}` : `Leg base plates ${TD.legPlates.B} x ${TD.legPlates.B} x ${TD.legPlates.t} mm pass (ratio ${round2(lp.ratio, 2)})`, `Worst leg ${lp.leg + 1} in ${lp.combo}: bearing ${round2(lp.w, 1)} of ${round2(lp.bearAll, 1)} kg/cm2; plate needs ${round2(lp.tReq, 1)} mm (compression ${round2(lp.tsComp, 1)}, bolt pull ${round2(lp.tsUpl, 1)}); weld ${round2(lp.fw, 0)} of ${round2(lp.fwd, 0)} kg/cm2 for a ${TD.legPlates.weld} mm fillet.`, "Supporting structure", "IS 800:2007 cl 7.4.1, 7.4.3.1, 10.5.7.1.1"));
         const jw = TD.joints.worst;
+        const LY = TD.layout;
+        if (LY) for (const x of LY.flagged) out.push(f(x.level === "error" ? "error" : x.level === "warning" ? "warning" : "advice", "tower-layout", `Layout: ${x.what.toLowerCase()} ${x.value}`, `${x.note} Guide: ${x.guide}.`, "Supporting structure", x.basis));
         const GT = TD.guides;
         if (GT && GT.rows.length) {
           const top = GT.rows.reduce((a, x) => (x.dv > a.dv ? x : a), GT.rows[0]);
@@ -4618,6 +4775,7 @@ var Engine = (() => {
         collars: towerCollars(input, tower.config, tower, segments),
         details: towerConnectionDetails(input, tower.config, tower),
         guides: towerTieGuides(input, tower.config, tower, segments),
+        layout: towerLayoutChecks(input, tower.config, tower, segments),
         raft: towerRaftDesign(input, tower.config, tower, base.geometry.basePlateOd, base.embedmentProvided)
       };
     }
@@ -4638,7 +4796,7 @@ var Engine = (() => {
     const globalStabilityStatus = worst(globalStability.overturningStatus, globalStability.slidingStatus);
     const band = (x) => x > 1 ? "CHECK" : x > 0.9 ? "REVIEW" : "PASS";
     const towerStatus = tower ? [band(Math.max(...tower.memberRows.map((r3) => r3.design.ratio))), tower.slenderFails.length ? "CHECK" : "PASS", band(tower.bolts.worst?.ratio ?? 0)].reduce(worst, "PASS") : "PASS";
-    const towerDesignStatus = towerDesign ? [towerDesign.legPlates.status, towerDesign.joints.status, towerDesign.collars.status, towerDesign.raft.status, towerDesign.details.status, towerDesign.guides.status].reduce(worst, "PASS") : "PASS";
+    const towerDesignStatus = towerDesign ? [towerDesign.legPlates.status, towerDesign.joints.status, towerDesign.collars.status, towerDesign.raft.status, towerDesign.details.status, towerDesign.guides.status, towerDesign.layout.status === "CHECK" ? "CHECK" : "PASS"].reduce(worst, "PASS") : "PASS";
     // structurally supported: the raft replaces the stack-alone pad and the stack-alone overturning check
     const overall = (towerDesign
       ? [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, ovalling.status, liftingLugs.status, clause911.status, towerStatus, towerDesignStatus, fatigue.status]
@@ -4802,9 +4960,11 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "3.4.0";
-  var ENGINE_DATE = "2026-11-07";
+  var ENGINE_VERSION = "3.6.0";
+  var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "3.6.0", change: "Structurally supported: layout review of the tower arrangement: bracing angle, panel regularity, stack-to-tie-frame gap (hot, with insulation), collar ring against that gap, tie frame inside the tower, stack spans and the cantilever above the top tie, top tie position, leg sections by height, and the basic wind speed against the IS 875-3 zone values. Each row is marked as a code clause, a geometric clash or practice; practice rows only advise. Tower inputs a saved design does not carry now show the engine defaults instead of 0." },
+    { version: "3.5.0", change: "Structurally supported: STAAD.Pro export. The Tower tab writes a .std file of the frame exactly as analysed: joints, members, sections, materials, supports, truss members and strut releases, every primary load case as explicit member and joint loads, and the working and factored combinations as REPEAT LOAD cases, with a P-delta or linear analysis command and an IS 800:2007 code check block. Seismic (response spectrum) is not written. Verified by reading the file back and solving it: support reactions equal the tool's within 0.05 kg. Tower inputs are now in seven sub-tabs." },
     { version: "3.4.0", change: "Structurally supported: tie guides sized for the stack's thermal growth (IS 800 cl 2.2.4.1(e), alpha 12 x 10^-6 /degC from the stack base): slot length, guide plates, pin shear and bearing (cl 10.3.3, 10.3.4), plate welds (cl 10.5.7.1.1), radial play; friction drag shown. New 'Foundation loads (for the client)' sheet on the Base / Footing tabs: loads on the foundation per support (legs and stack base, or the stack base for a self-supported stack), working and factored, envelope and every combination, with the anchor bolts and base plates to cast in." },
     { version: "3.3.0", change: "Structurally supported: connection detailing of every bolted tower joint (one row per joint type and section): hole size (IS 800 Table 19), pitch (cl 10.2.2, 10.2.3.2), end and edge distances (cl 10.2.4.2, 10.2.4.3), angle gauge (toe edge and nut clearance), block shear of angle ends (cl 6.4.1), knife plates for tube members with their welds and the slotted-end net section (cl 6.3.1, 10.5), minimum gusset size and the gusset-to-leg weld (Table 21, cl 10.5.4.1, 10.5.7.1.1). Counts in the tower design status." },
     { version: "3.2.0", change: "New fatigue check under vortex shedding (IS 800:2007 cl 13.6(a)(3), Section 13). Every mode the wind can lock into below 1.25 vm gets its amplitude and cycle count from EN 1991-1-4 Annex E method 1 (IS 875-3 cl 9.2.1 Note 1 refers vortex response to special publications), written for the actual mode shape and the generalised mass of the stack or of the stack + tower frame. Stress ranges come from the inertia load of each mode; shell butt welds, platform brackets, tie collars, flange welds and bolts, the base chair and anchor bolts, and (structurally supported) every tower member, joint bolt, leg anchor and splice bolt are checked against IS 800 Table 26 categories with a Miner sum. Counts in the overall status. New inputs on the Wind tab; new Fatigue sheet." },
@@ -6424,6 +6584,10 @@ var Engine = (() => {
           ["Plate required / provided", `${n(w0.tReq, 1)} / ${lp.t} mm`, lp.status],
           ["Leg-to-plate fillet weld", `${lp.weld} mm: ${fS(w0.fw)} ${uS}`, `${fS(w0.fwd)} (cl 10.5.7.1.1)`]
         ], status: [null, null, null, null, null, null, lp.status, null] });
+        if (TD.layout) step3.push({ title: "Layout review", note: "A review of the arrangement entered, not of member strength. 'Practice' rows have no IS clause behind them: they advise and never fail the design. 'Geometry' rows are physical clashes and do fail it.",
+          columns: ["Item", "This design", "Guide", "Basis", "Comment", "Result"],
+          rows: TD.layout.rows.map((x) => [x.what, String(x.value), x.guide, x.basis, x.note || "\u2014", x.level === "ok" ? "OK" : x.level === "error" ? "CHECK" : x.level === "warning" ? "REVIEW" : "ADVICE"]),
+          status: TD.layout.rows.map((x) => x.level === "error" ? "CHECK" : x.level === "warning" ? "REVIEW" : "PASS") });
         if (TD.details) step3.push({ title: "Connection detailing (IS 800:2007 cl 10.2, 6.4, 10.5)", note: TD.details.basis + ". One row per joint type and section, for its most heavily loaded member (factored forces). Gauge: from the back of the angle, chosen so the rolled toe keeps 1.5 d0 and the nut clears the other leg (t + nut width / 2, an assumption). Tube members: a knife plate of the gusset thickness slotted into the tube, 4 fillet welds; slot at least one tube diameter. Gusset size is the minimum for the bolt group and the free length used in its buckling check; final shape on the drawing.",
           columns: ["Joint", "Section", "Bolts (hole)", "Pitch / end / gauge / toe edge (mm)", "Nt / Nc (kN)", "Block shear or slotted-end Tdn (kN)", "Gusset L x W x t (mm), weld to leg", "Failing checks", "Status"],
           rows: TD.details.rows.map((x) => [x.key, x.section, `${x.n} x M${x.d} ${x.grade} (${x.d0})`, `${x.p} / ${x.e} / ${x.g ?? "\u2014"} / ${x.edgeToe ?? "\u2014"}`, `${n(x.Nt, 1)} / ${n(x.Nc, 1)}`, x.blockShear ? n(x.blockShear.Tdb / 1e3, 1) : x.knife ? `${n(x.knife.Tdn / 1e3, 1)} (knife ${x.knife.t} mm, slot ${x.knife.slot}, weld ${x.knife.weld})` : "\u2014", x.gusset ? `${x.gusset.L} x ${x.gusset.W} x ${x.gusset.t}` + (x.gusset.weld ? `, ${x.gusset.weld} mm fillet ${x.gusset.weldLength} long each side on ${x.gusset.legSection}` : "") : "\u2014", x.checks.filter((c) => !c.ok).map((c) => `${c.what}: ${c.value} vs ${round2(c.limit, 1)} ${c.unit}`).join("; ") || "none", x.status]),
