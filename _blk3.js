@@ -952,9 +952,23 @@
         b.appendChild(el('p', 'hint', 'Writes this frame for STAAD.Pro exactly as the tool analyses it: joints, members, sections, supports, releases, every load case and every combination (seismic left out: add it in STAAD). Open it in STAAD, run it, and compare the support reactions with the Foundation loads sheet.'));
       })();
       b.appendChild(el('p', 'hint', 'Square tower, legs at the four corners, stack on the centre line. Elevations are from the stack base. The stack is tied to the tower at the tie levels by four struts released at the stack end, so the stack carries its own weight and the tower takes the horizontal load.'));
-      N(b, 'Tower width (c/c of legs)', 'support.tower.baseWidth', 'm', 0.05);
+      N(b, 'Tower width at the base (c/c of legs)', 'support.tower.baseWidth', 'm', 0.05);
+      N(b, 'Tower width at the top (0 = straight tower)', 'support.tower.topWidth', 'm', 0.05, { hint: 'Tapered tower: enter a width smaller than the base. The tower narrows in a straight line from the base and stays centred on the stack.' + (result.tower && result.tower.geometry.tapered ? ' Now ' + result.tower.geometry.W + ' m to ' + result.tower.geometry.Wtop + ' m at EL ' + result.tower.geometry.taperTopEl + ' m.' : '') });
+      N(b, 'Taper ends at elevation (0 = tower top)', 'support.tower.taperTopEl', 'm', 0.5, { hint: 'Above this level the tower is straight at the top width. Use a horizontal level.' });
       LIST(b, 'Horizontal levels', 'support.tower.levels', 'm', 'Every level gets horizontals on all four faces; the highest is the top platform. Separate with commas.');
-      S(b, 'Bracing', 'support.tower.bracing', [{ v: 'invertedV', t: 'Inverted V (to mid-point of the horizontal)' }, { v: 'X', t: 'X bracing' }]);
+      var PATS = [{ v: 'invertedV', t: 'Inverted V (to mid-point of the horizontal above)' }, { v: 'X', t: 'X bracing' }, { v: 'V', t: 'V (to mid-point of the horizontal below)' }, { v: 'diagonal', t: 'Single diagonal, alternating panel by panel' }];
+      var pz0 = (tw0.bracingPatterns || []).slice();
+      S(b, 'Bracing' + (pz0.length ? ' (above the zones below)' : ''), 'support.tower.bracing', PATS);
+      // bracing pattern by height: one row per zone, bottom to top
+      if (pz0.length) b.appendChild(el('p', 'hint', 'Bracing pattern by height (bottom zone first; above the last zone the pattern above applies)'));
+      pz0.forEach(function (z, k) {
+        b.appendChild(field('Zone ' + (k + 1) + ' pattern', null, select(z.pattern, PATS, function (v) { recompute(function (d) { d.support.tower.bracingPatterns[k].pattern = v; }); })));
+        b.appendChild(field('Zone ' + (k + 1) + ' up to EL', 'm', numberInput(z.toEl, 0.5, function (v) { recompute(function (d) { d.support.tower.bracingPatterns[k].toEl = v; }); })));
+      });
+      var addPz = el('button', 'pill', 'Add a bracing pattern zone'); addPz.style.cssText = 'cursor:pointer;background:none;color:var(--fg);margin:2px 6px 8px 0';
+      addPz.onclick = function () { recompute(function (d) { var T2 = d.support.tower, L = T2.bracingPatterns = T2.bracingPatterns || [], lv2 = (T2.levels || []).slice().sort(function (p, q) { return p - q; }); var below = L.length ? L[L.length - 1].toEl : 0, next = lv2.filter(function (y) { return y > below + 1e-6; })[1] || lv2[lv2.length - 1]; L.push({ toEl: next, pattern: 'X' }); }); };
+      b.appendChild(addPz);
+      if (pz0.length) { var delPz = el('button', 'pill', 'Remove the top zone'); delPz.style.cssText = 'cursor:pointer;background:none;color:var(--fg);margin:2px 0 8px'; delPz.onclick = function () { recompute(function (d) { d.support.tower.bracingPatterns.pop(); }); }; b.appendChild(delPz); }
       LIST(b, 'Stack tie levels', 'support.tower.tieLevels', 'm', 'Must be horizontal levels. ' + (result.tower ? 'Used: ' + result.tower.geometry.ties.join(', ') + ' m.' : ''));
       N(b, 'Tie frame half-size', 'support.tower.tieHalfSize', 'm', 0.025, { hint: 'Half side of the square frame round the stack at each tie level (must clear the stack: top OD/2 = ' + (result.segments[0].avgOd / 2000).toFixed(3) + ' m).' });
       N(b, 'Max spacing of top grid beams', 'support.tower.gratingSpacing', 'm', 0.05);
@@ -2956,7 +2970,7 @@
         modelGroup.add(mesh);
       });
       // tower decks (grating on the tower beams) with the stack opening and the ladder hatches, railings, gates
-      var Wt = twr.geometry.W, hw = Wt / 2, yTop = twr.geometry.top;
+      var Wt = twr.geometry.W, yTop = twr.geometry.top;
       var decks3 = twr.geometry.decks && twr.geometry.decks.length ? twr.geometry.decks : [yTop];
       var hatches3 = twr.geometry.hatches || [];
       var railMat = new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0xe0a800 : 0xe6b012, metalness: 0.12, roughness: 0.55 });
@@ -2976,7 +2990,9 @@
         var L = Math.hypot(bx - ax, bz - az), n = posts ? Math.max(1, Math.round(L / 1.0)) : 1;
         for (var k = 0; k <= n; k++) { var t = k / n; tube3(P3(ax + (bx - ax) * t, y1, az + (bz - az) * t), P3(ax + (bx - ax) * t, y1 + 1.0, az + (bz - az) * t), 0.02, mat, grp); }
       };
+      var widthAt3 = function (y) { var ws = twr.geometry.widths || []; for (var q = 0; q < ws.length; q++) if (Math.abs(ws[q].y - y) < 1e-6) return ws[q].w; return twr.geometry.W; };
       decks3.forEach(function (yd) {
+        var Wd = widthAt3(yd), hw = Wd / 2, lo3 = c0 - hw, hi3 = c0 + hw;
         var deckShape = new THREE.Shape(); deckShape.moveTo(-hw, -hw); deckShape.lineTo(hw, -hw); deckShape.lineTo(hw, hw); deckShape.lineTo(-hw, hw); deckShape.lineTo(-hw, -hw);
         var hole = new THREE.Path(); hole.absarc(0, 0, outerRadiusAt(Math.min(yd, H)) + 0.075, 0, Math.PI * 2, true); deckShape.holes.push(hole);
         var hs = hatches3.filter(function (h) { return Math.abs(h.y - yd) < 1e-6; });
@@ -2995,7 +3011,7 @@
           var asc = az < bz; pts = [az].concat(gs.map(function (gp) { return asc ? [gp.z0, gp.z1] : [gp.z1, gp.z0]; }).reduce(function (a, b2) { return a.concat(b2); }, [])).concat([bz]);
           for (var q = 0; q + 1 < pts.length; q += 2) railRun(rg3, yd, ax, pts[q], bx, pts[q + 1], railMat, true);
         };
-        faceRun(0, 0, 0, Wt, 0); faceRun(1, Wt, 0, Wt, -Wt); faceRun(2, Wt, -Wt, 0, -Wt); faceRun(3, 0, -Wt, 0, 0);
+        faceRun(0, lo3, -lo3, hi3, -lo3); faceRun(1, hi3, -lo3, hi3, -hi3); faceRun(2, hi3, -hi3, lo3, -hi3); faceRun(3, lo3, -hi3, lo3, -lo3);
         hs.forEach(function (h) {
           railRun(rg3, yd, h.x0, h.z0, h.x1, h.z0, railMat, false); railRun(rg3, yd, h.x0, h.z1, h.x1, h.z1, railMat, false);
           railRun(rg3, yd, h.gateX, h.z0, h.gateX, h.z1, gateMat, false);   // self-closing gate on the open side
