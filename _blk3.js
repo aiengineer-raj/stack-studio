@@ -2237,7 +2237,7 @@
   /** Print support. Tables are tagged with their column count; a table wider than PRINT_MAX_COLS gets a print-only copy split into
       bands of columns (the first column is repeated in every band), so every table prints at the same readable size instead of
       being shrunk to fit. The screen keeps the single scrolling table. */
-  var PRINT_MAX_COLS = 9;
+  var PRINT_MAX_COLS = 9, PRINT_WIDE_COLS = 15;
   function tagTableWidths(root) {
     root.querySelectorAll('table').forEach(function (tb) {
       if (tb.closest('.printonly')) return;
@@ -2249,12 +2249,17 @@
       var old = host.nextElementSibling;
       if (old && old.classList && old.classList.contains('printonly')) old.remove();
       host.classList.remove('print-replaced');
+      host.classList.remove('rp-wide');
       if (cols <= PRINT_MAX_COLS) return;
+      // up to PRINT_WIDE_COLS columns print whole on a landscape page; wider ones are split into landscape bands
+      var secBox = tb.closest('.rp-sec');
+      if (cols <= PRINT_WIDE_COLS) { (secBox || host).classList.add('rp-wide'); return; }
+      if (secBox) secBox.classList.add('rp-wide');
       var data = cols - 1;
-      var bands = Math.ceil(data / (PRINT_MAX_COLS - 1));
+      var bands = Math.ceil(data / (PRINT_WIDE_COLS - 1));
       var per = Math.ceil(data / bands);
       var wrap = document.createElement('div');
-      wrap.className = 'printonly';
+      wrap.className = 'printonly' + (secBox ? '' : ' rp-wide');
       for (var b = 0; b < bands; b++) {
         var from = 1 + b * per, to = Math.min(cols, from + per);
         var copy = tb.cloneNode(true);
@@ -2386,6 +2391,9 @@
         '@bottom-left { content: ' + q('Stack Studio v' + Engine.ENGINE_VERSION + '  ·  printed ' + m.today) + '; font: 7pt Arial, sans-serif; color: #666; }' +
         '@bottom-right { content: "Page " counter(page) " of " counter(pages); font: 600 7.5pt Arial, sans-serif; color: #444; } }' +
       '@page :first { @top-left { content: none; border: 0; } @top-right { content: none; border: 0; } @bottom-left { content: none; } @bottom-right { content: none; } }' +
+      '@page wide { size: A4 landscape; }' +
+      '.rp-wide { page: wide; }' +
+      '.rp-fig { break-inside: avoid; page-break-inside: avoid; }' +
       '.rp-page { break-after: page; page-break-after: always; }' +
       '.report h2, .report h3, .report h4 { break-after: avoid; page-break-after: avoid; }' +
       '.report tr { break-inside: avoid; page-break-inside: avoid; }' +
@@ -2405,6 +2413,10 @@
       '.rp-sum { border: 1px solid #c8ced6; padding: 20px 24px; margin-bottom: 22px; background: #fff; color: #111; }' +
       '.rp-sum h2 { margin-top: 0; } .rp-sum ol, .rp-sum ul { margin: 6px 0 12px 18px; font: 11px/1.45 Arial, sans-serif; } .rp-sum li { margin-bottom: 4px; }' +
       '.rp-sum td.PASS { color: #17703a !important; font-weight: 700; } .rp-sum td.REVIEW { color: #a06a00 !important; font-weight: 700; } .rp-sum td.CHECK { color: #b3261e !important; font-weight: 700; }' +
+      '.rp-fig { margin: 10px 0 18px; text-align: center; } .rp-fig svg { max-width: 100%; height: auto; background: #fff; } .rp-fig figcaption, .rp-figcap { font: 600 10.5px/1.4 Arial, sans-serif; color: #333; margin-top: 4px; text-align: center; }' +
+      '.rp-figs { display: grid; grid-template-columns: 44% 54%; gap: 2%; align-items: start; } .rp-figs svg { width: 100%; height: auto; max-height: 215mm; } .rp-figs .rp-fig { margin: 4px 0 10px; }' +
+      '.rp-work td { font-size: 10.5px !important; padding: 4px 6px !important; } .rp-sum li { font-size: 11px; }' +
+      '.rp-work { font: 11px/1.55 Arial, sans-serif; color: #111; margin: 6px 0 16px; } .rp-work table { width: 100%; border-collapse: collapse; } .rp-work td { border-bottom: 1px solid #d5dae0; padding: 4px 6px; vertical-align: top; background: #fff; color: #111; } .rp-work td.q { width: 30%; font-weight: 600; } .rp-work td.r { width: 20%; text-align: right; font-weight: 700; white-space: nowrap; } .rp-work td.f { font-family: "Cambria Math", Cambria, Georgia, serif; }' +
       '.rp-toc { columns: 2; column-gap: 28px; font: 11px/1.6 Arial, sans-serif; } .rp-toc div { break-inside: avoid; } .rp-toc a { color: #111; text-decoration: none; } .rp-toc .sub { padding-left: 16px; color: #333; }';
     var st = document.getElementById('report-print-style'); if (!st) { st = document.createElement('style'); st.id = 'report-print-style'; document.head.appendChild(st); }
     st.textContent = css;
@@ -2458,10 +2470,159 @@
       '</div>';
     // contents
     var main = ['Design basis', 'Shell fabrication zones', 'Weight and dynamics', 'Across-wind (vortex) screening', 'Wind loading', 'Seismic loading', 'Governing design loads', 'Foundation', 'Flange joints', 'Assumptions carried', 'Calculation sheets'];
-    h += '<div class="rp-sum rp-page"><h2>Contents</h2><div class="rp-toc"><div><a href="#rp-summary">Design summary</a></div>' +
+    h += '<div class="rp-sum rp-page"><h2>Contents</h2><div class="rp-toc"><div><a href="#rp-summary">Design summary</a></div><div><a href="#rp-figs">General arrangement (figures)</a></div><div><a href="#rp-assume">Assumptions and exclusions</a></div><div><a href="#rp-worked">Worked checks for the governing items</a></div>' +
       main.map(function (t, k2) { return '<div><a href="#rp-s' + (k2 + 1) + '">' + (k2 + 1) + '  ' + t + '</a></div>'; }).join('') +
       sheets.map(function (sec, k2) { return '<div class="sub"><a href="#rp-c' + k2 + '">11.' + (k2 + 1) + '  ' + escH(sec.title) + '</a></div>'; }).join('') + '</div></div>';
     return h;
+  }
+
+  /* ── Report figures (drawn as SVG from the model) ────────────────────── */
+  function svgOpen(w, h) { return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" font-family="Arial, sans-serif" font-size="9" fill="#111">'; }
+  function figElevation(r) {
+    var H = r.input.geometry.totalHeight, tw = r.tower, gy = r.guyed;
+    var halfW = tw ? tw.geometry.W / 2 + 1.2 : gy ? Math.max.apply(null, gy.sets.map(function (s2) { return s2.radius; })) + 1 : Math.max.apply(null, r.segments.map(function (s2) { return s2.avgOd / 2000; })) + 2.2;
+    var top = Math.max(H, tw ? tw.geometry.top : 0), y0 = gy ? Math.min(0, gy.config.anchorEl) : 0;
+    var PH = 560, sc = Math.min((PH - 40) / (top - y0), 360 / (2 * halfW)), W = Math.max(250, 2 * halfW * sc + 130), cx = 78 + halfW * sc, base = PH - 22;
+    var X = function (x) { return cx + x * sc; }, Y = function (y) { return base - (y - y0) * sc; };
+    var h = svgOpen(W, PH), ln = function (x1, y1, x2, y2, st, wd, dash) { return '<line x1="' + X(x1).toFixed(1) + '" y1="' + Y(y1).toFixed(1) + '" x2="' + X(x2).toFixed(1) + '" y2="' + Y(y2).toFixed(1) + '" stroke="' + (st || '#111') + '" stroke-width="' + (wd || 0.8) + '"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + '/>'; };
+    h += ln(-halfW, 0, halfW, 0, '#555', 1.2) + '<text x="' + (X(halfW) + 4) + '" y="' + (Y(0) + 3) + '" fill="#555">EL 0.00</text>';
+    // tower: face 1 members and its two legs
+    if (tw) { var nd = {}; tw.model.nodes.forEach(function (n) { nd[n.id] = n; }); var c0 = tw.geometry.W / 2;
+      tw.model.members.forEach(function (m) { if (m.group === 'stack') return; var on = m.group === 'leg' ? (m.legIndex === 0 || m.legIndex === 1) : m.face === 0; if (!on) return; var a = nd[m.i], b = nd[m.j];
+        h += ln(a.x - c0, a.y, b.x - c0, b.y, '#2a5d9f', m.group === 'leg' ? 1.5 : 0.7); });
+      tw.geometry.levels.forEach(function (lv) { var tie = tw.geometry.ties.some(function (t) { return Math.abs(t - lv) < 1e-6; }); h += '<text x="' + (X(-halfW) - 4) + '" y="' + (Y(lv) + 3) + '" text-anchor="end" fill="' + (tie ? '#b3261e' : '#555') + '">' + (tie ? 'TIE ' : '') + lv.toFixed(2) + '</text>' + ln(-halfW, lv, -halfW + 0.25, lv, '#999', 0.5); });
+      tw.geometry.ties.forEach(function (t) { h += ln(-0.45, t, 0.45, t, '#b3261e', 2.2); }); }
+    // stack outline
+    var L = [], Rr = []; r.segments.forEach(function (s2) { var rt = (s2.idTop / 2 + s2.thickness) / 1000, rb = (s2.idBottom / 2 + s2.thickness) / 1000; L.push([-rt, s2.elTop], [-rb, s2.elBottom]); Rr.push([rt, s2.elTop], [rb, s2.elBottom]); });
+    var pts = L.concat(Rr.reverse()).map(function (q) { return X(q[0]).toFixed(1) + ',' + Y(q[1]).toFixed(1); }).join(' ');
+    h += '<polygon points="' + pts + '" fill="#e9eef4" stroke="#111" stroke-width="1.1"/>';
+    var acc = H; r.zones.forEach(function (z) { var yb = acc - z.length, ro = Math.max(z.topId, z.bottomId) / 2000 + 0.05; h += ln(-ro, yb, ro, yb, '#111', 0.6);
+      if (!tw) h += '<text x="' + (X(ro) + 6) + '" y="' + (Y(acc - z.length / 2) + 3) + '">Zone ' + z.index + ': ' + z.thickness + ' mm, ' + z.length.toFixed(2) + ' m</text>'; acc = yb; });
+    h += '<text x="' + X(0) + '" y="' + (Y(H) - 6) + '" text-anchor="middle" font-weight="700">EL ' + H.toFixed(2) + '</text>';
+    if (gy) gy.sets.forEach(function (s2) { [-1, 1].forEach(function (sg) { h += ln(0, s2.level, sg * s2.radius, gy.config.anchorEl, '#b3261e', 1); h += '<rect x="' + (X(sg * s2.radius) - 5) + '" y="' + Y(gy.config.anchorEl) + '" width="10" height="6" fill="#888"/>'; });
+      h += '<text x="' + (X(0.5)) + '" y="' + (Y(s2.level) - 4) + '" fill="#b3261e">Guys at ' + s2.level.toFixed(2) + ' m, ' + s2.rope.d + ' mm rope, anchors R ' + s2.radius.toFixed(1) + ' m</text>'; });
+    return h + '</svg>';
+  }
+  function figPlan(r) {
+    var tw = r.tower, gy = r.guyed; if (!tw && !gy) return '';
+    var S = 300, c = S / 2, h = svgOpen(S, S);
+    var ext = tw ? tw.geometry.W * (tw.geometry.tri ? 0.75 : 0.72) : Math.max.apply(null, gy.sets.map(function (s2) { return s2.radius; })), sc = (S / 2 - 62) / ext;
+    var P = function (x, z) { return [c + x * sc, c + z * sc]; };   // +X to the right, +Z down the page
+    var rs = (r.segments[0].avgOd / 2000) * sc;   // shell at the top: the size at the tie levels
+    if (tw) { var c0 = tw.geometry.W / 2, lp = tw.geometry.legPlan.map(function (q) { return P(q[0] - c0, q[1] + c0); });
+      h += '<polygon points="' + lp.map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="#2a5d9f" stroke-width="1.4"/>';
+      var a = tw.config.tieHalfSize * sc; h += '<rect x="' + (c - a) + '" y="' + (c - a) + '" width="' + 2 * a + '" height="' + 2 * a + '" fill="none" stroke="#b3261e" stroke-width="1"/>' +
+        '<line x1="' + (c - a) + '" y1="' + c + '" x2="' + (c + a) + '" y2="' + c + '" stroke="#b3261e" stroke-width="0.8"/><line x1="' + c + '" y1="' + (c - a) + '" x2="' + c + '" y2="' + (c + a) + '" stroke="#b3261e" stroke-width="0.8"/>';
+      lp.forEach(function (q, k) { var dx = q[0] - c, dy = q[1] - c, d = Math.hypot(dx, dy) || 1; h += '<rect x="' + (q[0] - 4) + '" y="' + (q[1] - 4) + '" width="8" height="8" fill="#2a5d9f"/><text x="' + (q[0] + dx / d * 16) + '" y="' + (q[1] + dy / d * 16 + 3) + '" text-anchor="middle" font-weight="700">L' + (k + 1) + '</text>'; });
+      var dirs = tw.geometry.tri ? [270, 150, 30, 90, 330, 210, 0, 180] : [0, 90, 180, 270, 45, 135, 225, 315], R1 = S / 2 - 14, R2 = S / 2 - 44;
+      dirs.forEach(function (dg) { var t = dg * Math.PI / 180, ux = Math.cos(t), uz = Math.sin(t), x1 = c - ux * R1, y1 = c - uz * R1, x2 = c - ux * R2, y2 = c - uz * R2;
+        h += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="#555" stroke-width="1"/>' +
+          '<polygon points="' + x2.toFixed(1) + ',' + y2.toFixed(1) + ' ' + (x2 - ux * 7 - uz * 3).toFixed(1) + ',' + (y2 - uz * 7 + ux * 3).toFixed(1) + ' ' + (x2 - ux * 7 + uz * 3).toFixed(1) + ',' + (y2 - uz * 7 - ux * 3).toFixed(1) + '" fill="#555"/>' +
+          '<text x="' + (c - ux * (R1 + 8)).toFixed(1) + '" y="' + (c - uz * (R1 + 8) + 3).toFixed(1) + '" text-anchor="middle" fill="#555">' + dg + '°</text>'; }); }
+    if (gy) gy.layout.plan.forEach(function (q) { var a2 = P(q.anchor[0], q.anchor[2]); h += '<line x1="' + c + '" y1="' + c + '" x2="' + a2[0].toFixed(1) + '" y2="' + a2[1].toFixed(1) + '" stroke="#b3261e" stroke-width="1"/><rect x="' + (a2[0] - 4) + '" y="' + (a2[1] - 4) + '" width="8" height="8" fill="#888"/>' +
+      (q.set === gy.sets.length - 1 ? '<text x="' + (a2[0] + (a2[0] - c) / ext / sc * 16).toFixed(1) + '" y="' + (a2[1] + (a2[1] - c) / ext / sc * 16 + 3).toFixed(1) + '" text-anchor="middle">G' + (q.k + 1) + ' ' + q.azDeg.toFixed(0) + '°</text>' : ''); });
+    h += '<circle cx="' + c + '" cy="' + c + '" r="' + Math.max(rs, 4).toFixed(1) + '" fill="#e9eef4" stroke="#111" stroke-width="1.1"/>';
+    h += '<line x1="14" y1="' + (S - 16) + '" x2="44" y2="' + (S - 16) + '" stroke="#111"/><text x="48" y="' + (S - 13) + '">+X</text><line x1="14" y1="' + (S - 16) + '" x2="14" y2="' + (S - 46) + '" stroke="#111"/><text x="8" y="' + (S - 50) + '">−Z</text>';
+    return h + '</svg>';
+  }
+  function figBase(r) {
+    var g = r.base.geometry, S = 250, c = S / 2, sc = (S / 2 - 16) / (g.basePlateOd / 2), h = svgOpen(S, S);
+    var bottomOd = r.segments[r.segments.length - 1].avgOd;
+    h += '<circle cx="' + c + '" cy="' + c + '" r="' + (g.basePlateOd / 2 * sc).toFixed(1) + '" fill="#f1f4f7" stroke="#111" stroke-width="1.2"/>' +
+      '<circle cx="' + c + '" cy="' + c + '" r="' + (g.basePlateId / 2 * sc).toFixed(1) + '" fill="#fff" stroke="#111" stroke-width="1"/>' +
+      '<circle cx="' + c + '" cy="' + c + '" r="' + (bottomOd / 2 * sc).toFixed(1) + '" fill="none" stroke="#111" stroke-width="1.8"/>' +
+      '<circle cx="' + c + '" cy="' + c + '" r="' + (g.pcd / 2 * sc).toFixed(1) + '" fill="none" stroke="#b3261e" stroke-width="0.6" stroke-dasharray="4 3"/>';
+    for (var k = 0; k < g.boltCount; k++) { var t = 2 * Math.PI * k / g.boltCount, bx = c + Math.cos(t) * g.pcd / 2 * sc, by = c + Math.sin(t) * g.pcd / 2 * sc; h += '<circle cx="' + bx.toFixed(1) + '" cy="' + by.toFixed(1) + '" r="' + Math.max(2, g.boltDia / 2 * sc).toFixed(1) + '" fill="#b3261e"/>'; }
+    for (var q = 0; q < g.gussetCount; q++) { var t2 = 2 * Math.PI * (q + 0.5) / g.gussetCount, r1 = bottomOd / 2 * sc, r2 = g.basePlateOd / 2 * sc - 2; h += '<line x1="' + (c + Math.cos(t2) * r1).toFixed(1) + '" y1="' + (c + Math.sin(t2) * r1).toFixed(1) + '" x2="' + (c + Math.cos(t2) * r2).toFixed(1) + '" y2="' + (c + Math.sin(t2) * r2).toFixed(1) + '" stroke="#2a5d9f" stroke-width="1.3"/>'; }
+    return h + '</svg>';
+  }
+  function reportFigures(r) {
+    var g = r.base.geometry, tw = r.tower, gy = r.guyed, plan = figPlan(r);
+    var capPlan = tw ? 'Figure 2. Plan: legs L1 to L' + tw.geometry.nLegs + ', tie frame (red), wind directions in degrees from +X. An arrow shows the way the wind blows.' : gy ? 'Figure 2. Plan: guys of the top set with their directions from +X, and all anchors.' : '';
+    return '<div class="rp-sum rp-page" id="rp-figs"><h2>General arrangement</h2><div class="rp-figs">' +
+      '<figure class="rp-fig">' + figElevation(r) + '<figcaption>Figure 1. Elevation' + (tw ? ' on face 1 (legs L1, L2): levels in m, tie levels in red' : gy ? ' (guys shown in one plane)' : ': shell zones and plate thickness') + '.</figcaption></figure>' +
+      '<div>' + (plan ? '<figure class="rp-fig">' + plan + '<figcaption style="max-width:300px">' + capPlan + '</figcaption></figure>' : '') +
+      '<figure class="rp-fig">' + figBase(r) + '<figcaption style="max-width:290px">Figure ' + (plan ? 3 : 2) + '. Stack base: plate ' + g.basePlateOd + ' / ' + g.basePlateId + ' x ' + g.basePlateThickness + ' mm, ' + g.boltCount + ' x M' + g.boltDia + ' on PCD ' + g.pcd + ' (red), ' + g.gussetCount + ' gussets ' + g.gussetThickness + ' mm (blue).</figcaption></figure></div>' +
+      '</div><p style="font:10px/1.45 Arial,sans-serif;color:#555">Figures are drawn to scale from the analysis model. They identify members, legs and directions for this report; they are not fabrication drawings.</p></div>';
+  }
+  /* ── Worked checks: formula, numbers put in, result ──────────────────── */
+  function reportWorked(r) {
+    var i = r.input, n = function (v, d) { return num(v, d == null ? 2 : d); }, rows = function (a) { return '<table>' + a.map(function (x) { return '<tr><td class="q">' + x[0] + '</td><td class="f">' + x[1] + '</td><td class="r">' + x[2] + '</td></tr>'; }).join('') + '</table>'; };
+    var h = '<div class="rp-sum" id="rp-worked"><h2>Worked checks for the governing items</h2><p style="font:10.5px/1.45 Arial,sans-serif;color:#555">One complete example of each main check, with the numbers put into the formula, so it can be followed by hand. Every other section and member is checked the same way in the calculation sheets. Units: kg, cm, kg/cm² unless shown.</p>';
+    // A. wind pressure at the top
+    var gp = r.wind.gustPressures[0], f = r.wind.factors, Vb = i.wind.basicWindSpeed;
+    h += '<h3>A. Design wind pressure at the top segment (EL ' + n(gp.elMid, 2) + ' m)</h3><div class="rp-work">' + rows([
+      ['Design wind speed', 'V<sub>z</sub> = V<sub>b</sub> k<sub>1</sub> k<sub>2</sub> k<sub>3</sub> k<sub>4</sub> = ' + Vb + ' × ' + f.k1 + ' × ' + n(gp.k2, 4) + ' × ' + f.k3 + ' × ' + f.k4 + ' &nbsp; [IS 875-3 cl 6.3]', n(Vb * f.k1 * gp.k2 * f.k3 * f.k4, 2) + ' m/s'],
+      ['Wind pressure', 'p<sub>z</sub> = 0.6 V<sub>z</sub>² = 0.6 × ' + n(gp.vz, 2) + '² = ' + n(0.6 * gp.vz * gp.vz, 1) + ' N/m² &nbsp; [cl 7.2]', n(gp.pz, 2) + ' kg/m²'],
+      ['Design pressure', 'p<sub>d</sub> = p<sub>z</sub> × (p<sub>d</sub> / p<sub>z</sub>) = ' + n(gp.pz, 2) + ' × ' + n(gp.pd / gp.pz, 4) + ' &nbsp; (area averaging and other cl 7.2 factors as set on the Wind tab)', n(gp.pd, 2) + ' kg/m²']]) + '</div>';
+    // B. governing shell segment
+    var sr = r.stability.slice().sort(function (a, b) { return b.ratio - a.ratio; })[0];
+    h += '<h3>B. Shell stability, governing segment ' + sr.segment + ' at EL ' + n(sr.el, 2) + ' m (combination ' + sr.governingCombo + ')</h3><div class="rp-work">' + rows([
+      ['Section (corroded)', 'mean D = ' + n(sr.meanDia, 1) + ' cm, t = ' + n(sr.corrodedThickness, 2) + ' cm; A = π D t = π × ' + n(sr.meanDia, 1) + ' × ' + n(sr.corrodedThickness, 2), n(sr.area, 1) + ' cm²'],
+      ['Section modulus', 'Z = π D² t / 4 = π × ' + n(sr.meanDia, 1) + '² × ' + n(sr.corrodedThickness, 2) + ' / 4', n(sr.sectionModulus, 0) + ' cm³'],
+      ['Direct stress', 'f<sub>d</sub> = W / A = ' + n(sr.axialLoad, 0) + ' / ' + n(sr.area, 1), n(sr.directStress, 1)],
+      ['Bending stress', 'f<sub>b</sub> = M / Z = ' + n(sr.designMoment, 0) + ' kg·m × 100 / ' + n(sr.sectionModulus, 0), n(sr.bendingStress, 1)],
+      ['Combined stress', 'f = f<sub>d</sub> + f<sub>b</sub> = ' + n(sr.directStress, 1) + ' + ' + n(sr.bendingStress, 1), n(sr.combinedStress, 1)],
+      ['Allowable stress', 'IS 6533-2 Annex C with H<sub>e</sub>/D = ' + n(sr.heOverD, 1) + ' and D/t = ' + n(sr.dOverT, 0) + ': factor A = ' + n(sr.factorA, 3) + ', factor B = ' + n(sr.factorB, 3), n(sr.allowableStress, 1)],
+      ['Ratio', 'f / allowable = ' + n(sr.combinedStress, 1) + ' / ' + n(sr.allowableStress, 1), n(sr.ratio, 3) + ' ' + (sr.ratio <= 1 ? 'PASS' : 'FAIL')]]) + '</div>';
+    // C. governing tower member
+    if (r.tower) { var tw = r.tower, LS = tw.method === 'LS', mr = tw.memberRows.slice().sort(function (a, b) { return b.design.ratio - a.design.ratio; })[0], d = mr.design, sec = Engine.towerSection(mr.section), w = mr.ws || {};
+      h += '<h3>C. Tower member, governing: member ' + mr.id + ' (' + mr.group + ', ' + mr.section + '), ' + (d.comboName || d.combo) + '</h3><div class="rp-work">';
+      if (!LS && d.P < 0 && w.fcd) { var fc = -d.P / sec.A, fac = w.fac, nn = fc / fac, K = Math.min(1 + (w.lam - 0.2) * nn, 1 + 0.8 * nn);
+        h += rows([
+          ['Section', mr.section + ': A = ' + n(sec.A, 2) + ' cm², r = ' + n(sec.r, 2) + ' cm, Z<sub>e</sub> = ' + n(sec.Ze, 1) + ' cm³; class ' + w.klass, ''],
+          ['Slenderness', 'KL / r = ' + n(mr.KL * 100, 0) + ' / ' + n(sec.r, 2) + ' &nbsp; (limit ' + mr.slLimit + ', IS 800 Table 3)', n(w.KLr, 1)],
+          ['Buckling stress', 'non-dimensional slenderness λ = ' + n(w.lam, 3) + ', reduction χ = ' + n(w.chi, 3) + ' &nbsp; [IS 800 cl 7.1.2.1, Table 10 curve]', 'f<sub>cd</sub> = ' + n(w.fcd, 0)],
+          ['Permissible compression', 'f<sub>ac</sub> = 0.6 f<sub>cd</sub> = 0.6 × ' + n(w.fcd, 0) + ' &nbsp; [cl 11.3.1]', n(fac, 0)],
+          ['Actual compression', 'f<sub>c</sub> = P / A = ' + n(-d.P, 0) + ' / ' + n(sec.A, 2), n(fc, 0)],
+          ['Actual bending', 'f<sub>b</sub> = M / Z<sub>e</sub> = ' + n(d.M, 0) + ' kg·cm / ' + n(sec.Ze, 1), n(w.fb, 0)],
+          ['Permissible bending', 'f<sub>ab</sub> = ' + n(w.fab / tw.config.fy, 2) + ' f<sub>y</sub> = ' + n(w.fab / tw.config.fy, 2) + ' × ' + n(tw.config.fy, 0) + ' &nbsp; [cl 11.4.1]', n(w.fab, 0)],
+          ['Moment factor', 'K = min(1 + (λ − 0.2) n, 1 + 0.8 n), n = f<sub>c</sub> / f<sub>ac</sub> = ' + n(nn, 3) + ' &nbsp; [cl 9.3.2.2]', n(K, 3)],
+          ['Stability', 'f<sub>c</sub> / f<sub>ac</sub> + K f<sub>b</sub> / f<sub>ab</sub> = ' + n(nn, 3) + ' + ' + n(K, 3) + ' × ' + n(w.fb, 0) + ' / ' + n(w.fab, 0) + ' &nbsp; [cl 11.5.2(a)]', n(w.stability, 3)],
+          ['Strength', 'f<sub>c</sub> / 0.6 f<sub>y</sub> + f<sub>b</sub> / f<sub>ab</sub> &nbsp; [cl 11.5.2(b)]', n(w.strength, 3)],
+          ['Ratio', 'larger of the two', n(d.ratio, 3) + ' ' + (d.ratio <= 1 ? 'PASS' : 'FAIL')]]);
+      } else h += rows([
+          ['Section', mr.section + ': A = ' + n(sec.A, 2) + ' cm², r = ' + n(sec.r, 2) + ' cm, KL / r = ' + n(mr.KLr, 1) + ' (limit ' + mr.slLimit + ')', ''],
+          ['Design forces', 'P = ' + n(d.P, 0) + ' kg (' + (d.P < 0 ? 'compression' : 'tension') + '), M = ' + n(d.M, 0) + ' kg·cm, V = ' + n(d.V, 0) + ' kg', ''],
+          ['Check', 'IS 800:2007 ' + (LS ? 'limit state' : 'working stress') + ', clause ' + d.clause + '; the terms are listed for this member in the "Most utilised members" table', n(d.ratio, 3) + ' ' + (d.ratio <= 1 ? 'PASS' : 'FAIL')]]);
+      h += '</div>'; }
+    if (r.guyed) { var st = r.guyed.sets.slice().sort(function (a, b) { return b.ratio - a.ratio; })[0], G = r.guyed.config;
+      h += '<h3>C. Guy rope, governing set at ' + n(st.level, 2) + ' m</h3><div class="rp-work">' + rows([
+        ['Minimum breaking force', 'F<sub>min</sub> = K d² R<sub>r</sub> / 1000 = ' + n(st.rope.FminKn / (st.rope.d * st.rope.d * G.ropeGrade / 1000), 3) + ' × ' + st.rope.d + '² × ' + G.ropeGrade + ' / 1000 = ' + n(st.rope.FminKn, 1) + ' kN &nbsp; [EN 1993-1-11 eq 6.4, 6.5]', n(st.rope.Fmin, 0) + ' kg'],
+        ['Permissible tension', 'F<sub>min</sub> × termination factor / factor of safety = ' + n(st.rope.Fmin, 0) + ' × ' + st.rope.kc + ' / ' + G.fos + ' &nbsp; [IS 6533-2 cl 7.13]', n(st.capacity, 0) + ' kg'],
+        ['Largest tension', st.TdesCase + ', at the top end of the rope (non-linear analysis)', n(st.Tdes, 0) + ' kg'],
+        ['Erection tension', n(st.T0, 0) + ' kg = ' + n(st.erectPct, 1) + ' % of the largest cold wind tension ' + n(st.TwCold, 0) + ' kg &nbsp; [cl 11.6: 15 to 30 %]', n(st.erectPct, 1) + ' %'],
+        ['Ratio', n(st.Tdes, 0) + ' / ' + n(st.capacity, 0), n(st.ratio, 3) + ' ' + (st.ratio <= 1 ? 'PASS' : 'FAIL')]]) + '</div>'; }
+    return h + '</div>';
+  }
+  /* ── Assumptions and exclusions ──────────────────────────────────────── */
+  function reportAssumptions(r) {
+    var i = r.input, A = i.assumptions || {}, tw = r.tower, gy = r.guyed, T = tw ? tw.config : null;
+    var as = [['Design method', (i.design && i.design.method) === 'LS' ? 'Limit state' : 'Working stress', 'Project input'],
+      ['Corrosion allowance on the shell', i.materials.corrosionInternal + ' mm inside + ' + i.materials.corrosionExternal + ' mm outside', 'Materials input'],
+      ['Shell design temperature', i.materials.shellDesignTemp + ' °C', 'Materials input'],
+      ['Wind', 'V<sub>b</sub> ' + i.wind.basicWindSpeed + ' m/s, terrain category ' + i.wind.terrainCategory + ', design life ' + i.wind.designLife + ' years', 'Wind input; IS 875 (Part 3):2015'],
+      ['Seismic', 'Zone ' + i.seismic.zone + ', ' + i.seismic.soil + ' soil, importance factor ' + A.importanceFactorI, 'Seismic input'],
+      ['Weight of base parts carried in the analysis', num(A.assumedBasePartsKg) + ' kg', 'Assumption, compared with the detailed weight']];
+    if (T) as.push(['Stack base / tower leg supports in the frame', T.stackBase + ' / ' + T.legSupport, 'Tower input'],
+      ['Stack ties', 'Carry horizontal force only; the stack slides vertically at each tie', 'Model; the guide detail must allow it'],
+      ['Tower steel yield strength', num(T.fy, 0) + ' kg/cm²', 'Tower input; confirm with mill certificates'],
+      ['Effective length factor of tower members', 'K = ' + (T.kFactor != null ? T.kFactor : 1), 'Tower input; IS 800 cl 7.2.4'],
+      ['Platform imposed load', num(T.gratingLive, 0) + ' kg/m²', 'Tower input; IS 6533-2 cl 6.2 sets 300'],
+      ['Grating fixed to every deck beam', T.deckRestrained ? 'Yes: beams taken as held sideways' : 'No', 'Assumption; IS 800 cl 8.2.1'],
+      ['Tower sway limit', 'height / ' + T.swayLimit, 'Assumption: IS 6533-2 cl 7.4 applied to the tower'],
+      ['Deck deflection limit', 'span / ' + T.deckDeflectionLimit, 'IS 800:2007 Table 6'],
+      ['Handrail', T.railing.post + ' posts ' + T.railing.height + ' m high at ' + T.railing.postSpacing + ' m, load ' + T.railing.load + ' kN/m', 'Inputs to confirm on the drawing; IS 875 (Part 2) Table 3'],
+      ['Tower steel exposed to the weather', T.exposed ? 'Yes' : 'No', 'Input; IS 6533-2 cl 7.3.3']);
+    if (gy) { var G = gy.config; as.push(['Rope properties', 'Nominal area, breaking force and modulus for ' + G.rope + ', grade ' + G.ropeGrade, 'EN 1993-1-11 Annex C, Table 3.1; confirm with the maker’s certificate to IS 2266'],
+      ['Factor of safety on ropes', String(G.fos), 'IS 6533-2 cl 7.13'], ['Erection tension', G.pretensionKg > 0 ? num(G.pretensionKg, 0) + ' kg per guy' : G.pretensionPct + ' % of the largest wind tension, set at ' + G.erectionTemp + ' °C', 'IS 6533-2 cl 11.6'],
+      ['Stack base', G.stackBase, 'Guys input'], ['Guys meet the stack', 'On its centre line; the shell radius is ignored', 'Model simplification']); }
+    var ex = ['Lightning protection, aviation obstruction lighting, painting and insulation specifications.', 'Ducting, expansion joints and their supports, beyond the duct load entered.', 'Erection engineering: lifting plan, temporary guys and stability during erection.', 'Soil investigation; the safe bearing capacity is as entered.'];
+    if (tw) ex.unshift('Pedestals and the concrete footing under the tower legs and the stack: by the client, from the "Foundation loads" sheet. The raft check in this report is a reference only.', 'Handrail post connections and the twist they put into the edge beams.', 'Shop details of gussets and guides beyond the sizes listed.');
+    if (gy) ex.unshift('Guy band and lugs on the shell, shackles, rigging screws and thimbles (their required breaking load is listed).', 'Anchor blocks for the guys: by the client, from the anchor loads listed.', 'Fatigue of the guyed stack under vortex shedding.');
+    return '<div class="rp-sum rp-page" id="rp-assume"><h2>Assumptions and exclusions</h2><h3>Assumptions this design rests on</h3>' +
+      '<table><thead><tr><th style="width:34%">Item</th><th>Value used</th><th style="width:34%">Basis</th></tr></thead><tbody>' + as.map(function (x) { return '<tr><td>' + x[0] + '</td><td>' + x[1] + '</td><td>' + x[2] + '</td></tr>'; }).join('') + '</tbody></table>' +
+      '<h3>Not covered by this calculation</h3><ul>' + ex.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div>';
   }
 
   function renderReport() {
@@ -2475,6 +2636,7 @@
     var rpSheets = Engine.buildSheets(r, STATE.units);
     reportPrintStyle(r);
     h += reportFront(r, rpSheets);
+    try { h += reportFigures(r) + reportAssumptions(r) + reportWorked(r); } catch (eFig) { if (window.console) console.warn('report extras', eFig); }
 
     h += '<h2 id="rp-s1">1 · Design basis</h2>' + kv([
       ['Total height, H', num(i.geometry.totalHeight, 1) + ' m'],
@@ -2582,7 +2744,7 @@
     rpSheets.forEach(function (sec, k9) {
       // the validation findings list is a working aid on screen; it is not part of the issued report
       var secP = Object.assign({}, sec, { tables: (sec.tables || []).filter(function (t) { return t.title !== 'Validation findings'; }) });
-      h += '<h2 id="rp-c' + k9 + '">11.' + (k9 + 1) + ' · ' + sec.title + '</h2>' + sectionHtml(secP);
+      h += '<div class="rp-sec"><h2 id="rp-c' + k9 + '">11.' + (k9 + 1) + ' · ' + sec.title + '</h2>' + sectionHtml(secP) + '</div>';
     });
 
     h += '</div>';

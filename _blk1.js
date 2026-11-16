@@ -5503,9 +5503,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.7.2";
+  var ENGINE_VERSION = "4.8.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.8.0", change: "Printed report: (1) general arrangement figures drawn from the model: elevation with levels and ties (or guys, or shell zones), plan with leg numbers and wind directions, stack base plan; (2) an assumptions and exclusions page; (3) worked checks for the governing items, with the numbers put into the formula: design wind pressure at the top, the governing shell segment, and the governing tower member or guy rope; (4) tables of 10 to 15 columns print whole on a landscape page, wider ones in landscape bands." },
     { version: "4.7.2", change: "Printed report: the design summary page no longer lists the failing checks and review items from the validation findings; it shows the verdict, key figures and the check roll-up." },
     { version: "4.7.1", change: "Printed report: the validation findings table is no longer printed (it stays on screen under Results), and the tab icons that printed after it are gone; only the report itself prints." },
     { version: "4.7.0", change: "Printed report: front section and page furniture. Cover page with client, document number, revision, date, design codes, engine version, status stamp, revision table and a prepared / checked / approved signature block. Design summary page straight after the cover: verdict, key figures, every failing check with its clause, items to review, check roll-up. Contents page. Every page after the cover carries the company and project in the header, document number and revision, and 'Page n of N'. The app menu bar no longer prints, the PDF takes the document number and project as its title, calculation sheets are numbered 11.1 onward, and the notes about the source workbook are removed. New project fields: client, document number, revision, revision description, order number, prepared, checked, approved." },
