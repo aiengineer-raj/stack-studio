@@ -1953,7 +1953,9 @@
       '<div class="fabgen-form">' + fields + '</div>' +
       '<div class="fabgen-actions">' +
         '<button id="fab-generate" class="btn btn-primary" type="button">Generate Fabrication File</button>' +
+        (result && result.tower ? ' <button id="fab-generate-ga" class="btn btn-primary" type="button">Generate Tower GA (DXF)</button>' : '') +
       '</div>' +
+      (result && result.tower ? '<p class="fabgen-note">Tower GA: elevations on two faces, plans at the tower top, a deck, a tie level and the base (base plates and anchor bolts), member schedule, connection schedule, tie guides, anchor bolts, design data, notes and title block. Uses the title-block fields above.</p>' : '') +
       '<div id="fab-status" class="fabgen-status" hidden></div>' +
       '</div>';
   }
@@ -1968,6 +1970,35 @@
         STATE.fabMeta[f[0]] = input.value;
       };
     });
+
+    var btnGA = $('#fab-generate-ga');
+    if (btnGA) btnGA.onclick = function () {
+      var status = $('#fab-status');
+      status.hidden = false; status.className = 'fabgen-status fabgen-status-busy'; status.textContent = 'Generating…'; btnGA.disabled = true;
+      setTimeout(function () {
+        try {
+          var meta = fabMetaDefaults();
+          var out = Engine.generateTowerGA(result, meta);
+          var missing = out.warnings.filter(function (w) { return w.message.indexOf('not provided') >= 0; });
+          var findings = out.warnings.filter(function (w) { return w.message.indexOf('Design finding') === 0; });
+          var html = '<div class="fabgen-summary"><p><strong>Tower GA generated.</strong> ' + out.counts.members + ' tower members drawn; member schedule of ' + out.counts.scheduleRows + ' rows, ' + Math.round(out.counts.steelKg) + ' kg of tower steel on centre-line lengths.</p>';
+          if (missing.length) html += '<p class="fabgen-warn">Title-block fields left blank, shown as TBD: ' + missing.map(function (w) { return w.message.replace(' not provided -- shown as TBD in the title block.', ''); }).join(', ') + '.</p>';
+          if (findings.length) html += '<p class="fabgen-warn">This design has ' + findings.length + ' open finding(s) from the engine\'s own validation. Clear them before issuing this drawing.</p>';
+          html += '<p class="fabgen-warn">A drafting aid: ladders, cages, railing and grating are not drawn, and gusset shapes, weld allocation and coating are left TBD.</p>';
+          html += '<button id="fab-download-ga" class="btn btn-primary" type="button">Download Tower GA (DXF)</button>';
+          html += '<p class="fabgen-preview-note">Preview only, simplified. Open the DXF in CAD for the real drawing; it is drawn 1:1 in mm.</p>';
+          html += '<div class="fabgen-preview">' + out.svg + '</div></div>';
+          status.className = 'fabgen-status fabgen-status-done'; status.innerHTML = html;
+          $('#fab-download-ga').onclick = function () {
+            var blob = new Blob([out.dxf], { type: 'application/dxf' }), a = document.createElement('a');
+            var stem = (meta.drawingNo || STATE.designName || 'tower').replace(/[^a-z0-9_-]+/gi, '_');
+            a.href = URL.createObjectURL(blob); a.download = stem + '_tower_GA_' + (meta.revision || 'R0') + '.dxf'; a.click();
+            setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+          };
+        } catch (err) { status.className = 'fabgen-status fabgen-status-error'; status.textContent = 'Could not generate the tower GA: ' + err.message; }
+        finally { btnGA.disabled = false; }
+      }, 30);
+    };
 
     btn.onclick = function () {
       var status = $('#fab-status');

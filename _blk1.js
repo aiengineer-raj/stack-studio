@@ -97,6 +97,7 @@ var Engine = (() => {
     fromFile: () => fromFile,
     gamma1: () => gamma1,
     generateFabricationDrawing: () => generateFabricationDrawing,
+    generateTowerGA: () => generateTowerGA,
     gustFactor: () => gustFactor,
     interp: () => interp,
     k2Gust: () => k2Gust,
@@ -4960,9 +4961,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "3.6.0";
+  var ENGINE_VERSION = "3.7.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "3.7.0", change: "Structurally supported: tower general arrangement as an editable DXF from the Fabrication tab: elevations on two faces (levels, panel heights, leg and bracing sizes, stack and collars), plans at the tower top, a deck, a tie level and the base (base plates, anchor bolts), member schedule, connection schedule, tie guides, anchor bolts and foundation loads, design data, notes and title block. A drafting aid: ladders, railing and grating are not drawn." },
     { version: "3.6.0", change: "Structurally supported: layout review of the tower arrangement: bracing angle, panel regularity, stack-to-tie-frame gap (hot, with insulation), collar ring against that gap, tie frame inside the tower, stack spans and the cantilever above the top tie, top tie position, leg sections by height, and the basic wind speed against the IS 875-3 zone values. Each row is marked as a code clause, a geometric clash or practice; practice rows only advise. Tower inputs a saved design does not carry now show the engine defaults instead of 0." },
     { version: "3.5.0", change: "Structurally supported: STAAD.Pro export. The Tower tab writes a .std file of the frame exactly as analysed: joints, members, sections, materials, supports, truss members and strut releases, every primary load case as explicit member and joint loads, and the working and factored combinations as REPEAT LOAD cases, with a P-delta or linear analysis command and an IS 800:2007 code check block. Seismic (response spectrum) is not written. Verified by reading the file back and solving it: support reactions equal the tool's within 0.05 kg. Tower inputs are now in seven sub-tabs." },
     { version: "3.4.0", change: "Structurally supported: tie guides sized for the stack's thermal growth (IS 800 cl 2.2.4.1(e), alpha 12 x 10^-6 /degC from the stack base): slot length, guide plates, pin shear and bearing (cl 10.3.3, 10.3.4), plate welds (cl 10.5.7.1.1), radial play; friction drag shown. New 'Foundation loads (for the client)' sheet on the Base / Footing tabs: loads on the foundation per support (legs and stack base, or the stack base for a self-supported stack), working and factored, envelope and every combination, with the anchor bolts and base plates to cast in." },
@@ -7170,6 +7172,172 @@ ${fmt(e.pos.y)}\r
   function tbdOr(value) {
     if (value === void 0 || value === null || value === "") return "TBD";
     return String(value);
+  }
+  /** General arrangement of a structurally supported stack as an editable DXF (model space, 1:1 in mm): elevations on two faces, plans at
+   *  the base, a tie level, a deck and the top, member schedule, connection schedule, tie guides, anchor bolts, design data, notes, title
+   *  block. A drafting aid built from the solved design: geometry and data are the tool's, the final detailing is the draughtsman's. */
+  function generateTowerGA(result, meta) {
+    const warnings = [];
+    const tw = result.tower, TD = result.towerDesign;
+    if (!tw) throw new Error("Not a structurally supported design: there is no tower to draw.");
+    const T = tw.config, g = tw.geometry, W = g.W * 1e3, H = result.input.geometry.totalHeight * 1e3;
+    const dxf = new DxfWriter();
+    dxf.addLayer({ name: LAYERS.ZERO, colorIndex: ACI.GREEN });
+    dxf.addLayer({ name: LAYERS.CEN, colorIndex: ACI.RED, lineType: "CENTER" });
+    dxf.addLayer({ name: LAYERS.DIM, colorIndex: ACI.MAGENTA });
+    dxf.addLayer({ name: LAYERS.HID, colorIndex: ACI.YELLOW, lineType: "ACAD_ISO02W100" });
+    dxf.addLayer({ name: LAYERS.TEXT, colorIndex: ACI.WHITE });
+    dxf.addLayer({ name: LAYERS.OBJ, colorIndex: ACI.CYAN });
+    dxf.addLayer({ name: LAYERS.LINE, colorIndex: ACI.YELLOW });
+    dxf.addLayer({ name: LAYERS.FRAME, colorIndex: 15 });
+    dxf.addLayer({ name: "TOWER-LEG", colorIndex: ACI.CYAN });
+    dxf.addLayer({ name: "TOWER-BRACING", colorIndex: ACI.GREEN });
+    dxf.addLayer({ name: "TOWER-BEAM", colorIndex: ACI.YELLOW });
+    dxf.addLayer({ name: "STACK", colorIndex: ACI.WHITE });
+    dxf.addTextStyle({ name: TEXT_STYLES.STANDARD, font: "txt", height: 0, widthFactor: 1 });
+    dxf.addTextStyle({ name: TEXT_STYLES.ROMANS, font: "romans.shx", height: 80, widthFactor: 0.8 });
+    dxf.addTextStyle({ name: TEXT_STYLES.RS2, font: "romans.shx", height: 100, widthFactor: 0.75 });
+    const txt = (x, y, s, h = 70, al = "left", rot = 0) => dxf.addText(LAYERS.TEXT, { x, y }, String(s), h, rot, al, TEXT_STYLES.ROMANS);
+    const nodes = new Map(tw.model.nodes.map((nd) => [nd.id, nd]));
+    const mem = tw.model.members.map((m) => { const a = nodes.get(m.i), b = nodes.get(m.j); return { ...m, a, b, L: Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) }; });
+    const layerOf = (grp) => grp === "leg" ? "TOWER-LEG" : grp === "bracing" ? "TOWER-BRACING" : grp === "stack" ? "STACK" : "TOWER-BEAM";
+    const segAt = (el) => result.segments.find((s) => el <= s.elTop + 1e-9 && el >= s.elBottom - 1e-9) || result.segments[result.segments.length - 1];
+    const cx = g.W / 2, eps = 1e-6;
+    const legSecAt = (y) => (T.legSections.find((z) => y < z.toEl - 1e-9) || T.legSections[T.legSections.length - 1]).section;
+    const brSecAt = (y) => { const face = mem.find((m) => m.group === "bracing" && Math.min(m.a.y, m.b.y) <= y + eps && Math.max(m.a.y, m.b.y) > y + eps); return face ? face.section : T.bracingSection; };
+    const lv = [0, ...g.levels];
+    // ---------- elevations ----------
+    const elevation = (ox, title, onFace, hx) => {
+      // members lying in the face
+      for (const m of mem) { if (m.group === "stack" || !onFace(m.a) || !onFace(m.b)) continue;
+        const p = { x: ox + hx(m.a) * 1e3, y: m.a.y * 1e3 }, q = { x: ox + hx(m.b) * 1e3, y: m.b.y * 1e3 };
+        if (m.group === "leg") { const d = towerSection(m.section).D / 2 || 30; dxf.addLine("TOWER-LEG", { x: p.x - d, y: p.y }, { x: q.x - d, y: q.y }); dxf.addLine("TOWER-LEG", { x: p.x + d, y: p.y }, { x: q.x + d, y: q.y }); }
+        else dxf.addLine(layerOf(m.group), p, q);
+      }
+      // stack behind the face: outline by segment, centre line, collars at the ties
+      for (const s of result.segments) { const r = s.avgOd / 2; for (const sg of [-1, 1]) dxf.addLine("STACK", { x: ox + cx * 1e3 + sg * r, y: s.elBottom * 1e3 }, { x: ox + cx * 1e3 + sg * r, y: s.elTop * 1e3 }); }
+      const rTop = result.segments[0].avgOd / 2, rBot = result.segments[result.segments.length - 1].avgOd / 2;
+      dxf.addLine("STACK", { x: ox + cx * 1e3 - rTop, y: H }, { x: ox + cx * 1e3 + rTop, y: H }); dxf.addLine("STACK", { x: ox + cx * 1e3 - rBot, y: 0 }, { x: ox + cx * 1e3 + rBot, y: 0 });
+      dxf.addLine(LAYERS.CEN, { x: ox + cx * 1e3, y: -400 }, { x: ox + cx * 1e3, y: H + 400 });
+      const cb = T.collar?.b ?? 150;
+      for (const t of g.ties) { const r = segAt(t).avgOd / 2; for (const sg of [-1, 1]) dxf.addLWPolyline(LAYERS.OBJ, [{ x: ox + cx * 1e3 + sg * r, y: t * 1e3 }, { x: ox + cx * 1e3 + sg * (r + cb), y: t * 1e3 }, { x: ox + cx * 1e3 + sg * (r + cb), y: t * 1e3 + (T.collar?.t ?? 16) }, { x: ox + cx * 1e3 + sg * r, y: t * 1e3 + (T.collar?.t ?? 16) }], true); }
+      // ground line, levels on the right, panel heights and sizes on the left
+      dxf.addLine(LAYERS.FRAME, { x: ox - 900, y: 0 }, { x: ox + W + 900, y: 0 });
+      const xr = ox + W + 500, xl = ox - 500;
+      lv.forEach((y, k) => {
+        const isTie = g.ties.some((t) => Math.abs(t - y) < eps), isDeck = (g.decks || []).some((d) => Math.abs(d - y) < eps), isTop = Math.abs(y - g.top) < eps;
+        dxf.addLine(LAYERS.DIM, { x: ox + W + 150, y: y * 1e3 }, { x: xr + 120, y: y * 1e3 });
+        txt(xr + 160, y * 1e3 - 30, `EL +${(y).toFixed(3)}` + (isTie ? "  TIE" : "") + (isDeck ? "  DECK" : "") + (isTop ? "  TOWER TOP" : ""), 70);
+        if (k > 0) { const y0 = lv[k - 1] * 1e3, y1 = y * 1e3, ym = (y0 + y1) / 2;
+          dxf.addLine(LAYERS.DIM, { x: xl, y: y0 }, { x: xl, y: y1 }); dxf.addLine(LAYERS.DIM, { x: xl - 60, y: y0 }, { x: xl + 60, y: y0 }); dxf.addLine(LAYERS.DIM, { x: xl - 60, y: y1 }, { x: xl + 60, y: y1 });
+          txt(xl - 90, ym + 20, `${Math.round(y1 - y0)}`, 70, "right");
+          txt(xl - 90, ym - 90, `LEG ${legSecAt((lv[k - 1] + y) / 2)}  BR ${brSecAt(lv[k - 1])}`, 50, "right");
+        }
+      });
+      dxf.addLine(LAYERS.DIM, { x: ox + W + 150, y: H }, { x: xr + 120, y: H }); txt(xr + 160, H - 30, `EL +${(H / 1e3).toFixed(3)}  STACK TOP`, 70);
+      // width
+      dxf.addLine(LAYERS.DIM, { x: ox, y: -500 }, { x: ox + W, y: -500 }); for (const xx of [ox, ox + W]) dxf.addLine(LAYERS.DIM, { x: xx, y: -560 }, { x: xx, y: -440 });
+      txt(ox + W / 2, -470, `${Math.round(W)} C/C OF LEGS`, 70, "center");
+      txt(ox + W / 2, -900, title, 110, "center");
+    };
+    const gapX = Math.max(W + 4200, 6000);
+    elevation(0, "ELEVATION ON FACE 1 (z = 0)", (p) => Math.abs(p.z) < eps, (p) => p.x);
+    elevation(gapX, "ELEVATION ON FACE 2 (x = W)", (p) => Math.abs(p.x - g.W) < eps, (p) => -p.z);
+    // ---------- plans (x to the right, -z up) ----------
+    const plansX = 2 * gapX + 600; let py = H - W - 600;
+    const plan = (y, title, opt = {}) => {
+      const ox = plansX, oy = py, P = (p) => ({ x: ox + p.x * 1e3, y: oy + (-p.z) * 1e3 });
+      for (const m of mem) { if (m.group === "stack" || m.group === "leg") continue; if (Math.abs(m.a.y - y) > eps || Math.abs(m.b.y - y) > eps) continue; dxf.addLine(layerOf(m.group), P(m.a), P(m.b)); }
+      // legs
+      const sec = towerSection(legSecAt(Math.max(0, y - 1e-3)));
+      for (const [lx, lz] of [[0, 0], [g.W, 0], [g.W, -g.W], [0, -g.W]]) { const c = P({ x: lx, z: lz });
+        if (sec.type === "shs") { const h = sec.D / 2; dxf.addLWPolyline("TOWER-LEG", [{ x: c.x - h, y: c.y - h }, { x: c.x + h, y: c.y - h }, { x: c.x + h, y: c.y + h }, { x: c.x - h, y: c.y + h }], true); } else dxf.addCircle("TOWER-LEG", c, (sec.D || 60) / 2);
+        if (opt.base) { const lp = T.legPlate, lb = T.legBolts, B = (TD?.legPlates?.B ?? lp.B) / 2; dxf.addLWPolyline(LAYERS.OBJ, [{ x: c.x - B, y: c.y - B }, { x: c.x + B, y: c.y - B }, { x: c.x + B, y: c.y + B }, { x: c.x - B, y: c.y + B }], true);
+          for (let k = 0; k < lb.count; k++) { const a = Math.PI / 4 + 2 * Math.PI * k / lb.count; dxf.addCircle(LAYERS.OBJ, { x: c.x + lb.pcd * 500 * Math.cos(a), y: c.y + lb.pcd * 500 * Math.sin(a) }, (lb.dia + 3) / 2); } }
+      }
+      // stack
+      const sc = P({ x: cx, z: -cx }), r = segAt(y).avgOd / 2;
+      dxf.addCircle("STACK", sc, r); dxf.addLine(LAYERS.CEN, { x: sc.x - r - 250, y: sc.y }, { x: sc.x + r + 250, y: sc.y }); dxf.addLine(LAYERS.CEN, { x: sc.x, y: sc.y - r - 250 }, { x: sc.x, y: sc.y + r + 250 });
+      if (opt.tie) dxf.addCircle(LAYERS.OBJ, sc, r + (T.collar?.b ?? 150));
+      if (opt.base) { const bg = result.base.geometry; dxf.addCircle(LAYERS.OBJ, sc, bg.basePlateOd / 2); dxf.addCircle(LAYERS.CEN, sc, bg.pcd / 2); for (let k = 0; k < bg.boltCount; k++) { const a = 2 * Math.PI * k / bg.boltCount; dxf.addCircle(LAYERS.OBJ, { x: sc.x + bg.pcd / 2 * Math.cos(a), y: sc.y + bg.pcd / 2 * Math.sin(a) }, (bg.boltDia + 3) / 2); } }
+      // overall dimension and title
+      dxf.addLine(LAYERS.DIM, { x: ox, y: oy - 450 }, { x: ox + W, y: oy - 450 }); for (const xx of [ox, ox + W]) dxf.addLine(LAYERS.DIM, { x: xx, y: oy - 510 }, { x: xx, y: oy - 390 });
+      txt(ox + W / 2, oy - 420, `${Math.round(W)}`, 70, "center");
+      dxf.addLine(LAYERS.DIM, { x: ox - 450, y: oy }, { x: ox - 450, y: oy + W }); for (const yy of [oy, oy + W]) dxf.addLine(LAYERS.DIM, { x: ox - 510, y: yy }, { x: ox - 390, y: yy });
+      txt(ox - 480, oy + W / 2, `${Math.round(W)}`, 70, "center", 90);
+      txt(ox + W / 2, oy - 800, title, 100, "center");
+      for (const [k, [lx, lz]] of [[0, 0], [g.W, 0], [g.W, -g.W], [0, -g.W]].entries()) { const c = P({ x: lx, z: lz }); txt(c.x + (lx ? 160 : -160), c.y + (lz ? 160 : -230), `L${k + 1}`, 60, lx ? "left" : "right"); }
+      py -= W + 2000;
+    };
+    plan(g.top, `PLAN AT TOWER TOP, EL +${g.top.toFixed(3)}`, { tie: g.ties.some((t) => Math.abs(t - g.top) < eps) });
+    const deck = (g.decks || []).find((d) => Math.abs(d - g.top) > eps);
+    if (deck != null) plan(deck, `PLAN AT DECK, EL +${deck.toFixed(3)}`, { tie: g.ties.some((t) => Math.abs(t - deck) < eps) });
+    const tieP = g.ties.find((t) => Math.abs(t - g.top) > eps && (deck == null || Math.abs(t - deck) > eps)) ?? g.ties[0];
+    if (tieP != null) plan(tieP, `PLAN AT TIE LEVEL, EL +${tieP.toFixed(3)} (TYPICAL)`, { tie: true });
+    plan(0, "PLAN AT BASE: BASE PLATES AND ANCHOR BOLTS", { base: true });
+    // ---------- tables ----------
+    const tabX = plansX + W + 2600; let ty = H;
+    const table = (title, cols, rows, rowH = 110, th = 55) => {
+      const wAll = cols.reduce((s, c) => s + c.w, 0); txt(tabX, ty + 60, title, 90);
+      const top = ty - 40, bot = top - (rows.length + 1) * rowH; let x = tabX;
+      dxf.addLine(LAYERS.FRAME, { x, y: top }, { x, y: bot }); for (const c of cols) { x += c.w; dxf.addLine(LAYERS.FRAME, { x, y: top }, { x, y: bot }); }
+      for (let k = 0; k <= rows.length + 1; k++) dxf.addLine(LAYERS.FRAME, { x: tabX, y: top - k * rowH }, { x: tabX + wAll, y: top - k * rowH });
+      x = tabX; for (const c of cols) { txt(x + 25, top - rowH / 2 - th / 2, c.label, th); x += c.w; }
+      rows.forEach((r, k) => { x = tabX; cols.forEach((c, j) => { txt(x + 25, top - (k + 1) * rowH - rowH / 2 - th / 2, String(r[j] ?? "").slice(0, Math.floor(c.w / (th * 0.62))), th); x += c.w; }); });
+      ty = bot - 450; return wAll;
+    };
+    // member schedule
+    const grpName = { leg: "LEGS", bracing: "BRACING", horizontal: "HORIZONTALS", topPerimeter: "TOP PERIMETER", grid: "DECK GRID BEAMS", topGrid: "TOP GRID BEAMS", tieFrame: "TIE FRAME", strut: "STACK STRUTS" };
+    const sched = new Map();
+    for (const m of mem) { if (m.group === "stack") continue; const k = m.group + "|" + m.section; const e = sched.get(k) || { group: m.group, section: m.section, n: 0, L: 0 }; e.n++; e.L += m.L; sched.set(k, e); }
+    const order = Object.keys(grpName); let totalKg = 0;
+    const schedRows = [...sched.values()].sort((p, q) => order.indexOf(p.group) - order.indexOf(q.group)).map((e) => { const kgm = towerSection(e.section).massPerM, kg = kgm * e.L; totalKg += kg; return [grpName[e.group] || e.group.toUpperCase(), e.section, e.n, e.L.toFixed(1), kgm.toFixed(2), Math.round(kg)]; });
+    schedRows.push(["TOTAL (CENTRE-LINE LENGTHS)", "", "", "", "", Math.round(totalKg)], [`WITH CONNECTIONS x ${T.selfWeightFactor}`, "", "", "", "", Math.round(totalKg * T.selfWeightFactor)]);
+    table("MEMBER SCHEDULE (TOWER STEEL)", [{ label: "MEMBER", w: 1500 }, { label: "SECTION", w: 900 }, { label: "PIECES", w: 420 }, { label: "LENGTH (m)", w: 620 }, { label: "kg/m", w: 480 }, { label: "WEIGHT (kg)", w: 640 }], schedRows);
+    // connection schedule
+    if (TD?.details) table("CONNECTION SCHEDULE (IS 800:2007 cl 10.2, 6.4, 10.5)", [{ label: "JOINT", w: 700 }, { label: "SECTION", w: 800 }, { label: "BOLTS", w: 900 }, { label: "HOLE", w: 320 }, { label: "PITCH", w: 360 }, { label: "END", w: 320 }, { label: "GAUGE", w: 400 }, { label: "GUSSET L x W x t", w: 950 }, { label: "WELD TO LEG / KNIFE PLATE", w: 1700 }, { label: "CHECK", w: 420 }],
+      TD.details.rows.map((x) => [x.key.toUpperCase(), x.section, `${x.n} x M${x.d} GR ${x.grade}`, x.d0, x.p, x.e, x.g ?? "-", x.gusset ? `${x.gusset.L} x ${x.gusset.W} x ${x.gusset.t}` : "-", x.knife ? `KNIFE PL ${x.knife.t}, SLOT ${x.knife.slot}, ${x.knife.weld} FILLET x 4` : x.gusset?.weld ? `${x.gusset.weld} FILLET x ${x.gusset.weldLength} EACH SIDE` : "-", x.status]));
+    if (TD?.guides?.rows.length) table("TIE GUIDES (STACK SLIDES UP WHEN HOT; IS 800:2007 cl 2.2.4.1(e))", [{ label: "TIE EL (m)", w: 620 }, { label: "GROWTH (mm)", w: 700 }, { label: "SLOT (mm)", w: 580 }, { label: "GUIDE PLATES 2 Nos (mm)", w: 1300 }, { label: "PIN", w: 700 }, { label: "COLLAR RING (mm)", w: 950 }],
+      TD.guides.rows.map((x) => [x.level.toFixed(2), x.dv.toFixed(0), x.slot, `${x.W} x ${x.Hp} x ${x.tp}`, `M${x.d} GR ${x.grade}`, `${T.collar.b} x ${T.collar.t}`]));
+    const lb = tw.bolts, lp = TD?.legPlates, bg = result.base.geometry, kN = (v) => (v * 9.80665 / 1e3).toFixed(1);
+    table("ANCHOR BOLTS AND BASE PLATES (PEDESTALS AND FOOTING BY THE CLIENT)", [{ label: "ITEM", w: 1500 }, { label: "EACH LEG", w: 1800 }, { label: "STACK BASE", w: 1900 }], [
+      ["BOLTS", `${lb.count} x M${lb.dia} GR ${lb.grade}, PCD ${Math.round(lb.pcd * 1e3)}`, `${bg.boltCount} x M${bg.boltDia} GR ${result.input.materials.foundationBoltGrade}, PCD ${Math.round(bg.pcd)}`],
+      ["BASE PLATE", lp ? `${lp.B} x ${lp.B} x ${lp.t}` : "-", `RING OD ${Math.round(bg.basePlateOd)} / ID ${Math.round(bg.basePlateId)} x ${Math.round(bg.basePlateThickness)}`],
+      ["MAX COMPRESSION, WORKING / FACTORED (kN)", `${kN(tw.wsEnvelope.compression.v)} / ${kN(tw.lsEnvelope.compression.v)}`, `${kN(Math.max(...tw.wsReactions.map((x) => x.stack[1])))} / ${kN(Math.max(...tw.lsReactions.map((x) => x.stack[1])))}`],
+      ["MAX UPLIFT, WORKING / FACTORED (kN)", `${kN(Math.max(0, -tw.wsEnvelope.uplift.v))} / ${kN(Math.max(0, -tw.lsEnvelope.uplift.v))}`, `${kN(Math.max(0, -Math.min(...tw.wsReactions.map((x) => x.stack[1]))))} / ${kN(Math.max(0, -Math.min(...tw.lsReactions.map((x) => x.stack[1]))))}`]
+    ]);
+    const i = result.input;
+    table("DESIGN DATA", [{ label: "ITEM", w: 2100 }, { label: "VALUE", w: 3100 }], [
+      ["CODES", "IS 6533-2, IS 875-3:2015, IS 800:2007, IS 1893"],
+      ["BASIC WIND SPEED / TERRAIN", `${i.wind.basicWindSpeed} m/s / CATEGORY ${i.wind.terrainCategory}`],
+      ["STACK", `${i.geometry.totalHeight} m HIGH, OD ${Math.round(result.segments[0].avgOd)} mm AT TOP, ${i.materials.shellGrade}`],
+      ["SHELL DESIGN TEMPERATURE", `${i.materials.shellDesignTemp} DEG C`],
+      ["TOWER", `${g.W} m SQUARE, TOP AT EL +${g.top.toFixed(3)}, ${T.bracing === "X" ? "X" : "INVERTED V"} BRACING`],
+      ["TIE LEVELS (m)", g.ties.join(", ")],
+      ["TOWER STEEL fy: TUBES / ROLLED", `${Math.round(T.fy / KGCM2_PER_MPA)} / ${Math.round((T.fyRolled || 2549) / KGCM2_PER_MPA)} MPa`],
+      ["LEG SUPPORTS / STACK BASE", `${T.legSupport.toUpperCase()} / ${String(T.stackBase).toUpperCase()}`],
+      ["DESIGN STATUS IN STACK STUDIO", `${result.summary.status.overall} (ENGINE ${ENGINE_VERSION})`]
+    ]);
+    const notes = [
+      "1. ALL DIMENSIONS IN MM, LEVELS IN M FROM THE STACK BASE. GEOMETRY IS DRAWN 1:1.",
+      "2. MEMBERS ARE DRAWN ON THEIR CENTRE LINES; LEGS SHOWN AT SECTION WIDTH. LENGTHS IN THE",
+      "   SCHEDULE ARE NODE-TO-NODE: DEDUCT FOR GUSSETS AND CLEARANCES WHEN DETAILING.",
+      "3. EACH STRUT MUST SLIDE VERTICALLY ON THE STACK (TIE GUIDE TABLE). DO NOT BOLT A STRUT",
+      "   SOLID TO THE COLLAR.",
+      "4. CONNECTION DIMENSIONS ARE THE MINIMUM CHECKED VALUES. GUSSET SHAPES, WELD ALLOCATION",
+      "   (SHOP / SITE), SURFACE PREPARATION AND COATING ARE NOT DESIGNED HERE: TBD.",
+      "5. LADDERS, CAGES, RAILING AND GRATING ARE NOT DRAWN: TO VEDA STANDARD DETAILS.",
+      "6. THIS DRAWING IS A DRAFTING AID GENERATED FROM CALCULATED DESIGN VALUES. IT MUST BE",
+      "   COMPLETED, CHECKED AND APPROVED BY A QUALIFIED ENGINEER BEFORE FABRICATION."
+    ];
+    txt(tabX, ty + 60, "NOTES", 90); notes.forEach((s, k) => txt(tabX, ty - 80 - k * 100, s, 55)); ty -= notes.length * 100 + 600;
+    table("TITLE BLOCK", [{ label: "FIELD", w: 1500 }, { label: "ENTRY", w: 3700 }], [
+      ["TITLE", `GENERAL ARRANGEMENT: ${i.geometry.totalHeight} m STACK IN ${g.W} m TOWER`], ["PROJECT", i.project?.title || i.project?.name || "TBD"], ["CLIENT", meta.client || "TBD"], ["DRG NO", meta.drawingNo || "TBD"], ["REVISION", meta.revision || "TBD"],
+      ["DATE", meta.date || "TBD"], ["SCALE", meta.scale || "NTS"], ["DRAWN BY", meta.drawnBy || "TBD"], ["CHECKED BY", meta.checkedBy || "TBD"], ["APPROVED BY", meta.approvedBy || "TBD"]]);
+    for (const [label, v] of [["CLIENT", meta.client], ["DRG NO", meta.drawingNo], ["DRAWN BY", meta.drawnBy], ["CHECKED BY", meta.checkedBy], ["APPROVED BY", meta.approvedBy]]) if (!v) warnings.push({ severity: "warning", message: `${label} not provided -- shown as TBD in the title block.` });
+    warnings.push({ severity: "info", message: "Ladders, cages, railing and grating are not drawn; gusset shapes, weld allocation and coating are marked TBD rather than invented." });
+    for (const f2 of result.findings ?? []) if (f2.severity === "error" || f2.severity === "warning") warnings.push({ severity: "warning", message: `Design finding (${f2.where}): ${f2.title} — ${f2.detail}` });
+    return { dxf: dxf.serialize(), svg: dxf.toSVG(), warnings, counts: { members: mem.filter((m) => m.group !== "stack").length, scheduleRows: schedRows.length - 2, steelKg: totalKg } };
   }
   function generateFabricationDrawing(result, meta) {
     const warnings = [];
