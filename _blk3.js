@@ -869,13 +869,9 @@
           d.support = d.support || {};
           var fresh = d.support.type === 'structural';
           d.support.tower = Object.assign(JSON.parse(JSON.stringify(Engine.defaultTower)), d.support.tower || {});
-          // Switching to structurally supported: if the tower would stand above the stack, fit it -- top platform 1.5 m below the stack top.
-          var T = d.support.tower, H = d.geometry.totalHeight, top = Math.max.apply(null, T.levels);
-          if (fresh && top > H - 1.5) {
-            var k = (H - 1.5) / top, r2 = function (v) { return Math.round(v * k * 20) / 20; };
-            T.levels = T.levels.map(r2); T.tieLevels = T.tieLevels.map(r2);
-            T.legSections = T.legSections.map(function (x) { return { toEl: x.toEl > 500 ? x.toEl : r2(x.toEl), section: x.section }; });
-          }
+          // Switching to structurally supported: fit the tower to the stack (top platform 1.5 m below the stack top,
+          // first level high enough for the ladder entry, platforms moved onto tower levels with headroom).
+          if (fresh) { Engine.fitTowerToStack(d); STATE.fitMoves = d.fitMoves; delete d.fitMoves; }
         }
       });
     }
@@ -885,7 +881,7 @@
       N(b, 'Base above ground', 'geometry.baseElevation', 'm', 0.1);
       N(b, 'Shell top ID', 'geometry.topId', 'mm', 25, { also: clearZones });
       var structU = i.support && i.support.type === 'structural' && (!i.support.tower || i.support.tower.uniformDiameter !== false);
-      var structL = i.support && i.support.type === 'structural' && (!i.support.tower || i.support.tower.ladderOnTower !== false);
+      var structL = i.support && i.support.type === 'structural' && Engine.towerLadderPosition(Object.assign({}, Engine.defaultTower, i.support.tower || {})) !== 'stack';
       if (structU) b.appendChild(el('p', 'hint', 'Structurally supported: the stack is a uniform cylinder (bottom ID = top ID), so there are no flare inputs. For an existing flared stack, choose "Flared base" under Tower.'));
       if (!structU) N(b, 'Flare bottom ID', 'geometry.flareBottomId', 'mm', 25, {
         also: clearZones,
@@ -939,7 +935,14 @@
       S(b, 'Leg supports', 'support.tower.legSupport', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
       S(b, 'Stack base', 'support.tower.stackBase', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
       S(b, 'Stack diameter', 'support.tower.uniformDiameter', [{ v: true, t: 'Uniform: top = bottom, no flare' }, { v: false, t: 'Flared base (existing stack, Geometry tab inputs)' }], { hint: 'A structurally supported stack is normally a uniform cylinder. Choose flared only for an existing flared stack being extended and braced.' });
-      S(b, 'Cat ladder', 'support.tower.ladderOnTower', [{ v: true, t: 'Outside the tower (ground to top platform)' }, { v: false, t: 'On the stack (Geometry tab inputs)' }], { hint: 'Ladder weight (Allowances) and wind (ladder area and Cf from Assumptions) act on the two legs of the ladder face.' });
+      if (STATE.fitMoves && STATE.fitMoves.length) b.appendChild(el('p', 'hint', 'Fitted to the stack: ' + STATE.fitMoves.join(' ')));
+      S(b, 'Cat ladder', 'support.tower.ladderPosition', [{ v: 'inside', t: 'Inside the tower, switching sides at each deck' }, { v: 'outside', t: 'Outside the tower (ground to top platform)' }, { v: 'stack', t: 'On the stack (Geometry tab inputs)' }], { hint: 'Inside: flight 1 from the ground in the left front bay, flight 2 from that deck in the right front bay, and so on, each arriving through a hatch with a guard rail and self-closing gate. Ladder weight and wind act on the leg at its bay.' });
+      S(b, 'Platforms', 'support.tower.platformsOn', [{ v: 'tower', t: 'Tower decks (grating on tower beams)' }, { v: 'stack', t: 'Brackets on the stack (existing stack)' }], { hint: 'Tower decks: each Platforms-tab elevation must be a tower level. The deck carries grating ' + tw0.gratingDead + ' kg/m2 and live load ' + tw0.gratingLive + ' kg/m2 on the tower; the stack carries none.' });
+      if (Engine.towerLadderPosition(Object.assign({}, Engine.defaultTower, tw0)) === 'inside') {
+        S(b, 'Ground entry panel', 'support.tower.entryPanel', [{ v: 'diagonal', t: 'Single diagonal, high on the ladder side' }, { v: 'standard', t: 'Same bracing as the other panels' }], { hint: 'The front face bottom panel must leave a walk-in opening to flight 1 (' + (tw0.entryClearWidth || 0.7) + ' m wide x ' + (tw0.entryClearHeight || 2) + ' m high).' });
+        S(b, 'Entry diagonal section', 'support.tower.entryBracingSection', SEC);
+        N(b, 'Minimum headroom above a deck', 'support.tower.headroomMin', 'm', 0.1, { hint: 'Assumption (no IS clause): 2.1 m is common plant practice.' });
+      }
       b.appendChild(el('p', 'hint', 'Loads'));
       N(b, 'Self-weight factor (connections)', 'support.tower.selfWeightFactor', null, 0.05);
       N(b, 'Grating dead load', 'support.tower.gratingDead', 'kg/m²', 5);
@@ -1150,6 +1153,10 @@
     }
 
     if ((b = addGroup('platforms', '9 · Platforms'))) {
+      if (i.support && i.support.type === 'structural' && ((i.support.tower || {}).platformsOn || 'tower') === 'tower') {
+        var lvTxt = ((i.support.tower || {}).levels || []).join(', ');
+        b.appendChild(el('p', 'hint', 'Structurally supported: each platform below is built as a tower deck (grating on the tower beams, railing on the tower faces) and must sit on a tower level: ' + lvTxt + ' m. Type and sweep are not used.'));
+      }
       g.platforms.forEach(function (p, idx) {
         var wrap = el('div');
         wrap.style.cssText = 'border-bottom:1px solid var(--line-soft);padding-bottom:6px;margin-bottom:6px';
@@ -2742,23 +2749,69 @@
         mesh.userData = { kind: 'ground', tower: true, member: m.id, group: m.group, ratio: u };
         modelGroup.add(mesh);
       });
-      // top platform deck (grating), semi-transparent so the stack stays visible
-      // grating deck with a circular opening round the stack (75 mm clearance)
+      // tower decks (grating on the tower beams) with the stack opening and the ladder hatches, railings, gates
       var Wt = twr.geometry.W, hw = Wt / 2, yTop = twr.geometry.top;
-      var deckShape = new THREE.Shape(); deckShape.moveTo(-hw, -hw); deckShape.lineTo(hw, -hw); deckShape.lineTo(hw, hw); deckShape.lineTo(-hw, hw); deckShape.lineTo(-hw, -hw);
-      var hole = new THREE.Path(); hole.absarc(0, 0, outerRadiusAt(Math.min(yTop, H)) + 0.075, 0, Math.PI * 2, true); deckShape.holes.push(hole);
-      var deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.03, bevelEnabled: false, curveSegments: 48 });
-      var deck = new THREE.Mesh(deckGeo, new THREE.MeshStandardMaterial({ color: 0x5a636e, transparent: true, opacity: 0.45, metalness: 0.2, roughness: 0.9, depthWrite: false, side: THREE.DoubleSide }));
-      deck.rotation.x = Math.PI / 2; deck.position.set(0, yTop + 0.055, 0); deck.userData = { kind: 'ground', tower: true };
-      modelGroup.add(deck);
-      // cat ladder outside the tower face on +x, ground to 1.0 m above the top platform, caged from 2.3 m
-      if (twr.config.ladderOnTower !== false) {
+      var decks3 = twr.geometry.decks && twr.geometry.decks.length ? twr.geometry.decks : [yTop];
+      var hatches3 = twr.geometry.hatches || [];
+      var railMat = new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0xe0a800 : 0xe6b012, metalness: 0.12, roughness: 0.55 });
+      var gateMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, metalness: 0.1, roughness: 0.6 });
+      var deckMat = new THREE.MeshStandardMaterial({ color: 0x5a636e, transparent: true, opacity: 0.45, metalness: 0.2, roughness: 0.9, depthWrite: false, side: THREE.DoubleSide });
+      var tube3 = function (p, q, rad, mat, grp) {
+        var A = new THREE.Vector3(p[0], p[1], p[2]), B = new THREE.Vector3(q[0], q[1], q[2]), L = A.distanceTo(B); if (L < 1e-6) return;
+        var m3 = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, L, 8), mat); m3.position.copy(A).add(B).multiplyScalar(0.5);
+        m3.quaternion.setFromUnitVectors(up3, new THREE.Vector3().subVectors(B, A).normalize()); grp.add(m3);
+      };
+      // engine plan (x, z) -> scene (x - c0, z + c0)
+      var P3 = function (x, y, z) { return [x - c0, y, z + c0]; };
+      var railRun = function (grp, y, ax, az, bx, bz, mat, posts) {
+        var y1 = y + 0.07;
+        [0.5, 1.0].forEach(function (hh) { tube3(P3(ax, y1 + hh, az), P3(bx, y1 + hh, bz), 0.017, mat, grp); });
+        tube3(P3(ax, y1 + 0.06, az), P3(bx, y1 + 0.06, bz), 0.01, mat, grp);
+        var L = Math.hypot(bx - ax, bz - az), n = posts ? Math.max(1, Math.round(L / 1.0)) : 1;
+        for (var k = 0; k <= n; k++) { var t = k / n; tube3(P3(ax + (bx - ax) * t, y1, az + (bz - az) * t), P3(ax + (bx - ax) * t, y1 + 1.0, az + (bz - az) * t), 0.02, mat, grp); }
+      };
+      decks3.forEach(function (yd) {
+        var deckShape = new THREE.Shape(); deckShape.moveTo(-hw, -hw); deckShape.lineTo(hw, -hw); deckShape.lineTo(hw, hw); deckShape.lineTo(-hw, hw); deckShape.lineTo(-hw, -hw);
+        var hole = new THREE.Path(); hole.absarc(0, 0, outerRadiusAt(Math.min(yd, H)) + 0.075, 0, Math.PI * 2, true); deckShape.holes.push(hole);
+        var hs = hatches3.filter(function (h) { return Math.abs(h.y - yd) < 1e-6; });
+        hs.forEach(function (h) { var hp = new THREE.Path(); hp.moveTo(h.x0 - c0, h.z0 + c0); hp.lineTo(h.x0 - c0, h.z1 + c0); hp.lineTo(h.x1 - c0, h.z1 + c0); hp.lineTo(h.x1 - c0, h.z0 + c0); hp.lineTo(h.x0 - c0, h.z0 + c0); deckShape.holes.push(hp); });
+        var deck = new THREE.Mesh(new THREE.ExtrudeGeometry(deckShape, { depth: 0.03, bevelEnabled: false, curveSegments: 48 }), deckMat);
+        deck.rotation.x = Math.PI / 2; deck.position.set(0, yd + 0.055, 0); deck.userData = { kind: 'ground', tower: true };
+        modelGroup.add(deck);
+        var rg3 = new THREE.Group(); rg3.userData = { kind: 'ground', tower: true };
+        railRun(rg3, yd, 0, 0, Wt, 0, railMat, true); railRun(rg3, yd, Wt, 0, Wt, -Wt, railMat, true); railRun(rg3, yd, Wt, -Wt, 0, -Wt, railMat, true); railRun(rg3, yd, 0, -Wt, 0, 0, railMat, true);
+        hs.forEach(function (h) {
+          railRun(rg3, yd, h.x0, h.z0, h.x1, h.z0, railMat, false); railRun(rg3, yd, h.x0, h.z1, h.x1, h.z1, railMat, false);
+          railRun(rg3, yd, h.gateX, h.z0, h.gateX, h.z1, gateMat, false);   // self-closing gate on the open side
+        });
+        modelGroup.add(rg3);
+      });
+      var ladMat = new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0xe0a800 : 0xe6b012, metalness: 0.12, roughness: 0.55, side: THREE.DoubleSide });
+      var ladY = function () { return ladMat; };
+      var lpos3 = twr.geometry.ladderPos || (twr.config.ladderOnTower === false ? 'stack' : 'outside');
+      if (lpos3 === 'inside') {
+        // caged flights inside the tower, one per deck, alternating the front corner bays
+        (twr.geometry.flights || []).forEach(function (fl) {
+          var g3 = new THREE.Group(); g3.userData = { kind: 'ground', tower: true };
+          var y0 = fl.y0 + (fl.y0 > 0 ? 0.07 : 0), yt = fl.y1 + 1.1, w = 0.225;
+          [-w, w].forEach(function (dz) { tube3(P3(fl.x, y0, fl.z + dz), P3(fl.x, yt, fl.z + dz), 0.02, ladMat, g3); });
+          for (var yy = y0 + 0.3; yy <= fl.y1 + 0.05; yy += 0.3) tube3(P3(fl.x, yy, fl.z - w), P3(fl.x, yy, fl.z + w), 0.013, ladMat, g3);
+          var xf = fl.dir > 0 ? 0 : Wt;   // stand-off brackets to the face beams
+          twr.geometry.levels.forEach(function (lv) { if (lv > fl.y0 + 0.5 && lv < fl.y1 - 0.2) [-w, w].forEach(function (dz) { tube3(P3(fl.x, lv, fl.z + dz), P3(xf, lv, fl.z + dz), 0.012, ladMat, g3); }); });
+          var cr = 0.36, cxx = fl.x + fl.dir * 0.36;
+          for (var hy = y0 + 2.3; hy <= fl.y1 - 0.1; hy += 0.9) {
+            var prev = null;
+            for (var dg = -90; dg <= 90; dg += 15) { var t3 = dg * Math.PI / 180, pt = P3(cxx + fl.dir * cr * Math.cos(t3), hy, fl.z + cr * Math.sin(t3)); if (prev) tube3(prev, pt, 0.01, ladMat, g3); prev = pt; }
+          }
+          if (fl.y1 - 0.1 > y0 + 2.3) [-60, -20, 20, 60].forEach(function (dg) { var t3 = dg * Math.PI / 180; tube3(P3(cxx + fl.dir * cr * Math.cos(t3), y0 + 2.3, fl.z + cr * Math.sin(t3)), P3(cxx + fl.dir * cr * Math.cos(t3), fl.y1 - 0.1, fl.z + cr * Math.sin(t3)), 0.009, ladMat, g3); });
+          modelGroup.add(g3);
+        });
+      } else if (lpos3 === 'outside') {
+        // cat ladder outside the tower face on +x, ground to 1.0 m above the top platform, caged from 2.3 m
         var legR = secD((twr.config.legSections[0] || {}).section) / 2, lxT = c0 + legR + 0.22, topL = twr.geometry.top + 1.0;
-        var ladMat = new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0xe0a800 : 0xe6b012, metalness: 0.12, roughness: 0.55, side: THREE.DoubleSide });
-        var ladY = function () { return ladMat; };
         var ladT = new THREE.Group(); ladT.position.x = lxT;
         [-0.2, 0.2].forEach(function (z) { var st = new THREE.Mesh(new THREE.BoxGeometry(0.04, topL, 0.04), ladY()); st.position.set(0, topL / 2, z); st.castShadow = true; ladT.add(st); });
-        for (var yy = 0.3; yy <= topL - 0.7; yy += 0.3) { var rg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 8), ladY()); rg.rotation.x = Math.PI / 2; rg.position.y = yy; ladT.add(rg); }
+        for (var yy2 = 0.3; yy2 <= topL - 0.7; yy2 += 0.3) { var rg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 8), ladY()); rg.rotation.x = Math.PI / 2; rg.position.y = yy2; ladT.add(rg); }
         twr.geometry.levels.forEach(function (lv) {   // stand-off brackets back to the face horizontal at every level
           [-0.2, 0.2].forEach(function (z) { var bk = new THREE.Mesh(new THREE.BoxGeometry(lxT - c0, 0.04, 0.04), ladY()); bk.position.set(-(lxT - c0) / 2, lv, z); ladT.add(bk); });
         });
@@ -3721,8 +3774,8 @@
     h += '<div class="p3"><div class="p3h">Model</div><div class="p3b kv2">' +
       '<span>Zones / segments</span><b>' + r.zones.length + ' / ' + r.segments.length + '</b>' +
       '<span>Flange joints</span><b>' + r.flanges.length + (fl ? ' · ' + fl.boltCount + ' × ' + boltTxt(fl.boltSize) : '') + '</b>' +
-      '<span>Platforms</span><b>' + (r.geometryInfo.platformDims.map(function (p) { return fmtEl(p.el); }).join(' · ') || 'none') + '</b>' +
-      '<span>Ladder</span><b>' + (g.ladderFromEl > g.ladderToEl ? 'EL ' + g.ladderToEl + ' → ' + g.ladderFromEl + ', caged' : 'none') + '</b>' +
+      '<span>Platforms</span><b>' + (r.tower && r.tower.geometry.decks && !r.geometryInfo.platformDims.length ? 'tower decks ' + r.tower.geometry.decks.map(function (y) { return fmtEl(y); }).join(' · ') : (r.geometryInfo.platformDims.map(function (p) { return fmtEl(p.el); }).join(' · ') || 'none')) + '</b>' +
+      '<span>Ladder</span><b>' + (r.tower && r.tower.geometry.ladderPos === 'inside' ? r.tower.geometry.flights.length + ' flight(s) inside the tower, caged' : r.tower && r.tower.geometry.ladderPos === 'outside' ? 'outside the tower, caged' : (g.ladderFromEl > g.ladderToEl ? 'EL ' + g.ladderToEl + ' → ' + g.ladderFromEl + ', caged' : 'none')) + '</b>' +
       '<span>Foundation</span><b>' + b.boltCount + ' × M' + b.boltDia + ' on PCD ' + Math.round(b.pcd) + '</b>' +
       '<span>Footing</span><b>' + pf.L.toFixed(1) + ' × ' + pf.L.toFixed(1) + ' × ' + pf.D.toFixed(1) + ' m</b>' +
       '<span>Overall status</span><b class="u-' + r.summary.status.overall + '">' + r.summary.status.overall + '</b></div></div>';

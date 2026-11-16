@@ -144,6 +144,8 @@ var Engine = (() => {
     buildTower: () => buildTower,
     frameAnalyse: () => frameAnalyse,
     defaultTower: () => defaultTower,
+    fitTowerToStack: () => fitTowerToStack,
+    towerLadderPosition: () => towerLadderPosition,
     memberCheckWS: () => memberCheckWS,
     memberCheckLS: () => memberCheckLS,
     weldSchedule: () => weldSchedule,
@@ -2216,9 +2218,54 @@ var Engine = (() => {
     seismicLiveFraction: 0.25,     // IS 1893 (Part 1) Table 10, imposed load up to 3 kN/m2
     seismicModes: 12,
     uniformDiameter: true,         // stack is a uniform cylinder, no flare (set false only for an existing flared stack)
-    ladderOnTower: true,           // cat ladder outside the tower (face on +x), ground to top platform
-    ladderFace: 1
+    ladderOnTower: true,           // legacy flag; ladderPosition decides (false here = ladder stays on the stack)
+    ladderFace: 1,
+    ladderPosition: null,          // "inside" (default): staggered flights inside the tower, switching sides at each deck
+                                   // "outside": one ladder outside face ladderFace, ground to top (validated Ankleshwar layout)
+                                   // "stack": ladder on the stack shell
+    platformsOn: "tower",          // "tower": Platforms-tab platforms become tower decks at tower levels; "stack": brackets on the shell
+    deckLevels: [],                // extra tower decks (m); filled from the Platforms tab when platformsOn = "tower"
+    headroomMin: 2.1,              // m clear above a deck (assumption: common plant-access practice; no IS clause)
+    entryPanel: "diagonal",        // inside ladder: bottom panel of the front face braced by one diagonal, high on the ladder side
+    entryBracingSection: "100M",   // that diagonal is long (about 4.8 m): sized for KL/r within 180
+    entryClearHeight: 2.0,         // m (assumption)
+    entryClearWidth: 0.7,          // m (assumption)
+    hatchDepth: 1.0, hatchWidth: 0.9   // m, opening in the deck where a flight arrives
   };
+  /** Fits a (default) tower to the stack on switching to structurally supported: top platform 1.5 m below the stack top,
+   *  first level high enough for the ground entry of an inside ladder, and Platforms-tab platforms moved onto tower levels
+   *  that leave the required headroom. Mutates and returns the input; .moves lists what was changed. */
+  function fitTowerToStack(d) {
+    d.support = d.support || { type: "structural" };
+    d.support.tower = Object.assign(JSON.parse(JSON.stringify(defaultTower)), d.support.tower || {});
+    const T = d.support.tower, H = d.geometry.totalHeight, moves = [];
+    let top = Math.max(...T.levels);
+    if (top > H - 1.5) {
+      const k = (H - 1.5) / top, r2 = (v) => Math.round(v * k * 20) / 20;
+      T.levels = T.levels.map(r2); T.tieLevels = T.tieLevels.map(r2);
+      T.legSections = T.legSections.map((x) => ({ toEl: x.toEl > 500 ? x.toEl : r2(x.toEl), section: x.section }));
+      moves.push(`Tower scaled to a top platform at ${r2(top)} m (1.5 m below the stack top).`);
+      top = r2(top);
+    }
+    T.levels = [...new Set(T.levels)].sort((a, b) => a - b);
+    if (towerLadderPosition(T) === "inside") {
+      const need = T.entryClearHeight + 0.7;   // diagonal entry panel: about 0.7 m lost over the door width
+      if (T.levels[0] < need - 1e-9) { T.levels = [need, ...T.levels.filter((l) => l > need + 1.0)]; moves.push(`First tower level raised to ${need} m for the ground entry to the ladder.`); }
+    }
+    if ((T.platformsOn ?? "tower") === "tower") {
+      const lv = T.levels, ok = lv.filter((l, i) => i === lv.length - 1 || lv[i + 1] - l >= T.headroomMin + 0.1);
+      d.geometry.platforms = (d.geometry.platforms || []).map((p) => {
+        if (!(p.el > 0)) return p;
+        const best = ok.reduce((b, l) => Math.abs(l - p.el) < Math.abs(b - p.el) ? l : b, ok[ok.length - 1]);
+        if (Math.abs(best - p.el) > 1e-6) moves.push(`Platform at ${p.el} m moved to the tower level at ${best} m.`);
+        return { ...p, el: best };
+      });
+      const seen = new Set(); d.geometry.platforms = d.geometry.platforms.filter((p) => { const k2 = p.el.toFixed(3); if (seen.has(k2)) return false; seen.add(k2); return true; });
+    }
+    d.fitMoves = moves;
+    return d;
+  }
+  function towerLadderPosition(T) { return T.ladderPosition || (T.ladderOnTower === false ? "stack" : "inside"); }
 
   // ---- frame solver (validated: fem unit tests + Ankleshwar STAAD model) ----
   function twAxes(pi, pj) {
@@ -2426,6 +2473,13 @@ var Engine = (() => {
     const top = levels[levels.length - 1];
     const stackH = input.geometry.totalHeight;
     const ties = [...new Set(T.tieLevels.map(Number))].filter((v) => v <= stackH + 1e-9 && levels.some((l) => Math.abs(l - v) < 1e-6)).sort((p, q) => p - q);
+    // tower decks: the top always; others where a requested deck matches a tower level (within 50 mm)
+    const deckReq = (T.platformsOn ?? "tower") === "tower" ? (T.deckLevels || []).map(Number).filter((v) => v > 0) : [];
+    const deckMiss = [];
+    const decks = [top];
+    for (const v of deckReq) { const l = levels.find((q) => Math.abs(q - v) <= 0.05 + 1e-9); if (l === void 0) deckMiss.push(v); else if (!decks.some((d) => Math.abs(d - l) < 1e-6)) decks.push(l); }
+    decks.sort((p, q) => p - q);
+    const ladderPos = towerLadderPosition(T);
     const nodes = new Map(); const key = new Map(); let nid = 1;
     const node = (x, y, z) => { const k = `${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`; if (key.has(k)) return key.get(k); const id = nid++; nodes.set(id, [x, y, z]); key.set(k, id); return id; };
     const members = []; let mid = 1;
@@ -2441,13 +2495,13 @@ var Engine = (() => {
     // plan lines per level: for each level, positions of lines parallel to z (x = const) and parallel to x (z = const)
     const strip = (from, to) => { const n2 = Math.max(1, Math.ceil((to - from) / T.gratingSpacing - 1e-9)); const out = []; for (let k = 1; k < n2; k++) out.push(from + (to - from) * k / n2); return out; };
     const planLines = (y) => {
-      const isTop = Math.abs(y - top) < 1e-6, isTie = ties.some((t) => Math.abs(t - y) < 1e-6);
+      const isTop = Math.abs(y - top) < 1e-6, isTie = ties.some((t) => Math.abs(t - y) < 1e-6), isDeck = decks.some((d) => Math.abs(d - y) < 1e-6);
       let pos = [0, W];
-      if (isTie || isTop) pos.push(c - a, c + a);
-      if (isTop) pos.push(...strip(0, c - a), ...strip(c + a, W));
+      if (isTie || isTop || isDeck) pos.push(c - a, c + a);
+      if (isTop || isDeck) pos.push(...strip(0, c - a), ...strip(c + a, W));
       pos = [...new Set(pos.map((v) => +v.toFixed(6)))].sort((p, q) => p - q);
       const extraC = (p) => Math.abs(p) < 1e-9 || Math.abs(p - W) < 1e-9 || Math.abs(p - (c - a)) < 1e-9 || Math.abs(p - (c + a)) < 1e-9;
-      return { pos, extraC, isTop, isTie };
+      return { pos, extraC, isTop, isTie, isDeck };
     };
     const levelNodes = new Map();   // y -> {legs:[ids], faceMid:[ids by face]}
     const allLevels = [0, ...levels];
@@ -2466,24 +2520,24 @@ var Engine = (() => {
     }
     // horizontals and plan members at every level
     for (const y of levels) {
-      const { pos, extraC, isTop } = planLines(y);
+      const { pos, extraC, isTop, isTie: tieHere, isDeck } = planLines(y);
+      const innerGrp = (p) => isTop ? "topGrid" : (tieHere && (Math.abs(p - (c - a)) < 1e-9 || Math.abs(p - (c + a)) < 1e-9)) ? "tieFrame" : "deckGrid";
+      const secOf = (grp) => grp === "horizontal" ? T.horizontalSection : grp === "topPerimeter" ? T.topPerimeterSection : grp === "topGrid" || grp === "deckGrid" ? T.topGridSection : T.tieFrameSection;
       const lineStations = (p) => { const st = [...pos]; if (extraC(p)) st.push(c); return [...new Set(st.map((v) => +v.toFixed(6)))].sort((u, v) => u - v); };
       for (const p of pos) {
         const isFaceX = Math.abs(p) < 1e-9 || Math.abs(p - W) < 1e-9;
         // line x = p (parallel to z), only face lines at ordinary levels
-        if (isFaceX || isTop || planLines(y).isTie) {
+        if (isFaceX || isTop || tieHere || isDeck) {
           const st = lineStations(p);
           for (let k = 0; k < st.length - 1; k++) {
-            const grp = isFaceX ? (isTop ? "topPerimeter" : "horizontal") : (isTop ? "topGrid" : "tieFrame");
-            const sec = grp === "horizontal" ? T.horizontalSection : grp === "topPerimeter" ? T.topPerimeterSection : grp === "topGrid" ? T.topGridSection : T.tieFrameSection;
-            addMember(node(p, y, -st[k]), node(p, y, -st[k + 1]), grp, sec, { level: y, face: isFaceX ? (p === 0 ? 3 : 1) : null });
+            const grp = isFaceX ? (isTop ? "topPerimeter" : "horizontal") : innerGrp(p);
+            addMember(node(p, y, -st[k]), node(p, y, -st[k + 1]), grp, secOf(grp), { level: y, face: isFaceX ? (p === 0 ? 3 : 1) : null });
           }
           const st2 = lineStations(p);
           for (let k = 0; k < st2.length - 1; k++) {
             const isFaceZ = isFaceX;
-            const grp = isFaceZ ? (isTop ? "topPerimeter" : "horizontal") : (isTop ? "topGrid" : "tieFrame");
-            const sec = grp === "horizontal" ? T.horizontalSection : grp === "topPerimeter" ? T.topPerimeterSection : grp === "topGrid" ? T.topGridSection : T.tieFrameSection;
-            addMember(node(st2[k], y, -p), node(st2[k + 1], y, -p), grp, sec, { level: y, face: isFaceZ ? (p === 0 ? 0 : 2) : null });
+            const grp = isFaceZ ? (isTop ? "topPerimeter" : "horizontal") : innerGrp(p);
+            addMember(node(st2[k], y, -p), node(st2[k + 1], y, -p), grp, secOf(grp), { level: y, face: isFaceZ ? (p === 0 ? 0 : 2) : null });
           }
         }
       }
@@ -2494,7 +2548,10 @@ var Engine = (() => {
       const lo = levelNodes.get(y0), hi = levelNodes.get(y1);
       const faces = [[0, 1], [1, 2], [2, 3], [3, 0]];
       faces.forEach(([p, q], f3) => {
-        if (T.bracing === "X") {
+        if (k === 0 && f3 === 0 && ladderPos === "inside" && (T.entryPanel ?? "diagonal") === "diagonal") {
+          // ground entry: one diagonal from the far bottom leg up to the near top leg keeps the ladder corner clear
+          addMember(lo.legs[1], hi.legs[0], "bracing", T.entryBracingSection || T.bracingSection, { truss: true, face: f3, panel: k, entry: true });
+        } else if (T.bracing === "X") {
           addMember(lo.legs[p], hi.legs[q], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
           addMember(lo.legs[q], hi.legs[p], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
         } else {
@@ -2525,6 +2582,27 @@ var Engine = (() => {
       const sn = node(c, t, -c);
       for (const [x, z] of [[c - a, -c], [c + a, -c], [c, -(c - a)], [c, -(c + a)]]) addMember(sn, node(x, t, z), "strut", T.strutSection, { rel, level: t });
     }
+    // inside ladder: flights from ground to each deck in turn, alternating the two front corner bays (left x = 0, right x = W)
+    const flights = [], hatches = [];
+    if (ladderPos === "inside") {
+      const stops = [0, ...decks];
+      const bay = c - a, zc = -bay / 2;
+      for (let k = 0; k < stops.length - 1; k++) {
+        const left = k % 2 === 0, dir = left ? 1 : -1, x = left ? 0.25 : W - 0.25;
+        const hx0 = Math.min(x - 0.2 * dir, x + (T.hatchDepth - 0.2) * dir), hx1 = Math.max(x - 0.2 * dir, x + (T.hatchDepth - 0.2) * dir);
+        const h = { y: stops[k + 1], x0: hx0, x1: hx1, z0: zc - T.hatchWidth / 2, z1: zc + T.hatchWidth / 2, gateX: x + (T.hatchDepth - 0.2) * dir };
+        flights.push({ index: k + 1, y0: stops[k], y1: stops[k + 1], x, z: zc, dir, side: left ? "left" : "right", hatch: h, bay });
+        hatches.push(h);
+      }
+      // deck framing that would cross a hatch is left out (trimmed); main members crossing it are reported as clashes
+      const inside = (h, px, pz) => px > h.x0 + 1e-6 && px < h.x1 - 1e-6 && pz > h.z0 + 1e-6 && pz < h.z1 - 1e-6;
+      for (const h of hatches) for (let q = members.length - 1; q >= 0; q--) {
+        const m = members[q]; if (!(m.group === "deckGrid" || m.group === "topGrid") || Math.abs((m.level ?? -1) - h.y) > 1e-6) continue;
+        const p1 = nodes.get(m.i), p2 = nodes.get(m.j); let hit = false;
+        for (let t = 0; t <= 40 && !hit; t++) { const u = t / 40; hit = inside(h, p1[0] + (p2[0] - p1[0]) * u, p1[2] + (p2[2] - p1[2]) * u); }
+        if (hit) { members.splice(q, 1); h.trimmed = (h.trimmed || 0) + 1; }
+      }
+    }
     const supports = new Map();
     const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
@@ -2532,7 +2610,45 @@ var Engine = (() => {
     // orphan check
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
-    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes };
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckMiss, ladderPos, flights, hatches };
+  }
+
+  /** Access geometry checks: steel in each ladder flight's path, headroom above every deck, ground-entry opening. */
+  function towerAccessChecks(tw) {
+    const T = tw.T, W = tw.W, out = { ladderPos: tw.ladderPos, decks: tw.decks, deckMiss: tw.deckMiss, flights: tw.flights, clashes: [], headroom: [], entry: null };
+    const pts = (m, n = 40) => { const p = tw.nodes.get(m.i), q = tw.nodes.get(m.j); return Array.from({ length: n + 1 }, (_, k) => [p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n, p[2] + (q[2] - p[2]) * k / n]); };
+    const onFace = (m) => { const p = tw.nodes.get(m.i), q = tw.nodes.get(m.j); const f = (u, v) => Math.abs(u - v) < 1e-6; return (f(p[0], 0) && f(q[0], 0)) || (f(p[0], W) && f(q[0], W)) || (f(p[2], 0) && f(q[2], 0)) || (f(p[2], -W) && f(q[2], -W)); };
+    // 1. ladder corridor: rungs to the back of the cage (0.8 m) x cage width (0.84 m), from the start deck to 1.1 m above the arrival deck
+    for (const fl of tw.flights) {
+      const xa = fl.x - 0.05 * fl.dir, xb = fl.x + 0.8 * fl.dir;
+      const box = { x0: Math.min(xa, xb), x1: Math.max(xa, xb), z0: fl.z - 0.42, z1: fl.z + 0.42, y0: fl.y0 + 0.05, y1: fl.y1 + 1.1 };
+      for (const m of tw.members) {
+        if (m.group === "stack") continue;
+        const hit = pts(m).find(([x, y, z]) => x > box.x0 && x < box.x1 && z > box.z0 && z < box.z1 && y > box.y0 && y < box.y1);
+        if (hit) out.clashes.push({ flight: fl.index, member: m.id, group: m.group, section: m.secKey, at: hit.map((v) => +v.toFixed(2)) });
+      }
+      if (fl.bay < 1.0) out.clashes.push({ flight: fl.index, member: null, group: "bay", section: null, at: null, note: `Corner bay ${fl.bay.toFixed(2)} m wide; a caged ladder needs about 1.0 m` });
+    }
+    // 2. headroom above every deck: lowest member above the walking area (face-plane members excluded)
+    for (const y of tw.decks) {
+      let low = null;
+      for (const m of tw.members) {
+        if (m.group === "stack" || m.group === "leg" || onFace(m)) continue;
+        for (const [x, yy, z] of pts(m, 20)) if (yy > y + 0.05 && yy < y + T.headroomMin + 0.5 && x > 0.1 && x < W - 0.1 && z < -0.1 && z > -W + 0.1) { const hcl = yy - y; if (!low || hcl < low.clear) low = { clear: hcl, member: m.id, group: m.group }; }
+      }
+      // next tower level above (its face beams bound the space at the edges)
+      const next = tw.levels.find((l) => l > y + 1e-6);
+      out.headroom.push({ deck: y, clear: low ? low.clear : (next !== void 0 ? next - y : null), member: low?.member ?? null, group: low?.group ?? null, nextLevel: next ?? null, ok: low ? low.clear >= T.headroomMin - 1e-9 : true });
+    }
+    // 3. ground entry to the first flight through the front face bottom panel
+    if (tw.ladderPos === "inside" && tw.flights.length) {
+      const fl = tw.flights[0], y1 = tw.allLevels[1];
+      const xd0 = Math.max(0.1, fl.x - 0.15), xd1 = xd0 + T.entryClearWidth;
+      let clear = y1;
+      for (const m of tw.members) if (m.group === "bracing" && m.panel === 0 && m.face === 0) for (const [x, yy] of pts(m, 80)) if (x >= xd0 && x <= xd1) clear = Math.min(clear, yy);
+      out.entry = { face: "front", x0: xd0, x1: xd1, clear, required: T.entryClearHeight, firstLevel: y1, ok: clear >= T.entryClearHeight - 1e-9 };
+    }
+    return out;
   }
 
   // ---- loads ----
@@ -2585,9 +2701,12 @@ var Engine = (() => {
     // DL: tower self weight x factor, grating, railing, stack weight
     const DL = { id: "DL", member: [], nodal: [] };
     for (const m of tw.members) if (m.group !== "stack") DL.member.push({ member: m.id, type: "UNI", vec: down, w: m.massPerM * T.selfWeightFactor });
-    const shares = floorShares(tw, tw.top);
+    const deckYs = tw.decks && tw.decks.length ? tw.decks : [tw.top];
+    const shares = [];
+    for (const y of deckYs) for (const s of floorShares(tw, y)) shares.push(s);
     for (const s of shares) DL.member.push({ member: s.member, type: "CON", vec: down, P: s.area * T.gratingDead, a: s.a });
-    const perim = tw.members.filter((m) => m.group === "topPerimeter");
+    // deck railing on the face beams of every deck (the top perimeter at the top)
+    const perim = tw.members.filter((m) => m.group === "topPerimeter" || (m.group === "horizontal" && deckYs.some((y) => Math.abs((m.level ?? -1) - y) < 1e-6)));
     for (const m of perim) DL.member.push({ member: m.id, type: "UNI", vec: down, w: T.railingWeight });
     const LL = { id: "LL", member: [], nodal: [] };
     for (const s of shares) LL.member.push({ member: s.member, type: "CON", vec: down, P: s.area * T.gratingLive, a: s.a });
@@ -2597,11 +2716,15 @@ var Engine = (() => {
       DL.member.push({ member: sm.id, type: "UNI", vec: down, w: l.totalWithStrakes / 1 });
       if (l.imposed) LL.member.push({ member: sm.id, type: "UNI", vec: down, w: l.imposed / 1 });
     }
-    const ladderOn = T.ladderOnTower ?? true;
-    const lf = ladderOn ? (T.ladderFace ?? 1) : -1;
-    const ladderLegs = ladderOn ? tw.members.filter((m) => m.group === "leg" && (m.legIndex === lf || m.legIndex === (lf + 1) % 4)) : [];
+    const lpos = tw.ladderPos ?? towerLadderPosition(T);
+    const ladderOn = lpos === "outside" || lpos === "inside";
+    const lf = lpos === "outside" ? (T.ladderFace ?? 1) : -1;
     const lw = input.allowances?.ladderUnitWeight ?? 45;
-    for (const m of ladderLegs) DL.member.push({ member: m.id, type: "UNI", vec: down, w: lw / 2 });
+    // outside: shared by the two legs of the ladder face; inside: each flight hangs off the leg at its corner bay
+    const ladderLegs = [];   // {m, share}
+    if (lpos === "outside") tw.members.filter((m) => m.group === "leg" && (m.legIndex === lf || m.legIndex === (lf + 1) % 4)).forEach((m) => ladderLegs.push({ m, share: 0.5 }));
+    if (lpos === "inside") for (const fl of tw.flights) tw.members.filter((m) => m.group === "leg" && m.legIndex === (fl.side === "left" ? 0 : 1)).forEach((m) => { const y0 = tw.nodes.get(m.i)[1], y1 = tw.nodes.get(m.j)[1]; if (Math.min(y0, y1) >= fl.y0 - 1e-6 && Math.max(y0, y1) <= fl.y1 + 1e-6) ladderLegs.push({ m, share: 1 }); });
+    for (const { m, share } of ladderLegs) DL.member.push({ member: m.id, type: "UNI", vec: down, w: lw * share });
     cases.push(DL, LL);
     const TH = { id: "T", member: [], nodal: [] };
     const d = T.duct; if (d && (d.Fx || d.Fy || d.Fz)) { const sn = tw.stackNodes[tw.stackEls.reduce((bi, e, i) => Math.abs(e - d.el) < Math.abs(tw.stackEls[bi] - d.el) ? i : bi, 0)]; TH.nodal.push({ node: sn, F: [d.Fx || 0, d.Fy || 0, d.Fz || 0, 0, 0, 0] }); }
@@ -2624,12 +2747,15 @@ var Engine = (() => {
       // cat ladder on the tower face: projected area x Cf, shared by the two legs of that face, full value in every direction
       if (ladderOn) {
         const sf = input.assumptions.shapeFactors;
-        for (const m of ladderLegs) { const y0 = tw.nodes.get(m.i)[1]; const z = zones.find((q) => Math.abs(q.y0 - y0) < 1e-6); if (z) W.member.push({ member: m.id, type: "UNI", vec: dir, w: z.pd * sf.ladderAreaPerM * sf.ladder / 2 }); }
+        for (const { m, share } of ladderLegs) { const y0 = tw.nodes.get(m.i)[1]; const z = zones.find((q) => Math.abs(q.y0 - y0) < 1e-6); if (z) W.member.push({ member: m.id, type: "UNI", vec: dir, w: z.pd * sf.ladderAreaPerM * sf.ladder * share }); }
       }
-      // railing on the windward top face(s)
-      const zTop = zones[zones.length - 1]; const wr = T.railingArea * zTop.pd * T.railingCf;
+      // railing on the windward face(s) of every deck, pressure of the panel the railing stands in
       const faceOf = { 0: [3], 90: [0], 180: [1], 270: [2], 45: [3, 0], 135: [0, 1], 225: [1, 2], 315: [2, 3] }[deg];
-      for (const m of perim) if (faceOf.includes(m.face)) W.member.push({ member: m.id, type: "UNI", vec: dir, w: wr / (corner ? Math.SQRT2 : 1) });
+      for (const m of perim) if (faceOf.includes(m.face)) {
+        const zr = zones.find((q) => m.level >= q.y0 - 1e-6 && m.level < q.y1 - 1e-6) || zones[zones.length - 1];
+        const wr = T.railingArea * zr.pd * T.railingCf;
+        W.member.push({ member: m.id, type: "UNI", vec: dir, w: wr / (corner ? Math.SQRT2 : 1) });
+      }
       cases.push(W);
     }
     return { cases, zones, shares };
@@ -2824,7 +2950,8 @@ var Engine = (() => {
     const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
     return {
       config: T, method: LS ? "LS" : "WS", nodes: tw.nodes.size, members: tw.members.length, dof: fa.dofCount, ms: Date.now() - t0,
-      geometry: { W: tw.W, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a },
+      geometry: { W: tw.W, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos },
+      access: towerAccessChecks(tw),
       model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack" })) },
       zones, gratingArea: shares.reduce((s, x) => s + x.area, 0),
       wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
@@ -2997,7 +3124,15 @@ var Engine = (() => {
       if (tw.zones.some((z) => z.phiOutside)) out.push(f("warning", "tower-phi", "Solidity ratio above 0.5", "Table 34 stops at 0.5; the last row has been used.", "Supporting structure", "IS 875 (Part 3):2015 Table 34"));
       if (tw.members && JSON.stringify(T).includes("ISMC")) out.push(f("advice", "tower-channel", "Strut channel properties to confirm", "Channel struts use SP 6 section properties; confirm against the purchase standard. Channels are checked with buckling class c.", "Supporting structure"));
       if (tw.config.uniformDiameter ?? true) out.push(f("info", "tower-uniform", "Uniform stack diameter (no flare)", `Structurally supported: the stack is one cylinder, ID ${g.topId} mm from base to top. The flare inputs on the Geometry tab are not used.`, "Supporting structure"));
-      if (tw.config.ladderOnTower ?? true) out.push(f("info", "tower-ladder", "Cat ladder on the tower, outside", `The ladder runs outside the tower face from ground to the top platform (EL ${round2(tw.geometry.top, 2)} m). Its weight and wind act on the two legs of that face; the stack ladder inputs are not used.`, "Supporting structure"));
+      const acc = tw.access, lp = tw.geometry.ladderPos;
+      if (lp === "outside") out.push(f("info", "tower-ladder", "Cat ladder on the tower, outside", `The ladder runs outside the tower face from ground to the top platform (EL ${round2(tw.geometry.top, 2)} m). Its weight and wind act on the two legs of that face; the stack ladder inputs on the Geometry tab are not used.`, "Supporting structure"));
+      if (lp === "inside" && acc) out.push(f("info", "tower-ladder", "Cat ladders inside the tower, switching sides at each deck", acc.flights.map((fl) => `Flight ${fl.index}: ${round2(fl.y0, 2)} to ${round2(fl.y1, 2)} m, ${fl.side} front bay, hatch ${round2(fl.hatch.x1 - fl.hatch.x0, 2)} x ${round2(fl.hatch.z1 - fl.hatch.z0, 2)} m with guard rail and self-closing gate${fl.hatch.trimmed ? `, ${fl.hatch.trimmed} deck beam(s) trimmed round it` : ""}`).join("; ") + ". Each flight's weight and wind act on the leg at its corner bay.", "Supporting structure"));
+      if (acc && acc.decks) out.push(f("info", "tower-decks", "Platforms are tower decks", `Grating on tower beams at EL ${acc.decks.map((d) => round2(d, 2)).join(", ")} m, railing on the tower faces. Deck dead load ${tw.config.gratingDead} kg/m2, live load ${tw.config.gratingLive} kg/m2; the stack carries no platform load.`, "Supporting structure"));
+      if (acc && acc.deckMiss.length) out.push(f("error", "tower-deck-level", "Platform not on a tower level", `Platform(s) at ${acc.deckMiss.join(", ")} m do not match a tower horizontal level, so no deck is built there. A platform must sit on the tower beams: move it to a tower level or add a level (Tower tab).`, "Platforms"));
+      if (acc) for (const h of acc.headroom.filter((x) => !x.ok)) out.push(f("error", "tower-headroom", `Low headroom above the deck at ${round2(h.deck, 2)} m`, `${round2(h.clear, 2)} m clear to ${h.group} member ${h.member}; ${tw.config.headroomMin} m required. Move the deck or the member above it.`, "Supporting structure", "Assumption: plant-access headroom"));
+      if (acc && acc.clashes.length) out.push(f("error", "tower-ladder-clash", "Steel in the ladder path", acc.clashes.map((c3) => c3.member ? `flight ${c3.flight}: ${c3.group} member ${c3.member} at (${c3.at.join(", ")}) m` : `flight ${c3.flight}: ${c3.note}`).slice(0, 8).join("; ") + (acc.clashes.length > 8 ? ` and ${acc.clashes.length - 8} more` : "") + ". Reroute the member or move the ladder bay.", "Supporting structure"));
+      if (acc && acc.entry && !acc.entry.ok) out.push(f("error", "tower-entry", "No walk-in entry to the first ladder", `Clear height ${round2(acc.entry.clear, 2)} m through the front face bottom panel (${round2(acc.entry.x0, 2)} to ${round2(acc.entry.x1, 2)} m from the left leg); ${acc.entry.required} m needed. Raise the first tower level to at least ${round2(acc.entry.required + 0.7, 2)} m or set the entry panel to the single diagonal (Tower tab).`, "Supporting structure", "Assumption: walk-in access"));
+      if (acc) for (const fl of acc.flights.filter((x) => x.y1 - x.y0 > 20)) out.push(f("warning", "tower-flight", `Ladder flight ${fl.index} is ${round2(fl.y1 - fl.y0, 2)} m long`, "A run over 20 m needs an intermediate landing: add a deck in between.", "Supporting structure", "IS 6533-2 cl.10.10.2.2"));
       if (tw.geometry.top > H + 1e-9) out.push(f("error", "tower-tall", "Tower is taller than the stack", `Top platform at ${round2(tw.geometry.top, 2)} m is above the stack top at ${H} m. Lower the tower levels.`, "Supporting structure"));
       const askedTies = (T.tieLevels || []).map(Number); const usedTies = tw.geometry.ties;
       if (askedTies.some((v) => !usedTies.some((u) => Math.abs(u - v) < 1e-6))) out.push(f("warning", "tower-ties", "Some tie levels were not used", `Tie levels must be horizontal levels and not above the stack top. Entered: ${askedTies.join(", ")} m; used: ${usedTies.join(", ") || "none"} m.`, "Supporting structure"));
@@ -3330,9 +3465,15 @@ var Engine = (() => {
   function solve(input0) {
     // Structurally supported with the ladder on the tower (default): the stack carries no ladder; the cat ladder
     // runs outside one tower face from ground to the top platform and its weight and wind go to the tower legs.
-    let input = (input0.support?.type === "structural" && (input0.support?.tower?.ladderOnTower ?? true))
+    let input = (input0.support?.type === "structural" && towerLadderPosition({ ...defaultTower, ...(input0.support?.tower || {}) }) !== "stack")
       ? { ...input0, geometry: { ...input0.geometry, ladderFromEl: 0, ladderToEl: 0 }, stackLadderMoved: { fromEl: input0.geometry.ladderFromEl, toEl: input0.geometry.ladderToEl } }
       : input0;
+    // Structurally supported with platforms on the tower (default): the Platforms-tab platforms become tower decks
+    // (grating on tower beams, railing on the tower faces); the stack carries no platform weight, live load or wind.
+    if (input.support?.type === "structural" && (input.support?.tower?.platformsOn ?? "tower") === "tower" && (input.geometry.platforms || []).length) {
+      const pl = input.geometry.platforms.filter((p) => p.el > 0).map((p) => p.el);
+      input = { ...input, geometry: { ...input.geometry, platforms: [] }, stackPlatformsMoved: input.geometry.platforms, support: { ...input.support, tower: { ...(input.support.tower || {}), deckLevels: [...new Set([...(input.support.tower?.deckLevels || []), ...pl])] } } };
+    }
     // Structurally supported stacks are a uniform cylinder (top diameter = bottom diameter, no flare): the tower,
     // not a flared base, takes the overturning. The flare inputs are kept but not used unless "flared" is chosen
     // (for example an existing flared stack that is being extended and braced, as at Ankleshwar).
@@ -3741,7 +3882,7 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "2.6.2";
+  var ENGINE_VERSION = "2.7.0";
   var ENGINE_DATE = "2026-11-04";
   var ENGINE_CHANGELOG = [
     { version: "2.3.0", change: "Load combinations now follow IS 6533-2 cl 6.5 (a) to (d), each tagged with its clause: DL + WL and DL + EQ without imposed load added (C10, C11, C12); C5 removed (a wind stress increase that cl 7.10 does not allow); C6 0.9 DL + 1.5 WL kept but off, as it has no IS 6533 basis. Foundation is designed for every foundation combination, the way STAAD support reactions feed a foundation design: anchor bolts, chair, concrete and RC pad are checked per combination and the governing one reported, with new per-combination tables. Combinations without imposed load use the minimum (corroded) dead weight. Overturning and sliding now use IS 456 cl 20.1 / 20.2 (only dead load restoring, FOS 1.4/0.9 = 1.56) instead of an un-cited 1.5 that counted the imposed load as restoring. Old design files are upgraded on opening, with a note." },
@@ -3908,9 +4049,19 @@ var Engine = (() => {
     });
     const g = r.input.geometry;
     const ladderRun = Math.max(g.ladderFromEl - g.ladderToEl, 0);
-    if (r.tower && (r.tower.config.ladderOnTower ?? true)) {
+    if (r.tower && r.tower.geometry.ladderPos === "outside") {
       const run2 = r.tower.geometry.top;
       items.push({ item: "Cat ladder on tower", description: `Outside the tower face, EL 0 to ${run2} m (top platform), with safety cage`, material: "Fabricated steel", qty: Math.round(run2 * 10) / 10, unit: "m", unitMass: r.input.allowances.ladderUnitWeight, totalMass: run2 * r.input.allowances.ladderUnitWeight });
+    }
+    if (r.tower && r.tower.geometry.ladderPos === "inside") {
+      for (const fl of r.tower.geometry.flights) { const run2 = fl.y1 - fl.y0 + 1.1; items.push({ item: `Cat ladder flight ${fl.index}`, description: `Inside the tower, ${fl.side} front bay, EL ${fl.y0} to ${fl.y1} m, stiles 1.1 m above the deck, safety cage`, material: "Fabricated steel", qty: Math.round(run2 * 10) / 10, unit: "m", unitMass: r.input.allowances.ladderUnitWeight, totalMass: run2 * r.input.allowances.ladderUnitWeight }); }
+      const T2 = r.tower.config, nh = r.tower.geometry.hatches.length;
+      if (nh) items.push({ item: "Hatch guard rail and self-closing gate", description: `${nh} hatch(es), ${T2.hatchDepth} x ${T2.hatchWidth} m opening, rails on two sides plus gate`, material: "Fabricated steel", qty: nh, unit: "set", unitMass: T2.railingWeight * (2 * T2.hatchDepth + T2.hatchWidth), totalMass: nh * T2.railingWeight * (2 * T2.hatchDepth + T2.hatchWidth) });
+    }
+    if (r.tower && r.tower.geometry.decks) {
+      const T2 = r.tower.config, W2 = r.tower.geometry.W, n2 = r.tower.geometry.decks.length;
+      items.push({ item: "Tower deck grating", description: `${n2} deck(s) at EL ${r.tower.geometry.decks.join(", ")} m, ${W2} x ${W2} m less the stack opening and hatches`, material: "Grating", qty: Math.round(n2 * W2 * W2 * 10) / 10, unit: "m2", unitMass: T2.gratingDead, totalMass: n2 * W2 * W2 * T2.gratingDead });
+      items.push({ item: "Tower deck railing", description: `Round the tower faces at every deck, 1.0 m with mid-rail and toe plate`, material: "Fabricated steel", qty: Math.round(n2 * 4 * W2 * 10) / 10, unit: "m", unitMass: T2.railingWeight, totalMass: n2 * 4 * W2 * T2.railingWeight });
     }
     if (ladderRun > 0) {
       items.push({
