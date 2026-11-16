@@ -900,8 +900,18 @@
     if ((b = addGroup('project', '1 · Project information'))) {
       TX(b, 'Project name', 'project.name');
       TX(b, 'Consultant', 'project.consultant');
+      TX(b, 'Client', 'project.client');
       TX(b, 'Site', 'project.site');
       TX(b, 'Equipment served', 'project.servedBy');
+      b.appendChild(el('p', 'hint', 'Report cover and page headers'));
+      TX(b, 'Document number', 'project.docNo');
+      TX(b, 'Revision', 'project.revision');
+      TX(b, 'Revision description', 'project.revisionNote');
+      TX(b, 'Order / job number', 'project.orderNo');
+      TX(b, 'Prepared by', 'project.preparedBy');
+      TX(b, 'Checked by', 'project.checkedBy');
+      TX(b, 'Approved by', 'project.approvedBy');
+      b.appendChild(el('p', 'hint', 'These appear on the cover, the revision table and the header of every printed page. Blank "Prepared by" uses the signed-in user.'));
       S(b, 'Design method', 'design.method', [{ v: 'WS', t: 'Working stress (IS 800:1984)' }, { v: 'LS', t: 'Limit state (IS 800:2007)' }], {
         hint: 'Working stress: allowable stresses on unfactored loads, as in the reference reports. Limit state: factored loads (IS 800:2007 Table 4) against design strengths for foundation bolts, base / top / anchor plates, gussets, concrete bearing and bond, and flange joints. ' +
               'The shell stability check (IS 6533-2 cl 9.1.1), deflection, frequency and footing stability keep their own code basis in both methods.'
@@ -2351,6 +2361,109 @@
     }).join('') + '</dl>';
   }
 
+
+  /* ── Report front section: cover, contents, design summary ─────────────
+     Print furniture (running header, document number, "Page n of N") is set through @page margin boxes in a style element
+     rebuilt on every render, because its text comes from the project fields. */
+  function escH(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function reportMeta(r) {
+    var p = r.input.project || {}, today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    var kind = r.guyed ? 'guyed' : r.tower ? 'supported by a ' + (r.tower.geometry.tri ? 'three-leg' : 'square') + ' lattice tower' : 'self-supported';
+    return { p: p, today: today, kind: kind,
+      name: p.name && p.name !== '—' ? p.name : STATE.designName || 'Untitled design',
+      docNo: p.docNo || '', rev: p.revision != null && p.revision !== '' ? String(p.revision) : '0',
+      prepared: p.preparedBy || (STATE.user ? (STATE.user.name || STATE.user.email || '') : ''),
+      subject: num(r.input.geometry.totalHeight, 1) + ' m steel chimney, ' + kind };
+  }
+  function reportPrintStyle(r) {
+    var m = reportMeta(r), q = function (v) { return '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ') + '"'; };
+    var css = '@media print {' +
+      '#wbmenu, .wbmenu, .wbbar, .wbtabs, .wbstatus, #wbstatus, #wbrail, .wbrail { display: none !important; }' +
+      '.app > *:not(#reportpane) { display: none !important; }' +
+      '@page { size: A4; margin: 17mm 11mm 15mm 11mm;' +
+        '@top-left { content: ' + q(Engine.brand.wordmark + '  ·  ' + m.name) + '; font: 600 7.5pt Arial, sans-serif; color: #444; border-bottom: 0.5pt solid #999; padding-bottom: 2mm; }' +
+        '@top-right { content: ' + q((m.docNo ? m.docNo + '  ·  ' : '') + 'Rev ' + m.rev) + '; font: 600 7.5pt Arial, sans-serif; color: #444; border-bottom: 0.5pt solid #999; padding-bottom: 2mm; }' +
+        '@bottom-left { content: ' + q('Stack Studio v' + Engine.ENGINE_VERSION + '  ·  printed ' + m.today) + '; font: 7pt Arial, sans-serif; color: #666; }' +
+        '@bottom-right { content: "Page " counter(page) " of " counter(pages); font: 600 7.5pt Arial, sans-serif; color: #444; } }' +
+      '@page :first { @top-left { content: none; border: 0; } @top-right { content: none; border: 0; } @bottom-left { content: none; } @bottom-right { content: none; } }' +
+      '.rp-page { break-after: page; page-break-after: always; }' +
+      '.report h2, .report h3, .report h4 { break-after: avoid; page-break-after: avoid; }' +
+      '.report tr { break-inside: avoid; page-break-inside: avoid; }' +
+      '.rp-cover { min-height: 250mm; }' +
+      '}' +
+      '.rp-cover { display: flex; flex-direction: column; border: 1px solid #c8ced6; padding: 28px 30px; margin-bottom: 22px; background: #fff; color: #111; }' +
+      '.rp-cover .rp-kicker { font: 700 11px/1.3 Arial, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: #1b4d8f; margin-top: 46px; }' +
+      '.rp-cover h1 { font: 700 26px/1.2 Arial, sans-serif; margin: 10px 0 6px; color: #111; }' +
+      '.rp-cover .rp-sub { font: 400 14px/1.4 Arial, sans-serif; color: #333; margin-bottom: 26px; }' +
+      '.rp-cover table, .rp-sum table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font: 11px/1.35 Arial, sans-serif; color: #111; }' +
+      '.rp-cover td, .rp-cover th, .rp-sum td, .rp-sum th { border: 1px solid #9aa3ad; padding: 5px 8px; text-align: left; vertical-align: top; background: #fff; color: #111; }' +
+      '.rp-cover th, .rp-sum th { background: #eef2f6; font-weight: 700; }' +
+      '.rp-cover td.k { width: 26%; background: #f6f8fa; font-weight: 600; }' +
+      '.rp-stamp { display: inline-block; border: 2px solid; padding: 8px 14px; font: 700 13px/1.3 Arial, sans-serif; letter-spacing: 0.04em; margin: 6px 0 14px; }' +
+      '.rp-stamp.PASS { color: #17703a; border-color: #17703a; } .rp-stamp.REVIEW { color: #a06a00; border-color: #a06a00; } .rp-stamp.CHECK { color: #b3261e; border-color: #b3261e; }' +
+      '.rp-sign td { height: 34px; } .rp-grow { flex: 1; }' +
+      '.rp-sum { border: 1px solid #c8ced6; padding: 20px 24px; margin-bottom: 22px; background: #fff; color: #111; }' +
+      '.rp-sum h2 { margin-top: 0; } .rp-sum ol, .rp-sum ul { margin: 6px 0 12px 18px; font: 11px/1.45 Arial, sans-serif; } .rp-sum li { margin-bottom: 4px; }' +
+      '.rp-sum td.PASS { color: #17703a !important; font-weight: 700; } .rp-sum td.REVIEW { color: #a06a00 !important; font-weight: 700; } .rp-sum td.CHECK { color: #b3261e !important; font-weight: 700; }' +
+      '.rp-toc { columns: 2; column-gap: 28px; font: 11px/1.6 Arial, sans-serif; } .rp-toc div { break-inside: avoid; } .rp-toc a { color: #111; text-decoration: none; } .rp-toc .sub { padding-left: 16px; color: #333; }';
+    var st = document.getElementById('report-print-style'); if (!st) { st = document.createElement('style'); st.id = 'report-print-style'; document.head.appendChild(st); }
+    st.textContent = css;
+    if (!window.__rpTitleHook) { window.__rpTitleHook = true; var old = null;
+      window.addEventListener('beforeprint', function () { old = document.title; var mm = reportMeta(result); document.title = (mm.docNo ? mm.docNo + ' Rev ' + mm.rev + ' - ' : '') + mm.name + ' - design calculation'; });
+      window.addEventListener('afterprint', function () { if (old != null) document.title = old; }); }
+  }
+  function reportFront(r, sheets) {
+    var m = reportMeta(r), p = m.p, s = r.summary, i = r.input, st = s.status.overall;
+    var errs = r.findings.filter(function (f) { return f.severity === 'error'; }), warns = r.findings.filter(function (f) { return f.severity === 'warning'; });
+    var logoEl = document.querySelector('.veda-mark, .login-logo, .brand-logo');
+    var codes = ['IS 6533 (Part 2):1989', 'IS 875 (Part 3):2015', (i.seismic.codeEdition || 'IS 1893'), (i.design && i.design.method) === 'LS' ? 'IS 800:2007 (limit state)' : 'IS 800 (working stress)'];
+    if (r.tower) codes.push('IS 800:2007 (tower)', 'IS 875 (Part 2):1987'); if (r.guyed) codes.push('EN 1993-1-11:2006 (rope properties)');
+    var stampTxt = st === 'PASS' ? 'ALL CHECKS PASS' : st === 'REVIEW' ? 'PASSES, WITH ITEMS TO REVIEW' : 'NOT FOR ISSUE: CHECKS FAIL';
+    var h = '<div class="rp-cover rp-page">' +
+      '<div class="report-brand">' + (logoEl ? '<img src="' + logoEl.src + '" alt="VEDA Engineering logo" />' : '') +
+        '<div><div class="report-brand-name">' + Engine.brand.wordmark + '</div><div class="report-brand-tag">' + Engine.brand.wordmarkSince + '</div></div></div>' +
+      '<div class="rp-kicker">Structural design calculation</div>' +
+      '<h1>' + escH(m.name) + '</h1><div class="rp-sub">' + escH(m.subject) + '</div>' +
+      '<table><tbody>' +
+        '<tr><td class="k">Client</td><td>' + (escH(p.client) || '—') + '</td><td class="k">Document number</td><td>' + (escH(m.docNo) || '—') + '</td></tr>' +
+        '<tr><td class="k">Site</td><td>' + escH(p.site || '—') + '</td><td class="k">Revision</td><td>' + escH(m.rev) + '</td></tr>' +
+        '<tr><td class="k">Equipment served</td><td>' + escH(p.servedBy || '—') + '</td><td class="k">Date</td><td>' + m.today + '</td></tr>' +
+        '<tr><td class="k">Consultant</td><td>' + (escH(p.consultant) || '—') + '</td><td class="k">Order / job number</td><td>' + (escH(p.orderNo) || '—') + '</td></tr>' +
+        '<tr><td class="k">Design codes</td><td colspan="3">' + codes.join(' · ') + '</td></tr>' +
+        '<tr><td class="k">Calculated with</td><td colspan="3">Stack Studio, engine v' + Engine.ENGINE_VERSION + ' · units ' + (STATE.units === 'SI' ? 'SI' : 'MKS (kg, m, kg/cm²)') + '</td></tr>' +
+      '</tbody></table>' +
+      '<div><span class="rp-stamp ' + st + '">' + stampTxt + '</span></div>' +
+      (r.tower ? '<p style="border:2px solid #e0a000;padding:8px 10px;font:600 11px/1.45 Arial,sans-serif;color:#a06a00;margin:0 0 12px">' + PRELIM_TEXT + '</p>' : '') +
+      '<div class="rp-grow"></div>' +
+      '<table><thead><tr><th style="width:9%">Rev</th><th style="width:15%">Date</th><th>Description</th><th style="width:17%">Prepared</th><th style="width:17%">Checked</th><th style="width:17%">Approved</th></tr></thead>' +
+        '<tbody><tr><td>' + escH(m.rev) + '</td><td>' + m.today + '</td><td>' + escH(p.revisionNote || 'Issued for review') + '</td><td>' + escH(m.prepared) + '</td><td>' + escH(p.checkedBy || '') + '</td><td>' + escH(p.approvedBy || '') + '</td></tr></tbody></table>' +
+      '<table class="rp-sign"><thead><tr><th style="width:16%"></th><th>Name</th><th>Signature</th><th style="width:18%">Date</th></tr></thead><tbody>' +
+        '<tr><td class="k">Prepared by</td><td>' + escH(m.prepared) + '</td><td></td><td></td></tr>' +
+        '<tr><td class="k">Checked by</td><td>' + escH(p.checkedBy || '') + '</td><td></td><td></td></tr>' +
+        '<tr><td class="k">Approved by</td><td>' + escH(p.approvedBy || '') + '</td><td></td><td></td></tr></tbody></table>' +
+      '</div>';
+    // design summary
+    var roll = null; sheets.forEach(function (sec) { (sec.tables || []).forEach(function (t) { if (t.title === 'Check roll-up') roll = t; }); });
+    var mx = function (a) { return a.length ? Math.max.apply(null, a) : null; }, pct = function (v) { return v == null ? '—' : (v * 100).toFixed(0) + ' %'; };
+    var key = [['Total height', num(i.geometry.totalHeight, 1) + ' m'], ['Total weight including base parts', num(s.totalWeight) + ' kg'],
+      ['First natural frequency', num(r.frequency.f1, 3) + ' Hz'], ['Top deflection / limit', num(s.topDeflectionCm, 2) + ' / ' + num(r.wind.allowableDeflectionCm, 2) + ' cm'],
+      ['Shell stability, worst ratio', pct(mx(r.stability.map(function (x) { return x.ratio; })))]];
+    if (r.tower) { key.push(['Tower steel', num(r.tower.steelKg) + ' kg']); key.push(['Tower member, worst ratio', pct(mx(r.tower.memberRows.map(function (x) { return x.design.ratio; })))]);
+      var we = r.tower.designEnvelope; if (we) key.push(['Largest leg compression / uplift', num(we.compression.v) + ' / ' + num(Math.abs(Math.min(0, we.uplift.v))) + ' kg']); }
+    if (r.guyed) { key.push(['Guy rope, worst ratio', pct(mx(r.guyed.sets.map(function (x) { return x.ratio; })))]); }
+    h += '<div class="rp-sum rp-page" id="rp-summary"><h2>Design summary</h2>' +
+      '<div><span class="rp-stamp ' + st + '">' + stampTxt + '</span></div>' +
+      '<table><tbody>' + key.map(function (k2) { return '<tr><td class="k" style="width:42%;background:#f6f8fa;font-weight:600">' + k2[0] + '</td><td>' + k2[1] + '</td></tr>'; }).join('') + '</tbody></table>' +
+      (roll ? '<h3>Check roll-up</h3><table><thead><tr><th>Check</th><th style="width:18%">Result</th></tr></thead><tbody>' + roll.rows.map(function (rw) { return '<tr><td>' + escH(rw[0]) + '</td><td class="' + escH(rw[1]) + '">' + escH(rw[1]) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
+      '</div>';
+    // contents
+    var main = ['Design basis', 'Shell fabrication zones', 'Weight and dynamics', 'Across-wind (vortex) screening', 'Wind loading', 'Seismic loading', 'Governing design loads', 'Foundation', 'Flange joints', 'Assumptions carried', 'Calculation sheets'];
+    h += '<div class="rp-sum rp-page"><h2>Contents</h2><div class="rp-toc"><div><a href="#rp-summary">Design summary</a></div>' +
+      main.map(function (t, k2) { return '<div><a href="#rp-s' + (k2 + 1) + '">' + (k2 + 1) + '  ' + t + '</a></div>'; }).join('') +
+      sheets.map(function (sec, k2) { return '<div class="sub"><a href="#rp-c' + k2 + '">11.' + (k2 + 1) + '  ' + escH(sec.title) + '</a></div>'; }).join('') + '</div></div>';
+    return h;
+  }
+
   function renderReport() {
     var r = result, i = r.input, s = r.summary;
     var today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -2359,19 +2472,11 @@
     // see @media print, .head { display:none } -- so a printed report had
     // no logo image anywhere, only the text attribution line below. Reused
     // from the page's own already-loaded logo, same asset, not a second copy.
-    var logoEl = document.querySelector('.veda-mark, .login-logo, .brand-logo');
-    h += '<div class="report-brand">' +
-      (logoEl ? '<img src="' + logoEl.src + '" alt="VEDA Engineering logo" />' : '') +
-      '<div><div class="report-brand-name">' + Engine.brand.wordmark + '</div>' +
-      '<div class="report-brand-tag">' + Engine.brand.wordmarkSince + '</div></div></div>';
-    h += '<h1>' + (i.project.name && i.project.name !== '—' ? i.project.name : STATE.designName) + '</h1>';
-    h += '<p class="lede">' + Engine.brand.reportAttribution + '<br />' +
-      i.project.site + ' · serves ' + i.project.servedBy + ' · IS 6533 (Part 2):1989 · issued ' + today +
-      ' · engine v' + Engine.ENGINE_VERSION +
-      (STATE.user ? ' · prepared by ' + (STATE.user.name || STATE.user.email || 'user') + (STATE.user.role ? ', ' + STATE.user.role : '') : '') + '</p>';
-    if (r.tower) h += '<p style="border:2px solid #e0a000;padding:8px 10px;font-weight:600;color:#a06a00">' + PRELIM_TEXT + '</p>';
+    var rpSheets = Engine.buildSheets(r, STATE.units);
+    reportPrintStyle(r);
+    h += reportFront(r, rpSheets);
 
-    h += '<h2>1 · Design basis</h2>' + kv([
+    h += '<h2 id="rp-s1">1 · Design basis</h2>' + kv([
       ['Total height, H', num(i.geometry.totalHeight, 1) + ' m'],
       ...(r.tower && r.geometryInfo.flareHeight === 0 ? [['Shell ID (uniform, no flare)', i.geometry.topId + ' mm']] : [
         ['Shell top ID / flare bottom ID', i.geometry.topId + ' / ' + i.geometry.flareBottomId + ' mm'],
@@ -2383,7 +2488,7 @@
       ['Support', r.tower ? 'Structurally supported: ' + num(r.tower.geometry.W, 2) + (r.tower.geometry.tri ? ' m three-leg (triangular) lattice tower to ' : ' m square lattice tower to ') + num(r.tower.geometry.top, 2) + ' m, stack tied at ' + r.tower.geometry.ties.join(', ') + ' m (see "Supporting tower" in the calculation sheets)' : 'Self-supported']
     ]);
 
-    h += '<h2>2 · Shell fabrication zones</h2><table><thead><tr><th>Zone</th><th>Type</th><th>Length (m)</th>' +
+    h += '<h2 id="rp-s2">2 · Shell fabrication zones</h2><table><thead><tr><th>Zone</th><th>Type</th><th>Length (m)</th>' +
       '<th>Top ID</th><th>Bottom ID</th><th>t (mm)</th><th>Floor</th><th>Governing</th></tr></thead><tbody>';
     r.zones.forEach(function (z) {
       h += '<tr><td>' + z.index + '</td><td>' + z.type + '</td><td>' + num(z.length, 2) + '</td><td>' +
@@ -2392,7 +2497,7 @@
     });
     h += '</tbody></table>';
 
-    h += '<h2>3 · Weight and dynamics</h2>' + kv([
+    h += '<h2 id="rp-s3">3 · Weight and dynamics</h2>' + kv([
       ['Total weight including base parts', num(s.totalWeight) + ' kg'],
       ['Imposed (platform live) load', num(s.totalImposed) + ' kg'],
       ['Height of CG above base', num(s.cgHeight, 2) + ' m'],
@@ -2400,13 +2505,13 @@
       ['Period of oscillation, T', num(r.tower ? r.frequency.period : s.period, 4) + ' s']
     ]);
 
-    if (r.across.tied) h += '<h2>4 · Across-wind (vortex) screening</h2>' + kv([
+    if (r.across.tied) h += '<h2 id="rp-s4">4 · Across-wind (vortex) screening</h2>' + kv([
       ['Basis', 'IS 6533-2 cl 8.4 / Annex A screening applied to every stack mode of the stack + tower frame'],
       ['Dangerous band', num(r.across.dangerLow, 2) + ' – ' + num(r.across.dangerHigh, 2) + ' m/s (Vmax ' + num(r.across.vMax, 2) + ' m/s)'],
       ['Stack modes in the band', (r.across.modeScreen.filter(function (m) { return m.stackMode && m.inBand; }).map(function (m) { return num(m.frequency, 2) + ' Hz (Vcr ' + num(m.Vcr, 1) + ' m/s)'; }).join(', ') || 'none')],
       ['Helical strakes', r.across.required ? 'Required — upper ' + r.across.topThirdSegments + ' m, ' + r.across.strakeWidthMm + ' mm projection' : 'Not required']
     ]);
-    else h += '<h2>4 · Across-wind response</h2>' + kv([
+    else h += '<h2 id="rp-s4">4 · Across-wind response</h2>' + kv([
       ['Design hourly-mean speed at top, Vmax', num(r.across.vMax, 2) + ' m/s'],
       ['Critical wind speed, Vcr = 5·D·f₁', num(r.across.criticalSpeed, 2) + ' m/s'],
       ['Dangerous range (Annex A)', num(r.across.dangerLow, 2) + ' – ' + num(r.across.dangerHigh, 2) + ' m/s'],
@@ -2414,7 +2519,7 @@
       ['Helical strakes', r.across.required ? 'Required — upper ' + r.across.topThirdSegments + ' m, ' + r.across.strakeWidthMm + ' mm projection' : 'Not required']
     ]);
 
-    h += '<h2>5 · Wind loading</h2>' + kv([
+    h += '<h2 id="rp-s5">5 · Wind loading</h2>' + kv([
       ['Total projected area', num(r.wind.projectedArea, 2) + ' m²'],
       ['Area averaging factor, Ka', num(r.wind.ka, 4)],
       ['Gust factor, G (cl.10.2)', num(r.gust.G, 4)],
@@ -2424,7 +2529,7 @@
       ['Deflection at top', num(s.topDeflectionCm, 2) + ' cm vs ' + num(r.wind.allowableDeflectionCm, 2) + ' cm (H/' + r.input.assumptions.deflectionLimitRatio + ') — ' + s.status.deflection]
     ]);
 
-    h += '<h2>6 · Seismic loading</h2>' + kv([
+    h += '<h2 id="rp-s6">6 · Seismic loading</h2>' + kv([
       ['Sa/g at T', num(r.seismic.saOverG, 4)],
       ['Design horizontal coefficient, Ah', num(r.seismic.Ah, 5)],
       ['Slenderness λ = H/re', num(r.seismic.slenderness, 2)],
@@ -2433,14 +2538,14 @@
       ['Base moment, V·h', num(r.seismic.baseMoment) + ' kg·m']
     ]);
 
-    h += '<h2>7 · Governing design loads</h2>' + kv([
+    h += '<h2 id="rp-s7">7 · Governing design loads</h2>' + kv([
       ['Governing case', s.governingCase],
       ['Design base shear', num(s.designShear) + ' kg'],
       ['Design base bending moment', num(s.designMoment) + ' kg·m'],
       ['Shell stability, worst utilisation', num(Math.max.apply(null, r.stability.map(function (x) { return x.ratio; })) * 100, 1) + ' % — ' + s.status.stability]
     ]);
 
-    h += '<h2>8 · Foundation</h2>' + kv([
+    h += '<h2 id="rp-s8">8 · Foundation</h2>' + kv([
       ['Base plate OD / ID / thickness', r.base.geometry.basePlateOd + ' / ' + r.base.geometry.basePlateId + ' / ' + r.base.geometry.basePlateThickness + ' mm'],
       ['Foundation bolts', r.base.geometry.boltCount + ' nos × M' + r.base.geometry.boltDia + ', grade ' + i.materials.foundationBoltGrade + ', PCD ' + r.base.geometry.pcd + ' mm'],
       ['Chair / gusset height', r.base.geometry.chairHeight + ' / ' + r.base.geometry.gussetHeight + ' mm'],
@@ -2451,7 +2556,7 @@
       ['Concrete cone breakout', num(r.base.coneDemandKg, 0) + ' vs ' + num(r.base.coneCapacityKg, 0) + ' kg (ACI 318 Ch 17) — ' + r.base.coneStatus]
     ]);
 
-    h += '<h2>9 · Flange joints</h2><table><thead><tr><th>No</th><th>EL (m)</th><th>OD/ID</th><th>PCD</th><th>Bolts</th>' +
+    h += '<h2 id="rp-s9">9 · Flange joints</h2><table><thead><tr><th>No</th><th>EL (m)</th><th>OD/ID</th><th>PCD</th><th>Bolts</th>' +
       '<th>t (mm)</th><th>Induced</th><th>Allowable</th><th>Result</th></tr></thead><tbody>';
     r.flanges.forEach(function (f) {
       h += '<tr><td>' + f.index + '</td><td>' + num(f.el, 1) + '</td><td>' + f.outerDia + '/' + f.innerDia +
@@ -2461,7 +2566,7 @@
     });
     h += '</tbody></table>';
 
-    h += '<h2>10 · Assumptions carried</h2>' + kv([
+    h += '<h2 id="rp-s10">10 · Assumptions carried</h2>' + kv([
       ['Kt used (' + (i.assumptions.ktMode === 'manual' ? 'manual entry' : 'IS 6533-2 Table 4') + ')', num(i.assumptions.ktMode === 'manual' ? i.assumptions.ktAnnexC : Engine.temperatureFactorKtReference(i.materials.shellDesignTemp), 3)],
       ['Importance factor I / response reduction R', i.assumptions.importanceFactorI + ' / ' + i.assumptions.responseReductionR],
       ['BS 4076 support constant k / allowable C', i.assumptions.bs4076K + ' / ' + i.assumptions.allowableC],
@@ -2471,12 +2576,13 @@
       ['Duct lateral load', i.assumptions.ductLoadKg ? num(i.assumptions.ductLoadKg) + ' kg at EL ' + i.assumptions.ductLoadElevation + ' m' : 'None']
     ]);
 
-    h += '<p class="note" style="margin-top:16px">Method notes carried from the source workbook. The seismic spectrum uses the code\'s descending branch beyond the corner period rather than holding the 2.5 plateau, so seismic forces here can read lower than a design that assumed the plateau. Base-plate, top-plate and gusset checks use a cantilever-plate approximation in place of Brownell &amp; Young Table 10.3, and are mildly conservative. The flange compressive-side check uses the same digitised Table 10.3 and is a secondary indicator, with the bolt-tension check as primary.</p>';
-    h += '<p class="note" style="margin-top:12px">One deliberate departure: the workbook\'s wind sheets count every platform row, including unused ones, as a real platform at elevation 0. That charges a phantom 1.1 m² × Cf 1.2 element into the bottom 1 m segment on both wind cases, raising base shear without touching base bending moment. This app counts only platforms you have entered.</p>';
-    h += '<h2>11 · Calculation sheets</h2>';
-    h += '<p class="lede" style="margin-bottom:14px">Row-by-row workings, matching the source workbook tab for tab.</p>';
-    Engine.buildSheets(r, STATE.units).forEach(function (sec) {
-      h += '<h2>' + sec.title + '</h2>' + sectionHtml(sec);
+    h += '<p class="note" style="margin-top:16px">Method notes. The seismic spectrum uses the code\'s descending branch beyond the corner period rather than holding the 2.5 plateau. Base plate, top plate and gusset checks use a cantilever-plate approximation in place of Brownell &amp; Young Table 10.3 and are mildly conservative. The flange compressive-side check is a secondary indicator; the bolt-tension check is primary. Wind on platforms counts only the platforms entered.</p>';
+    h += '<h2 id="rp-s11">11 · Calculation sheets</h2>';
+    h += '<p class="lede" style="margin-bottom:14px">Row-by-row workings for every check, with the clause beside each.</p>';
+    rpSheets.forEach(function (sec, k9) {
+      // the validation findings list is a working aid on screen; it is not part of the issued report
+      var secP = Object.assign({}, sec, { tables: (sec.tables || []).filter(function (t) { return t.title !== 'Validation findings'; }) });
+      h += '<h2 id="rp-c' + k9 + '">11.' + (k9 + 1) + ' · ' + sec.title + '</h2>' + sectionHtml(secP);
     });
 
     h += '</div>';
