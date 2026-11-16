@@ -2167,13 +2167,42 @@ var Engine = (() => {
   };
   // Channel used for the stack-to-tower struts. SP 6(1) properties -- to be confirmed against the purchase standard.
   var TOWER_CHANNELS = { ISMC150: { A: 20.88, Izz: 779.4, Iyy: 102.3, J: 4.6, h: 150, mass: 16.4 } };
+  // IS 4923 square hollow sections (cold-formed): corner radii taken as 2t outside / t inside, which reproduces STAAD's
+  // Indian TUB table areas (Chakan: 0.01 % on the total dead load). IS 808 equal angles from their dimensions (root fillet
+  // ignored: within about 1 % of SP 6 areas).
+  var SHS_SIZES = [[40, 3.2], [50, 3.2], [50, 4], [60, 3.2], [60, 4], [72, 4], [72, 4.8], [75, 4.9], [80, 4], [80, 4.8], [91.5, 4.5], [91.5, 5.4], [100, 4], [100, 5], [100, 6], [113.5, 4.8], [113.5, 5.4], [125, 5], [125, 6], [132, 4.8], [132, 6], [150, 5], [150, 6], [150, 8], [180, 6], [180, 8]];
+  var ISA_SIZES = [[35, 5], [40, 5], [45, 5], [50, 5], [50, 6], [55, 6], [60, 6], [65, 6], [65, 8], [70, 6], [75, 6], [75, 8], [80, 8], [90, 8], [100, 8], [100, 10]];
+  function twAngleProps(b, t) {   // cm in, cm out; equal angle, legs along +x and +y from the heel
+    const A = t * (2 * b - t), c = (b * b + b * t - t * t) / (2 * (2 * b - t));
+    const Ixx = (t * Math.pow(b - c, 3) + b * Math.pow(c, 3) - (b - t) * Math.pow(c - t, 3)) / 3;
+    // product of inertia about the centroid from two rectangles: leg 1 (b x t along x), leg 2 (t x (b - t) along y)
+    const a1 = b * t, x1 = b / 2 - c, y1 = t / 2 - c, a2 = t * (b - t), x2 = t / 2 - c, y2 = t + (b - t) / 2 - c;
+    const Ixy = a1 * x1 * y1 + a2 * x2 * y2;
+    const Iuu = Ixx + Math.abs(Ixy), Ivv = Ixx - Math.abs(Ixy);
+    return { A, c, Ixx, Iuu, Ivv, rxx: Math.sqrt(Ixx / A), rvv: Math.sqrt(Ivv / A), J: (2 * b - t) * t * t * t / 3, Ze: Ixx / (b - c) };
+  }
   function towerSectionList() {
     const out = [];
+    for (const [B, t] of SHS_SIZES) out.push({ key: `SHS${B}x${t}`, label: `SHS ${B} x ${B} x ${t} (IS 4923)` });
+    for (const [b, t] of ISA_SIZES) { out.push({ key: `ISA${b}x${t}`, label: `ISA ${b} x ${b} x ${t} (IS 808)` }); out.push({ key: `2ISA${b}x${t}`, label: `2 ISA ${b} x ${b} x ${t} back to back` }); }
     for (const cls of ["L", "M", "H"]) for (const nb of Object.keys(IS1239_T[cls])) out.push({ key: nb + cls, label: `${nb} NB ${{ L: "light", M: "medium", H: "heavy" }[cls]} (${IS1239_OD[nb]} x ${IS1239_T[cls][nb]})` });
     for (const k of Object.keys(TOWER_CHANNELS)) out.push({ key: k, label: k + " (SP 6 properties, confirm)" });
     return out;
   }
   function towerSection(key) {
+    let mm;
+    if ((mm = /^SHS([\d.]+)x([\d.]+)$/.exec(key || ""))) {
+      const B = +mm[1] / 10, t = +mm[2] / 10, ro = 2 * t, ri = t;   // cm
+      const As = B * B - (B - 2 * t) ** 2, A = As - (4 - Math.PI) * (ro * ro - ri * ri);
+      const Is = (B ** 4 - (B - 2 * t) ** 4) / 12, I = Is * A / As, Zps = (B ** 3 - (B - 2 * t) ** 3) / 4;
+      return { key, type: "shs", D: B * 10, t: t * 10, A, Iz: I, Iy: I, J: 2 * I * 0.8, Ze: I / (B / 2), Zp: Zps * A / As, r: Math.sqrt(I / A), Av: A / 2, massPerM: A * 0.785 };
+    }
+    if ((mm = /^(2)?ISA([\d.]+)x([\d.]+)$/.exec(key || ""))) {
+      const b = +mm[2] / 10, t = +mm[3] / 10, g = 1.0, a = twAngleProps(b, t);   // g: gap between the backs (cm), assumption 10 mm gusset
+      if (!mm[1]) return { key, type: "angle", D: b * 10, b: b * 10, t: t * 10, A: a.A, Iz: a.Ixx, Iy: a.Ixx, J: a.J, Ze: a.Ze, r: a.rvv, rvv: a.rvv, rxx: a.rxx, Av: b * t, massPerM: a.A * 0.785, c: a.c * 10 };
+      const Ix2 = 2 * a.Ixx, Iy2 = 2 * (a.Ixx + a.A * (a.c + g / 2) ** 2);
+      return { key, type: "dangle", D: b * 10, b: b * 10, t: t * 10, A: 2 * a.A, Iz: Ix2, Iy: Iy2, J: 2 * a.J, Ze: Ix2 / (b - a.c), r: Math.sqrt(Math.min(Ix2, Iy2) / (2 * a.A)), Av: 2 * b * t, massPerM: 2 * a.A * 0.785, c: a.c * 10 };
+    }
     if (TOWER_CHANNELS[key]) {
       const c = TOWER_CHANNELS[key];
       return { key, type: "channel", A: c.A, Iz: c.Izz, Iy: c.Iyy, J: c.J, Ze: c.Izz / (c.h / 20), r: Math.sqrt(c.Iyy / c.A), rz: Math.sqrt(c.Izz / c.A), massPerM: c.A * 0.785, D: c.h, t: 0 };
@@ -2240,6 +2269,9 @@ var Engine = (() => {
       strut: { n: 2, d: 20, grade: "4.6", t: 10 }, legSplice: { n: 4, d: 20, grade: "8.8" }, gussetFyMpa: 250, gussetFuMpa: 410, gussetFreeLength: 150
     },
     collar: { b: 150, t: 16, fyMpa: 250, fuMpa: 410, weld: 6 },          // tie collar: flat ring b (radial) x t (mm) welded round the stack
+    fyRolled: 2549,
+    bracingSlenderness: "strict",  // "strict": Table 3 (i) 180 for any gravity compression; "windOnly": bracing at 250 under Table 3 (iii)                // kg/cm2 = 250 MPa: angles and channels to IS 2062 E250 (IS 800 Table 1)
+    bracingSections: [],           // optional [{toEl, section}] bracing by height (overrides bracingSection below toEl)
     secondOrder: true              // P-delta: wind cases solved with the geometric stiffness of the gravity axial forces (IS 800 cl 4.4.3.1(b), Annex B)
   };
   /** Fits a (default) tower to the stack on switching to structurally supported: top platform 1.5 m below the stack top,
@@ -2258,6 +2290,10 @@ var Engine = (() => {
       top = r2(top);
     }
     T.levels = [...new Set(T.levels)].sort((a, b) => a - b);
+    if (towerLadderPosition(T) === "inside" && T.baseWidth / 2 - T.tieHalfSize < 1.0) {
+      T.ladderPosition = "outsideAlternate";
+      moves.push(`Tower too narrow for a caged ladder inside (${(T.baseWidth / 2 - T.tieHalfSize).toFixed(2)} m between leg and tie frame): ladders put outside, alternating faces.`);
+    }
     if (towerLadderPosition(T) === "inside") {
       const need = T.entryClearHeight + 0.7;   // diagonal entry panel: about 0.7 m lost over the door width
       if (T.levels[0] < need - 1e-9) { T.levels = [need, ...T.levels.filter((l) => l > need + 1.0)]; moves.push(`First tower level raised to ${need} m for the ground entry to the ladder.`); }
@@ -2573,16 +2609,18 @@ var Engine = (() => {
       const y0 = allLevels[k], y1 = allLevels[k + 1];
       const lo = levelNodes.get(y0), hi = levelNodes.get(y1);
       const faces = [[0, 1], [1, 2], [2, 3], [3, 0]];
+      const ym = (y0 + y1) / 2, bz = (T.bracingSections || []).find((z) => ym <= z.toEl + 1e-9);
+      const brSec = bz ? bz.section : T.bracingSection;
       faces.forEach(([p, q], f3) => {
         if (k === 0 && f3 === 0 && ladderPos === "inside" && (T.entryPanel ?? "diagonal") === "diagonal") {
           // ground entry: one diagonal from the far bottom leg up to the near top leg keeps the ladder corner clear
           addMember(lo.legs[1], hi.legs[0], "bracing", T.entryBracingSection || T.bracingSection, { truss: true, face: f3, panel: k, entry: true });
         } else if (T.bracing === "X") {
-          addMember(lo.legs[p], hi.legs[q], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
-          addMember(lo.legs[q], hi.legs[p], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
+          addMember(lo.legs[p], hi.legs[q], "bracing", brSec, { truss: true, face: f3, panel: k });
+          addMember(lo.legs[q], hi.legs[p], "bracing", brSec, { truss: true, face: f3, panel: k });
         } else {
-          addMember(lo.legs[p], hi.faceMid[f3], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
-          addMember(hi.faceMid[f3], lo.legs[q], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
+          addMember(lo.legs[p], hi.faceMid[f3], "bracing", brSec, { truss: true, face: f3, panel: k });
+          addMember(hi.faceMid[f3], lo.legs[q], "bracing", brSec, { truss: true, face: f3, panel: k });
         }
       });
     }
@@ -2617,7 +2655,7 @@ var Engine = (() => {
         const left = k % 2 === 0, dir = left ? 1 : -1, x = left ? 0.25 : W - 0.25;
         const hx0 = Math.min(x - 0.2 * dir, x + (T.hatchDepth - 0.2) * dir), hx1 = Math.max(x - 0.2 * dir, x + (T.hatchDepth - 0.2) * dir);
         const h = { y: stops[k + 1], x0: hx0, x1: hx1, z0: zc - T.hatchWidth / 2, z1: zc + T.hatchWidth / 2, gateX: x + (T.hatchDepth - 0.2) * dir };
-        flights.push({ index: k + 1, y0: stops[k], y1: stops[k + 1], x, z: zc, dir, side: left ? "left" : "right", hatch: h, bay });
+        flights.push({ index: k + 1, y0: stops[k], y1: stops[k + 1], x, z: zc, dir, side: left ? "left" : "right", hatch: h, bay, leg: left ? 0 : 1, faceX: left ? 0 : W, inside: true });
         hatches.push(h);
       }
       // deck framing that would cross a hatch is left out (trimmed); main members crossing it are reported as clashes
@@ -2629,6 +2667,17 @@ var Engine = (() => {
         if (hit) { members.splice(q, 1); h.trimmed = (h.trimmed || 0) + 1; }
       }
     }
+    // outside, alternating: each flight runs up the outside of a face beside a corner leg, the next one on the opposite face
+    // (as at Chakan: legs at (0, -W) and (W, 0)); the climber steps on and off the deck through a gap in the railing
+    const railGaps = [];
+    if (ladderPos === "outsideAlternate") {
+      const stops = [0, ...decks];
+      for (let k = 0; k < stops.length - 1; k++) {
+        const left = k % 2 === 0, x = left ? -0.30 : W + 0.30, z = left ? -W + 0.45 : -0.45;
+        flights.push({ index: k + 1, y0: stops[k], y1: stops[k + 1], x, z, dir: left ? -1 : 1, side: left ? "left face, back corner" : "right face, front corner", hatch: null, bay: null, leg: left ? 3 : 1, faceX: left ? 0 : W, inside: false });
+        for (const y of [stops[k], stops[k + 1]]) if (y > 0) railGaps.push({ y, face: left ? 3 : 1, z0: z - 0.4, z1: z + 0.4 });
+      }
+    }
     const supports = new Map();
     const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
@@ -2636,7 +2685,7 @@ var Engine = (() => {
     // orphan check
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
-    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckMiss, ladderPos, flights, hatches };
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckMiss, ladderPos, flights, hatches, railGaps };
   }
 
   /** Access geometry checks: steel in each ladder flight's path, headroom above every deck, ground-entry opening. */
@@ -2653,7 +2702,7 @@ var Engine = (() => {
         const hit = pts(m).find(([x, y, z]) => x > box.x0 && x < box.x1 && z > box.z0 && z < box.z1 && y > box.y0 && y < box.y1);
         if (hit) out.clashes.push({ flight: fl.index, member: m.id, group: m.group, section: m.secKey, at: hit.map((v) => +v.toFixed(2)) });
       }
-      if (fl.bay < 1.0) out.clashes.push({ flight: fl.index, member: null, group: "bay", section: null, at: null, note: `Corner bay ${fl.bay.toFixed(2)} m wide; a caged ladder needs about 1.0 m` });
+      if (fl.inside && fl.bay < 1.0) out.clashes.push({ flight: fl.index, member: null, group: "bay", section: null, at: null, note: `Corner bay ${fl.bay.toFixed(2)} m wide; a caged ladder needs about 1.0 m` });
     }
     // 2. headroom above every deck: lowest member above the walking area (face-plane members excluded)
     for (const y of tw.decks) {
@@ -2714,9 +2763,12 @@ var Engine = (() => {
       const pd = Math.max(pz * ka * T.towerKd, 0.7 * pz);           // IS 875-3:2015 cl 7.2: pd = Kd Ka Kc pz, not less than 0.7 pz
       const sub = Dmax * vHourly < 6;                                 // Table 34 flow regime (D x hourly mean speed)
       const ph = Math.min(Math.max(phi, 0.05), 0.5);
-      const cfFace = interp(ph, TABLE34_PHI, sub ? TABLE34.subFace : TABLE34.supFace);
-      const cfCorner = interp(ph, TABLE34_PHI, sub ? TABLE34.subCorner : TABLE34.supCorner);
-      zones.push({ panel: k, y0, y1, h, ym, Ae, enclosed, phi, vz, vHourly, pz, pd, regime: sub ? "sub-critical" : "super-critical", DVd: Dmax * vHourly, cfFace, cfCorner, faceForce: cfFace * Ae * pd, cornerForce: cfCorner * Ae * pd, phiOutside: phi > 0.5 });
+      // any flat-sided member in the face (square hollow sections, angles): Table 33 for square towers, wind onto a corner
+      // 1.2 x the face load (cl 7.4.3.5 (a), (b)); all circular: Table 34 (cl 7.4.3.5 (d))
+      const flat = face.some((m) => m.sec.type !== "pipe");
+      const cfFace = flat ? interp(Math.max(ph, 0.1), [0.1, 0.2, 0.3, 0.4, 0.5], [3.8, 3.3, 2.8, 2.3, 2.1]) : interp(ph, TABLE34_PHI, sub ? TABLE34.subFace : TABLE34.supFace);
+      const cfCorner = flat ? 1.2 * cfFace : interp(ph, TABLE34_PHI, sub ? TABLE34.subCorner : TABLE34.supCorner);
+      zones.push({ panel: k, y0, y1, h, ym, Ae, enclosed, phi, vz, vHourly, pz, pd, regime: flat ? "flat-sided (Table 33)" : sub ? "sub-critical" : "super-critical", DVd: Dmax * vHourly, cfFace, cfCorner, faceForce: cfFace * Ae * pd, cornerForce: cfCorner * Ae * pd, phiOutside: phi > 0.5 });
     }
     return zones;
   }
@@ -2743,13 +2795,13 @@ var Engine = (() => {
       if (l.imposed) LL.member.push({ member: sm.id, type: "UNI", vec: down, w: l.imposed / 1 });
     }
     const lpos = tw.ladderPos ?? towerLadderPosition(T);
-    const ladderOn = lpos === "outside" || lpos === "inside";
+    const ladderOn = lpos === "outside" || lpos === "inside" || lpos === "outsideAlternate";
     const lf = lpos === "outside" ? (T.ladderFace ?? 1) : -1;
     const lw = input.allowances?.ladderUnitWeight ?? 45;
     // outside: shared by the two legs of the ladder face; inside: each flight hangs off the leg at its corner bay
     const ladderLegs = [];   // {m, share}
     if (lpos === "outside") tw.members.filter((m) => m.group === "leg" && (m.legIndex === lf || m.legIndex === (lf + 1) % 4)).forEach((m) => ladderLegs.push({ m, share: 0.5 }));
-    if (lpos === "inside") for (const fl of tw.flights) tw.members.filter((m) => m.group === "leg" && m.legIndex === (fl.side === "left" ? 0 : 1)).forEach((m) => { const y0 = tw.nodes.get(m.i)[1], y1 = tw.nodes.get(m.j)[1]; if (Math.min(y0, y1) >= fl.y0 - 1e-6 && Math.max(y0, y1) <= fl.y1 + 1e-6) ladderLegs.push({ m, share: 1 }); });
+    if (lpos === "inside" || lpos === "outsideAlternate") for (const fl of tw.flights) tw.members.filter((m) => m.group === "leg" && m.legIndex === fl.leg).forEach((m) => { const y0 = tw.nodes.get(m.i)[1], y1 = tw.nodes.get(m.j)[1]; if (Math.min(y0, y1) >= fl.y0 - 1e-6 && Math.max(y0, y1) <= fl.y1 + 1e-6) ladderLegs.push({ m, share: 1 }); });
     for (const { m, share } of ladderLegs) DL.member.push({ member: m.id, type: "UNI", vec: down, w: lw * share });
     cases.push(DL, LL);
     const TH = { id: "T", member: [], nodal: [] };
@@ -2795,38 +2847,70 @@ var Engine = (() => {
     return { slr, fcc, lam, phi, chi, fcd: Math.min(chi * fy / gm0, fy / gm0) };
   }
   function twClassPipe(s, fy) { const e2 = 250 / (fy * 0.0980665), Dt = s.D / s.t; return Dt <= 42 * e2 ? "plastic" : Dt <= 52 * e2 ? "compact" : Dt <= 146 * e2 ? "semi-compact" : "slender"; }
+  /** IS 800:2007 Table 2 class of a tower section (fy in kg/cm2). */
+  function twClass(s, fy) {
+    const e = Math.sqrt(250 / (fy * 0.0980665));
+    if (s.type === "pipe") return twClassPipe(s, fy);
+    if (s.type === "shs") { const bt = (s.D - 3 * s.t) / s.t; return bt <= 29.3 * e ? "plastic" : bt <= 33.5 * e ? "compact" : bt <= 42 * e ? "semi-compact" : "slender"; }
+    if (s.type === "angle" || s.type === "dangle") { const bt = s.b / s.t; return bt <= 15.7 * e ? "semi-compact" : "slender"; }   // Table 2: legs of angles in compression, semi-compact limit 15.7 eps
+    return "plastic";
+  }
+  /** Buckling of a tower member: pipes on the chosen curve, SHS curve b (cold formed, Table 10), angles by the equivalent
+   *  slenderness of cl 7.5.1.2 (single angle through one leg, 2 bolts, fixed gusset: k1 0.20, k2 0.35, k3 20, curve c as amended),
+   *  double angles and channels curve c (cl 7.5.2.1, Table 10). */
+  function twBuckleFor(s, KLcm, fy, E, T, gm0 = 1.1) {
+    if (s.type === "angle") {
+      const eps = Math.sqrt(250 / (fy * 0.0980665)), den = eps * Math.PI * Math.sqrt(E / (250 * 10.19716));
+      const lvv = (KLcm / s.rvv) / den, lphi = ((2 * s.b) / (2 * s.t)) / den;
+      const lam = Math.sqrt(0.20 + 0.35 * lvv * lvv + 20 * lphi * lphi);
+      const phi = 0.5 * (1 + 0.49 * (lam - 0.2) + lam * lam), chi = Math.min(1, 1 / (phi + Math.sqrt(Math.max(phi * phi - lam * lam, 0))));
+      return { slr: KLcm / s.rvv, lam, phi, chi, fcd: chi * fy / gm0, method: "cl 7.5.1.2" };
+    }
+    const cls = s.type === "pipe" ? T.bucklingClass : s.type === "shs" ? "b" : "c";
+    return twBuckle(s.r, KLcm, fy, E, cls, gm0);
+  }
+  function twFyFor(s, T) { return s.type === "pipe" || s.type === "shs" ? T.fy : (T.fyRolled ?? 2549); }
+  // biaxial factor on the resultant moment of non-circular sections: sqrt(2) on elastic stress (WS), 1.12 on the
+  // linear interaction (LS) for square sections at 45 degrees; angles use sqrt(2) in both
+  function twMfac(s, LS) { return s.type === "pipe" ? 1 : s.type === "shs" ? (LS ? 1.12 : Math.SQRT2) : s.type === "channel" ? 1 : Math.SQRT2; }
+  function twNetArea(s) { const d0 = 1.8; return s.type === "angle" ? s.A - d0 * s.t / 10 : s.type === "dangle" ? s.A - 2 * d0 * s.t / 10 : s.A; }   // one 18 mm hole per angle (M16), cm2
   /** f: {P (+tension), M (resultant, kg cm), V (kg)} */
   function memberCheckWS(s, f3, o) {
     const { fy, E, KL, cls, inc = 1, Cm = 1 } = o;
-    const pipe = s.type === "pipe"; const klass = pipe ? twClassPipe(s, fy) : "plastic";
-    const b = o.b || twBuckle(s.r, KL, fy, E, pipe ? cls : "c", 1.1);
+    const klass = twClass(s, fy);
+    const b = o.b || twBuckle(s.r, KL, fy, E, s.type === "pipe" ? cls : "c", 1.1);
     const fab = (klass === "plastic" || klass === "compact" ? 0.66 : 0.6) * fy * inc;
-    const fb = Math.abs(f3.M) / s.Ze, Av = s.Av ?? s.A / 2, tau = Math.abs(f3.V) / Av, shear = tau / (0.4 * fy * inc);
+    const fb = twMfac(s, false) * Math.abs(f3.M) / s.Ze, Av = s.Av ?? s.A / 2, tau = Math.abs(f3.V) / Av, shear = tau / (0.4 * fy * inc);
     const out = { klass, KLr: b.slr, lam: b.lam, chi: b.chi, fcd: b.fcd, fb, fab, shear };
     if (f3.P < 0) {
       const fc = -f3.P / s.A, fac = 0.6 * b.fcd * inc, n = fc / fac, K = Math.min(1 + (b.lam - 0.2) * n, 1 + 0.8 * n);
       out.fc = fc; out.fac = fac; out.stability = fc / fac + K * Cm * fb / fab; out.strength = fc / (0.6 * fy * inc) + fb / fab;
       out.ratio = Math.max(out.stability, out.strength, shear); out.clause = out.ratio === out.stability ? "11.5.2(a)" : out.ratio === out.strength ? "11.5.2(b)" : "11.4.2";
     } else {
-      const ft = f3.P / s.A, fat = 0.6 * fy * inc; out.ft = ft; out.fat = fat; out.tension = ft / fat + fb / fab;
+      const ft = f3.P / twNetArea(s), fat = 0.6 * fy * inc; out.ft = ft; out.fat = fat; out.tension = ft / fat + fb / fab;
       out.ratio = Math.max(out.tension, shear); out.clause = out.ratio === out.tension ? "11.5.3" : "11.4.2";
     }
+    if (klass === "slender") { out.ratio = Math.max(out.ratio, 1.0001); out.clause = "Table 2 (slender)"; }
     return out;
   }
   function memberCheckLS(s, f3, o) {
     const { fy, E, KL, cls, Cm = 1, gm0 = 1.1 } = o;
-    const pipe = s.type === "pipe"; const klass = pipe ? twClassPipe(s, fy) : "plastic";
+    const pipe = s.type === "pipe", hollow = pipe || s.type === "shs", klass = twClass(s, fy);
     const b = o.b || twBuckle(s.r, KL, fy, E, pipe ? cls : "c", gm0);
-    const Md = pipe ? Math.min((klass === "plastic" || klass === "compact" ? 1 : s.Ze / s.Zp) * s.Zp * fy / gm0, 1.2 * s.Ze * fy / gm0) : s.Ze * fy / gm0;
-    const Av = s.Av ?? s.A / 2, Vd = Av * fy / (Math.sqrt(3) * gm0), Nd = s.A * fy / gm0, n = Math.abs(f3.P) / Nd;
+    const Md = hollow ? Math.min((klass === "plastic" || klass === "compact" ? 1 : s.Ze / s.Zp) * s.Zp * fy / gm0, 1.2 * s.Ze * fy / gm0) : s.Ze * fy / gm0;
+    const fu = 410 * 10.19716;
+    const Av = s.Av ?? s.A / 2, Vd = Av * fy / (Math.sqrt(3) * gm0);
+    const Nd = s.type === "angle" || s.type === "dangle" ? Math.min(s.A * fy / gm0, 0.7 * twNetArea(s) * fu / 1.25) : s.A * fy / gm0;   // cl 6.2, 6.3.3 (alpha 0.7, two bolts)
+    const n = Math.abs(f3.P) / Nd;
+    const M = twMfac(s, true) * Math.abs(f3.M);
     const Mnd = pipe ? Math.min(1.04 * Md * (1 - Math.min(n, 1) ** 1.7), Md) : Md * Math.max(0, 1 - n);
-    const M = Math.abs(f3.M);
     const out = { klass, KLr: b.slr, lam: b.lam, chi: b.chi, fcd: b.fcd, Md, Vd, Nd, Mnd, shear: Math.abs(f3.V) / Vd };
     out.section = pipe ? (Mnd > 0 ? (M / Mnd) ** 2 : 99) : n + M / Md;
     if (f3.P < 0) { const Pd = s.A * b.fcd, ny = -f3.P / Pd, K = Math.min(1 + (b.lam - 0.2) * ny, 1 + 0.8 * ny); out.Pd = Pd; out.buckling = ny + K * Cm * M / Md; }
     else out.buckling = 0;
     out.ratio = Math.max(out.section, out.buckling, out.shear);
-    out.clause = out.ratio === out.buckling ? "9.3.2.2" : out.ratio === out.section ? "9.3.1.1" : "8.4";
+    out.clause = out.ratio === out.buckling ? (s.type === "angle" ? "7.5.1.2 / 9.3.2.2" : "9.3.2.2") : out.ratio === out.section ? "9.3.1.1" : "8.4";
+    if (klass === "slender") { out.ratio = Math.max(out.ratio, 1.0001); out.clause = "Table 2 (slender)"; }
     return out;
   }
   function towerCombinations(windIds, eqIds = []) {
@@ -2951,17 +3035,22 @@ var Engine = (() => {
       const KL = KLm * 100;
       let ws = null, ls = null, compDLLL = false;
       const nEnv = { wsT: 0, wsC: 0, lsT: 0, lsC: 0, lsV: 0, lsTcombo: null, lsCcombo: null };
-      const bk = twBuckle(m.sec.r, KL, fy, E, m.sec.type === "pipe" ? T.bucklingClass : "c", 1.1);
+      const fyM = twFyFor(m.sec, T);
+      const bk = twBuckleFor(m.sec, KL, fyM, E, T, 1.1);
       for (let k = 0; k <= NS; k++) {
         const x = L * k / NS; const s0 = st(m.id, x);
         const comb = (f3) => { const r = [0, 0, 0, 0, 0, 0]; for (const [kk, v] of Object.entries(f3)) { const a = s0[kk]; if (a) for (let d = 0; d < 6; d++) r[d] += v * a[d]; } return r; };
         const forces = (r) => ({ P: r[0], M: Math.hypot(r[4], r[5]) * 100, V: Math.hypot(r[1], r[2]) });
         const g = comb({ DL: 1, LL: 1 }); if (g[0] < -1e-6) compDLLL = true;
-        for (const cb of combos.ws) { const f3 = forces(comb(cb.f)); const inc = cb.hasLL ? T.windIncrease : 1; const r = memberCheckWS(m.sec, f3, { fy, E, KL, cls: T.bucklingClass, inc, b: bk }); if (!ws || r.ratio > ws.ratio) ws = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; nEnv.wsT = Math.max(nEnv.wsT, f3.P); nEnv.wsC = Math.min(nEnv.wsC, f3.P); }
-        for (const cb of combos.ls) { const f3 = forces(comb(cb.f)); const r = memberCheckLS(m.sec, f3, { fy, E, KL, cls: T.bucklingClass, b: bk }); if (!ls || r.ratio > ls.ratio) ls = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; if (f3.P > nEnv.lsT) { nEnv.lsT = f3.P; nEnv.lsTcombo = cb.name; } if (f3.P < nEnv.lsC) { nEnv.lsC = f3.P; nEnv.lsCcombo = cb.name; } nEnv.lsV = Math.max(nEnv.lsV, f3.V); }
+        for (const cb of combos.ws) { const f3 = forces(comb(cb.f)); const inc = cb.hasLL ? T.windIncrease : 1; const r = memberCheckWS(m.sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, inc, b: bk }); if (!ws || r.ratio > ws.ratio) ws = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; nEnv.wsT = Math.max(nEnv.wsT, f3.P); nEnv.wsC = Math.min(nEnv.wsC, f3.P); }
+        for (const cb of combos.ls) { const f3 = forces(comb(cb.f)); const r = memberCheckLS(m.sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, b: bk }); if (!ls || r.ratio > ls.ratio) ls = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; if (f3.P > nEnv.lsT) { nEnv.lsT = f3.P; nEnv.lsTcombo = cb.name; } if (f3.P < nEnv.lsC) { nEnv.lsC = f3.P; nEnv.lsCcombo = cb.name; } nEnv.lsV = Math.max(nEnv.lsV, f3.V); }
       }
       const KLr = KL / m.sec.r;
-      const slLimit = m.group === "strut" || compDLLL ? 180 : 250;   // IS 800 Table 3 (i) / (iii)
+      // IS 800 Table 3: 180 for members in compression under dead and imposed load (i); 250 where the compression comes only
+      // from wind or earthquake (iii). "windOnly" treats bracing as (iii) when its gravity compression is under 10 % of its worst compression.
+      const gravC = (() => { const s0 = st(m.id, L / 2); return Math.max(0, -((s0.DL?.[0] ?? 0) + (s0.LL?.[0] ?? 0))); })();
+      const windOnlyBr = T.bracingSlenderness === "windOnly" && m.group === "bracing" && gravC < 0.1 * Math.max(-nEnv.wsC, -nEnv.lsC / 1.5, 1);
+      const slLimit = m.group === "strut" || (compDLLL && !windOnlyBr) ? 180 : 250;   // IS 800 Table 3 (i) / (iii)
       memberRows.push({ id: m.id, group: m.group, section: m.secKey, L, KL: KLm, KLr, slLimit, slOk: KLr <= slLimit, compDLLL, ws, ls, design: LS ? ls : ws, nEnv, level: m.level, entry: !!m.entry });
     }
     // strut axial forces per tie level and LS combination (for the tie collar), angle of each strut round the stack (deg, from +x towards -z)
@@ -3004,7 +3093,7 @@ var Engine = (() => {
     const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
     return {
       config: T, method: LS ? "LS" : "WS", nodes: tw.nodes.size, members: tw.members.length, dof: fa.dofCount, ms: Date.now() - t0,
-      geometry: { W: tw.W, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos },
+      geometry: { W: tw.W, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos, railGaps: tw.railGaps },
       access: towerAccessChecks(tw),
       model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack" })) },
       zones, gratingArea: shares.reduce((s, x) => s + x.area, 0),
@@ -3073,8 +3162,9 @@ var Engine = (() => {
       const tsUpl = Tb > 0 ? Math.sqrt(4 * Tb * e * gm0 / (beff * fyp)) : 0;       // plastic plate strip (cl 8.2.1.2 Zp = b t^2 / 4)
       const tReq = Math.max(tsComp, tsUpl, tw0) * 10;                               // mm, not less than the leg wall (cl 7.4.3.1)
       // pipe-to-plate fillet weld all round (cl 10.5.7.1.1, shop weld gamma_mw 1.25)
-      const sw = P.weld / 10, Lw = Math.PI * Dp, thr = 0.7 * sw, fwd = P.fuMpa * MPA / Math.sqrt(3) / 1.25;
-      const fw = Math.hypot((Math.max(Pu, Tu) / (Lw * thr)) + Mu / (Math.PI * Dp * Dp / 4 * thr), Vu / (Lw * thr));
+      const sq = legSec.type === "shs", sw = P.weld / 10, Lw = sq ? 4 * Dp : Math.PI * Dp, thr = 0.7 * sw, fwd = P.fuMpa * MPA / Math.sqrt(3) / 1.25;
+      const Zw = sq ? 4 / 3 * Dp * Dp * thr : Math.PI * Dp * Dp / 4 * thr;      // weld all round a square or a round leg
+      const fw = Math.hypot((Math.max(Pu, Tu) / (Lw * thr)) + Mu / Zw, Vu / (Lw * thr));
       const ratio = Math.max(w / bearAll, tReq / P.t, fw / fwd);
       if (!worst || ratio > worst.ratio) worst = { ratio, combo: r.name, leg: L, Pu, Tu, Mu: Mu / 100, Vu, w, bearAll, tsComp: tsComp * 10, tsUpl: tsUpl * 10, tReq, Tb, e: e * 10, beff: beff * 10, fw, fwd, a: a * 10 };
     });
@@ -3092,9 +3182,11 @@ var Engine = (() => {
       const Nt = crit.nEnv.lsT, Nc = -crit.nEnv.lsC, Nmax = Math.max(Nt, Nc);
       const d = c.d / 10, d0 = d + (c.d <= 14 ? 0.1 : c.d <= 24 ? 0.2 : 0.3), Asb = Math.PI * d * d / 4, Anb = 0.78 * Asb, t = c.t / 10;
       const fub = (BOLT_FUB_MPA[c.grade] ?? 400) * MPA;
-      const Vdsb = fub / Math.sqrt(3) * Anb / gmb;                                 // cl 10.3.3, threads in the shear plane
+      const dbl = crit && towerSection(crit.section).type === "dangle";               // double angles either side of the gusset: two shear planes
+      const Vdsb = (dbl ? 2 : 1) * fub / Math.sqrt(3) * Anb / gmb;                 // cl 10.3.3, threads in the shear plane
       const kb = Math.min(1.5 * d0 / (3 * d0), 2.5 * d0 / (3 * d0) - 0.25, fub / fug, 1);   // e = 1.5 d0, p = 2.5 d0 (minimum pitch / edge, cl 10.2)
-      const Vdpb = 2.5 * kb * d * t * fug / gmb;                                   // cl 10.3.4
+      const tb = dbl ? Math.min(t, 2 * towerSection(crit.section).t / 10) : t;
+      const Vdpb = 2.5 * kb * d * tb * fug / gmb;                                  // cl 10.3.4 (bearing on the thinner of gusset and the two angle legs)
       const perBolt = Math.min(Vdsb, Vdpb), bolts = Nmax / c.n;
       const lg = (c.n - 1) * 2.5 * d0, bw = Math.max(3 * d0, 2 * lg * Math.tan(Math.PI / 6) + 2 * d0);   // Whitmore width (cm)
       const Tdg = Math.min(bw * t * fyg / gm0, 0.9 * (bw - d0) * t * fug / gm1);   // cl 6.2, 6.3.1
@@ -3244,20 +3336,22 @@ var Engine = (() => {
   function legBoltCheck(input, T, reacRows, LS) {
     const b = T.legBolts; const grade = String(b.grade);
     const fub = (BOLT_FUB_MPA[grade] ?? 400) * KGCM2_PER_MPA, fyb = (BOLT_FYB_MPA[grade] ?? 240) * KGCM2_PER_MPA;
-    const d = b.dia / 10, Asb = Math.PI * d * d / 4, An = 0.78 * Asb;             // An: tensile stress area (cl 10.3.2 note)
+    const CA = input.materials?.foundationBoltCA ?? 0, dEff = Math.max(0.1, (b.dia - 2.2 * CA) / 10);   // corroded, as for the stack anchors
+    const d = b.dia / 10, Asb = Math.PI * dEff * dEff / 4, An = 0.78 * Math.PI * d * d / 4 * (dEff * dEff) / (d * d);   // An: tensile stress area (cl 10.3.2 note) on the corroded diameter
+    const fWS = LS ? 1 : 1.5;   // working stress: Veda convention of 1.5 on the bolt pull, as for the stack anchor bolts
     const Tnb = Math.min(0.9 * fub * An, fyb * Asb * 1.25 / 1.1);                 // cl 10.3.5
     const Vnsb = fub / Math.sqrt(3) * An;                                          // cl 10.3.3, threads in the shear plane
     let worst = null;
     for (const r of reacRows) r.legs.forEach((x, L) => {
       const uplift = Math.max(0, -x[1]); const Mres = Math.hypot(x[3], x[5]);
-      const Tb = uplift / b.count + (b.pcd > 0 ? 4 * Mres / (b.count * b.pcd) : 0);
+      const Tb = fWS * (uplift / b.count + (b.pcd > 0 ? 4 * Mres / (b.count * b.pcd) : 0));
       const Vb = Math.hypot(x[0], x[2]) / b.count;
       let ratio, detail;
       if (LS) { const Tdb = Tnb / 1.25, Vdsb = Vnsb / 1.25; ratio = (Vb / Vdsb) ** 2 + (Tb / Tdb) ** 2; detail = { Tdb, Vdsb, clause: "10.3.6" }; }
       else { const inc = 1.25 * 0 + 1; const fatb = 0.6 * Tnb / Asb * inc, fasb = 0.6 * Vnsb / Asb * inc; const ftb = Tb / Asb, fsb = Vb / Asb; ratio = (fsb / fasb) ** 2 + (ftb / fatb) ** 2; detail = { fatb, fasb, ftb, fsb, clause: "11.6.2.5" }; }
       if (!worst || ratio > worst.ratio) worst = { ratio, combo: r.id, name: r.name, leg: L, uplift, Tb, Vb, ...detail };
     });
-    return { count: b.count, dia: b.dia, grade, pcd: b.pcd, Asb, An, Tnb, Vnsb, worst };
+    return { count: b.count, dia: b.dia, grade, pcd: b.pcd, Asb, An, Tnb, Vnsb, worst, corrosion: CA, wsFactor: fWS };
   }
 
   var defaultInput = {
@@ -3442,6 +3536,8 @@ var Engine = (() => {
       const acc = tw.access, lp = tw.geometry.ladderPos;
       if (lp === "outside") out.push(f("info", "tower-ladder", "Cat ladder on the tower, outside", `The ladder runs outside the tower face from ground to the top platform (EL ${round2(tw.geometry.top, 2)} m). Its weight and wind act on the two legs of that face; the stack ladder inputs on the Geometry tab are not used.`, "Supporting structure"));
       if (lp === "inside" && acc) out.push(f("info", "tower-ladder", "Cat ladders inside the tower, switching sides at each deck", acc.flights.map((fl) => `Flight ${fl.index}: ${round2(fl.y0, 2)} to ${round2(fl.y1, 2)} m, ${fl.side} front bay, hatch ${round2(fl.hatch.x1 - fl.hatch.x0, 2)} x ${round2(fl.hatch.z1 - fl.hatch.z0, 2)} m with guard rail and self-closing gate${fl.hatch.trimmed ? `, ${fl.hatch.trimmed} deck beam(s) trimmed round it` : ""}`).join("; ") + ". Each flight's weight and wind act on the leg at its corner bay.", "Supporting structure"));
+      if (lp === "outsideAlternate" && acc) out.push(f("info", "tower-ladder", "Cat ladders outside the tower, alternating faces", acc.flights.map((fl) => `Flight ${fl.index}: ${round2(fl.y0, 2)} to ${round2(fl.y1, 2)} m on the ${fl.side}`).join("; ") + ". The climber steps on and off each deck through a gap in the railing; each flight's weight and wind act on the leg beside it.", "Supporting structure"));
+      if (lp === "inside" && tw.config.baseWidth / 2 - tw.config.tieHalfSize < 1.0) out.push(f("error", "tower-ladder-fit", "No room for a caged ladder inside the tower", `Only ${round2(tw.config.baseWidth / 2 - tw.config.tieHalfSize, 2)} m between the legs and the tie frame; a caged ladder needs about 1.0 m. Choose "Outside, alternating faces" for the ladder (Tower tab) or widen the tower.`, "Supporting structure"));
       if (acc && acc.decks) out.push(f("info", "tower-decks", "Platforms are tower decks", `Grating on tower beams at EL ${acc.decks.map((d) => round2(d, 2)).join(", ")} m, railing on the tower faces. Deck dead load ${tw.config.gratingDead} kg/m2, live load ${tw.config.gratingLive} kg/m2; the stack carries no platform load.`, "Supporting structure"));
       if (acc && acc.deckMiss.length) out.push(f("error", "tower-deck-level", "Platform not on a tower level", `Platform(s) at ${acc.deckMiss.join(", ")} m do not match a tower horizontal level, so no deck is built there. A platform must sit on the tower beams: move it to a tower level or add a level (Tower tab).`, "Platforms"));
       if (acc) for (const h of acc.headroom.filter((x) => !x.ok)) out.push(f("error", "tower-headroom", `Low headroom above the deck at ${round2(h.deck, 2)} m`, `${round2(h.clear, 2)} m clear to ${h.group} member ${h.member}; ${tw.config.headroomMin} m required. Move the deck or the member above it.`, "Supporting structure", "Assumption: plant-access headroom"));
@@ -4224,7 +4320,7 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "3.0.0";
+  var ENGINE_VERSION = "3.1.0";
   var ENGINE_DATE = "2026-11-04";
   var ENGINE_CHANGELOG = [
     { version: "2.3.0", change: "Load combinations now follow IS 6533-2 cl 6.5 (a) to (d), each tagged with its clause: DL + WL and DL + EQ without imposed load added (C10, C11, C12); C5 removed (a wind stress increase that cl 7.10 does not allow); C6 0.9 DL + 1.5 WL kept but off, as it has no IS 6533 basis. Foundation is designed for every foundation combination, the way STAAD support reactions feed a foundation design: anchor bolts, chair, concrete and RC pad are checked per combination and the governing one reported, with new per-combination tables. Combinations without imposed load use the minimum (corroded) dead weight. Overturning and sliding now use IS 456 cl 20.1 / 20.2 (only dead load restoring, FOS 1.4/0.9 = 1.56) instead of an un-cited 1.5 that counted the imposed load as restoring. Old design files are upgraded on opening, with a note." },
@@ -4395,8 +4491,8 @@ var Engine = (() => {
       const run2 = r.tower.geometry.top;
       items.push({ item: "Cat ladder on tower", description: `Outside the tower face, EL 0 to ${run2} m (top platform), with safety cage`, material: "Fabricated steel", qty: Math.round(run2 * 10) / 10, unit: "m", unitMass: r.input.allowances.ladderUnitWeight, totalMass: run2 * r.input.allowances.ladderUnitWeight });
     }
-    if (r.tower && r.tower.geometry.ladderPos === "inside") {
-      for (const fl of r.tower.geometry.flights) { const run2 = fl.y1 - fl.y0 + 1.1; items.push({ item: `Cat ladder flight ${fl.index}`, description: `Inside the tower, ${fl.side} front bay, EL ${fl.y0} to ${fl.y1} m, stiles 1.1 m above the deck, safety cage`, material: "Fabricated steel", qty: Math.round(run2 * 10) / 10, unit: "m", unitMass: r.input.allowances.ladderUnitWeight, totalMass: run2 * r.input.allowances.ladderUnitWeight }); }
+    if (r.tower && (r.tower.geometry.ladderPos === "inside" || r.tower.geometry.ladderPos === "outsideAlternate")) {
+      for (const fl of r.tower.geometry.flights) { const run2 = fl.y1 - fl.y0 + 1.1; items.push({ item: `Cat ladder flight ${fl.index}`, description: `${fl.inside ? `Inside the tower, ${fl.side} front bay` : `Outside the tower, ${fl.side}`}, EL ${fl.y0} to ${fl.y1} m, stiles 1.1 m above the deck, safety cage`, material: "Fabricated steel", qty: Math.round(run2 * 10) / 10, unit: "m", unitMass: r.input.allowances.ladderUnitWeight, totalMass: run2 * r.input.allowances.ladderUnitWeight }); }
       const T2 = r.tower.config, nh = r.tower.geometry.hatches.length;
       if (nh) items.push({ item: "Hatch guard rail and self-closing gate", description: `${nh} hatch(es), ${T2.hatchDepth} x ${T2.hatchWidth} m opening, rails on two sides plus gate`, material: "Fabricated steel", qty: nh, unit: "set", unitMass: T2.railingWeight * (2 * T2.hatchDepth + T2.hatchWidth), totalMass: nh * T2.railingWeight * (2 * T2.hatchDepth + T2.hatchWidth) });
     }
