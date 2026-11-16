@@ -5386,9 +5386,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.3.0";
+  var ENGINE_VERSION = "4.4.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.4.0", change: "Tower optimiser upgraded. Each member group now keeps its present shape (IS 1239 tube, SHS to IS 4923, single angle, double angle) and is sized within that shape; sizing everything as tubes remains an option. Bracing zones by height and the tie struts are now sized as their own groups. The prediction uses the same strength and buckling basis as the solve, and a group still failing after a solve is stepped up one size so the loop cannot stall. The result lists every group with its present and suggested section and names any check that newly fails. Channels are not resized: the section list holds one channel size." },
     { version: "4.3.0", change: "Guy system optimiser for guyed stacks. Tries the present layout and one, two and three sets (top set 3 m below the outlet, IS 6533-2 cl 10.11.1; anchors at the present slope), each at the present erection tension percentage and at 30 % (cl 11.6 ceiling), and finds by bisection the smallest stocked rope (8 to 40 mm) that passes the rope checks and the deflection limit without making any other passing check fail. Every trial is a full solve. Suggests the lightest total rope (fewer anchors within 5 %); never applies on its own." },
     { version: "4.2.0", change: "Base chair and anchor bolt optimisers now work for tower-supported and guyed stacks. The base forces come from one full solve of the stack with its tower or guys and do not depend on the chair plates or bolts, so each trial re-runs the base design only; the suggestion is confirmed by a second full solve with the base parts weight updated. A pinned stack base is flagged, since it leaves the base with no moment. Guyed stack: the vertical pull of the guys is now added to the compression on the base chair and concrete (not counted against uplift). Self-supported optimisers unchanged." },
     { version: "4.1.0", change: "Shell thickness optimiser now works for tower-supported and guyed stacks. Every trial is a full solve of the stack with its tower or guys. Zones failing shell stability are thickened; a zone is thinned (lowest plate first, then bisection) only while every stability ratio stays within the target, no passing check starts to fail, no failing check (tower members, guy ropes, deflection, fatigue, tie collars) gets worse by more than 1 %, and strakes do not newly become necessary. Plate is not added to cure a deflection governed by the tower or the guys. Self-supported optimiser unchanged." },
@@ -8835,68 +8836,87 @@ ${fmt(e.pos.y)}\r
     const best = passing.length ? passing.reduce((m, r) => (r.weightKg < m.weightKg ? r : m)) : null;
     return { method: isLimitState(input) ? "LS" : "WS", margin, minSize, rows, best, note: best ? "Lightest stocked anchor bolt size whose bolt tension, shear, interaction and concrete bearing are all within " + Math.round(margin * 100) + " % of the " + (isLimitState(input) ? "design strength" : "allowable") + ", with base plate, top plate and gussets re-sized for it. Smallest size tried: M" + minSize + " (a practical floor, an assumption, not a code clause)." : "No stocked bolt size passed at this margin; check the PCD, bolt grade or loads." };
   }
-  /** Structurally supported: lightest IS 1239 tube for each tower member group so that every member is at or below the target
-   *  ratio and within its slenderness limit. Sections are re-checked on the member forces of the last analysis, the frame is
-   *  solved again with the new sections (forces move as stiffness and self weight change), and this repeats until nothing changes. */
+  /** Structurally supported: lightest section for each tower member group so that every member is at or below the target ratio
+   *  and within its slenderness limit. By default each group keeps its present shape (IS 1239 tube, SHS, single angle, double
+   *  angle); options.family = "pipe" sizes everything as IS 1239 tubes. Groups: each leg zone, each bracing zone by height, the
+   *  entry diagonal, horizontals, top perimeter, deck and top grid, tie frame, tie struts. Sections are predicted on the member
+   *  forces of the last analysis with the same check the solve uses; the frame is solved again with the new sections (forces move
+   *  as stiffness and self weight change) and this repeats until nothing changes. A group that still fails after the solve is
+   *  stepped up one size, so the loop cannot stall. */
+  function towerFamily(key) { const k = String(key || ""); return /^SHS/.test(k) ? "SHS" : /^2ISA/.test(k) ? "2ISA" : /^ISA/.test(k) ? "ISA" : /^ISMC/.test(k) ? "ISMC" : /^\d+[LMH]$/.test(k) ? "pipe" : "other"; }
+  var TOWER_FAMILY_NAME = { pipe: "IS 1239 tube", SHS: "square hollow section (IS 4923)", ISA: "single angle", "2ISA": "double angle", ISMC: "channel", other: "section" };
   function optimiseTower(input, options = {}) {
     if (input?.support?.type !== "structural") throw new Error("Tower optimiser: the support type is not structurally supported.");
-    const target = options.target ?? 0.9, maxIter = options.maxIter ?? 6;
-    const minOD = options.minOD ?? 48.3;   // practical floor (assumption): 40 NB, so every member can take a bolted gusset
-    const pipes = towerSectionList().map((x) => x.key).filter((k) => /^\d+[LMH]$/.test(k)).map((k) => towerSection(k)).filter((sec) => sec.D >= minOD - 1e-6).sort((a, b) => a.massPerM - b.massPerM);
+    const target = options.target ?? 0.9, maxIter = options.maxIter ?? 8, mode = options.family ?? "same";
+    const minOD = options.minOD ?? 48.3;   // practical floor (assumption): 40 NB tube / 45 mm angle leg / 40 mm SHS, so every member can take a bolted gusset
+    const minLeg = options.minAngleLeg ?? 45;
+    const all = towerSectionList().map((x) => towerSection(x.key));
+    const famList = {};
+    for (const sec of all) { const fm = towerFamily(sec.key); if (fm === "pipe" && sec.D < minOD - 1e-6) continue; if ((fm === "ISA" || fm === "2ISA") && sec.D < minLeg - 1e-6) continue; (famList[fm] = famList[fm] || []).push(sec); }
+    for (const fm of Object.keys(famList)) famList[fm].sort((a, b) => a.massPerM - b.massPerM);
+    const listFor = (cur) => { const fm = mode === "pipe" ? "pipe" : towerFamily(cur); return famList[fm] && famList[fm].length ? famList[fm] : [towerSection(cur)]; };
     let inp = JSON.parse(JSON.stringify(input));
     inp.support.tower = { ...JSON.parse(JSON.stringify(defaultTower)), ...(inp.support.tower || {}) };
     const t0 = Date.now(), history = [];
     let r0 = solve(inp), first = r0, converged = false;
-    const keyOf = (T, row) => {
-      if (row.group === "leg") return null;   // leg zones handled separately
-      if (row.group === "bracing") return row.entry ? "entryBracingSection" : "bracingSection";
-      return { horizontal: "horizontalSection", topPerimeter: "topPerimeterSection", topGrid: "topGridSection", deckGrid: "topGridSection", tieFrame: "tieFrameSection" }[row.group] || null;
+    const midY = (tw, row) => { const m = tw.model.members.find((q) => q.id === row.id); const a = tw.model.nodes.find((n2) => n2.id === m.i), b = tw.model.nodes.find((n2) => n2.id === m.j); return (a.y + b.y) / 2; };
+    const keyOf = (tw, T, row) => {
+      if (row.group === "leg") { const y = midY(tw, row), zi = T.legSections.findIndex((z) => y <= z.toEl + 1e-9); return "leg#" + (zi < 0 ? T.legSections.length - 1 : zi); }
+      if (row.group === "bracing") { if (row.entry && T.entryBracingSection) return "entryBracingSection"; const bz = T.bracingSections || []; if (!bz.length) return "bracingSection"; const y = midY(tw, row), zi = bz.findIndex((z) => y <= z.toEl + 1e-9); return zi < 0 ? "bracingSection" : "brz#" + zi; }
+      return { horizontal: "horizontalSection", topPerimeter: "topPerimeterSection", topGrid: "topGridSection", deckGrid: "topGridSection", tieFrame: "tieFrameSection", strut: "strutSection" }[row.group] || null;
     };
+    const getSec = (T, k) => k.startsWith("leg#") ? T.legSections[+k.slice(4)].section : k.startsWith("brz#") ? T.bracingSections[+k.slice(4)].section : T[k];
+    const setSec = (T, k, v) => { if (k.startsWith("leg#")) T.legSections[+k.slice(4)].section = v; else if (k.startsWith("brz#")) T.bracingSections[+k.slice(4)].section = v; else T[k] = v; };
+    const labelOf = (T, k) => k.startsWith("leg#") ? `Legs to EL ${T.legSections[+k.slice(4)].toEl}` : k.startsWith("brz#") ? `Bracing to EL ${T.bracingSections[+k.slice(4)].toEl}` : ({ bracingSection: "Bracing", entryBracingSection: "Entry diagonal", horizontalSection: "Horizontals", topPerimeterSection: "Top perimeter", topGridSection: "Deck and top grid", tieFrameSection: "Tie frame", strutSection: "Tie struts" }[k] || k);
+    let groupKeys = [];
     for (let it = 0; it < maxIter; it++) {
-      const tw = r0.tower, T = { ...tw.config }, LS = tw.method === "LS", fy = T.fy, E = T.E;
+      const tw = r0.tower, T = { ...tw.config }, LS = tw.method === "LS", E = T.E;
       const groups = new Map();
-      for (const row of tw.memberRows) {
-        let k = keyOf(T, row);
-        if (row.group === "leg") { const lv = row.level; const y = (() => { const m = tw.model.members.find((q) => q.id === row.id); const a = tw.model.nodes.find((n2) => n2.id === m.i), b = tw.model.nodes.find((n2) => n2.id === m.j); return (a.y + b.y) / 2; })(); const zi = T.legSections.findIndex((z) => y <= z.toEl + 1e-9); k = "leg#" + (zi < 0 ? T.legSections.length - 1 : zi); }
-        if (!k) continue;
-        (groups.get(k) || groups.set(k, []).get(k)).push(row);
-      }
-      const pick = (rows) => {
-        for (const sec of pipes) {
-          let ok = true;
-          for (const row of rows) {
-            const KL = row.KL * 100; if (KL / sec.r > row.slLimit) { ok = false; break; }
-            const d = row.design, sets = [{ P: d.P, M: d.M, V: d.V }, { P: LS ? row.nEnv.lsC : row.nEnv.wsC, M: 0, V: 0 }, { P: LS ? row.nEnv.lsT : row.nEnv.wsT, M: 0, V: 0 }];
-            for (const f3 of sets) { const c = LS ? memberCheckLS(sec, f3, { fy, E, KL, cls: T.bucklingClass }) : memberCheckWS(sec, f3, { fy, E, KL, cls: T.bucklingClass }); if (c.ratio > target) { ok = false; break; } }
-            if (!ok) break;
-          }
-          if (ok) return sec.key;
+      for (const row of tw.memberRows) { const k = keyOf(tw, T, row); if (!k) continue; (groups.get(k) || groups.set(k, []).get(k)).push(row); }
+      groupKeys = [...groups.keys()];
+      const passes = (sec, rows) => {
+        const fyM = twFyFor(sec, T);
+        for (const row of rows) {
+          const KL = row.KL * 100; if (KL / sec.r > row.slLimit) return false;
+          const bk = twBuckleFor(sec, KL, fyM, E, T, 1.1);
+          const d = row.design, sets = [{ P: d.P, M: d.M, V: d.V }, { P: LS ? row.nEnv.lsC : row.nEnv.wsC, M: 0, V: 0 }, { P: LS ? row.nEnv.lsT : row.nEnv.wsT, M: 0, V: 0 }];
+          for (const f3 of sets) { const c = LS ? memberCheckLS(sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, b: bk }) : memberCheckWS(sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, b: bk }); if (c.ratio > target) return false; }
         }
-        return pipes[pipes.length - 1].key;
+        return true;
       };
       const next = JSON.parse(JSON.stringify(inp.support.tower)); let changed = false;
       for (const [k, rows] of groups) {
-        const sk = pick(rows);
-        if (k.startsWith("leg#")) { const zi = +k.slice(4); if (next.legSections[zi].section !== sk) { next.legSections[zi].section = sk; changed = true; } }
-        else if (next[k] !== sk) { next[k] = sk; changed = true; }
+        const cur = getSec(next, k), list = listFor(cur);
+        let idx = list.findIndex((sec) => passes(sec, rows)); if (idx < 0) idx = list.length - 1;
+        // the solve is the judge: a group still over the target, or over its slenderness limit, moves at least one size up
+        const failing = rows.some((row) => row.design.ratio > target + 1e-9 || !row.slOk), ci = list.findIndex((sec) => sec.key === cur);
+        if (failing && ci >= 0 && idx <= ci) idx = Math.min(ci + 1, list.length - 1);
+        const sk = list[idx].key;
+        if (sk !== cur) { setSec(next, k, sk); changed = true; }
       }
       history.push({ iteration: it + 1, steelKg: tw.steelKg, worst: (LS ? tw.worstLS?.ls : tw.worstWS?.ws)?.ratio, changed });
       if (!changed) { converged = true; break; }
       inp = { ...inp, support: { ...inp.support, tower: next } };
       r0 = solve(inp);
     }
-    const tw = r0.tower, LS = tw.method === "LS";
-    const keys = ["bracingSection", "entryBracingSection", "horizontalSection", "topPerimeterSection", "topGridSection", "tieFrameSection"];
+    const tw = r0.tower, LS = tw.method === "LS", Tn = inp.support.tower, T0 = { ...JSON.parse(JSON.stringify(defaultTower)), ...(input.support.tower || {}) };
+    const worstOf = (t) => (LS ? t.worstLS?.ls : t.worstWS?.ws)?.ratio;
+    const keys = ["bracingSection", "entryBracingSection", "horizontalSection", "topPerimeterSection", "topGridSection", "tieFrameSection", "strutSection"];
+    const changes = groupKeys.map((k) => { const now = getSec(T0, k), sug = getSec(Tn, k), list = listFor(now); return { key: k, group: labelOf(Tn, k), family: TOWER_FAMILY_NAME[mode === "pipe" ? "pipe" : towerFamily(now)], current: now, suggested: sug, atLargest: sug === list[list.length - 1].key && list.length > 1, fixed: list.length <= 1 }; });
+    const maxed = changes.filter((c) => c.atLargest).map((c) => `${c.group} (${c.suggested})`);
+    const okAll = (worstOf(tw) ?? 9) <= target + 1e-6 && tw.slenderFails.length === 0;
+    const st0 = first.summary.status, st1 = r0.summary.status;
+    const newlyFailing = ["joints", "details", "legPlates", "collars", "guides", "raft", "fatigue", "stability", "deflection", "base", "flange"].filter((k) => st1[k] === "CHECK" && st0[k] !== "CHECK");
     return {
-      proposal: { legSections: inp.support.tower.legSections, ...Object.fromEntries(keys.map((k) => [k, inp.support.tower[k]])) },
-      before: { steelKg: first.tower.steelKg, worst: (LS ? first.tower.worstLS?.ls : first.tower.worstWS?.ws)?.ratio, status: first.summary.status.overall },
-      after: { steelKg: tw.steelKg, worst: (LS ? tw.worstLS?.ls : tw.worstWS?.ws)?.ratio, slenderFails: tw.slenderFails.length, status: r0.summary.status.overall, joints: r0.towerDesign?.joints.status, raft: r0.towerDesign?.raft.status },
-      history, converged, ms: Date.now() - t0, target,
-      ok: ((LS ? tw.worstLS?.ls : tw.worstWS?.ws)?.ratio ?? 9) <= target + 1e-6 && tw.slenderFails.length === 0,
-      maxedOut: Object.entries({ ...Object.fromEntries(inp.support.tower.legSections.map((z, k) => ["leg zone " + (k + 1) + " (to EL " + z.toEl + ")", z.section])), ...Object.fromEntries(keys.map((k) => [k, inp.support.tower[k]])) }).filter(([, v]) => v === pipes[pipes.length - 1].key).map(([k]) => k),
-      note: (((LS ? tw.worstLS?.ls : tw.worstWS?.ws)?.ratio ?? 9) <= target + 1e-6
-        ? (converged ? "Converged" : `Stopped after ${maxIter} rounds`) + `: every tower member at or below ${target} of its IS 800 capacity and within its slenderness limit.`
-        : `No IS 1239 tube is strong enough for every member: the largest (${pipes[pipes.length - 1].key}) still leaves a ratio of ${(((LS ? tw.worstLS?.ls : tw.worstWS?.ws)?.ratio) ?? 0).toFixed(2)}. Widen the tower base, add levels to shorten the legs, or use a higher-strength tube (IS 1161 YSt 310) with certificates.`) + " Strut channels are not resized. Joints, base plates and the raft are re-checked with the new forces but not resized: read their status before applying."
+      proposal: { legSections: Tn.legSections, ...(Tn.bracingSections && Tn.bracingSections.length ? { bracingSections: Tn.bracingSections } : {}), ...Object.fromEntries(keys.map((k) => [k, Tn[k]])) },
+      changes, family: mode,
+      before: { steelKg: first.tower.steelKg, worst: worstOf(first.tower), status: first.summary.status.overall },
+      after: { steelKg: tw.steelKg, worst: worstOf(tw), slenderFails: tw.slenderFails.length, status: r0.summary.status.overall, joints: r0.towerDesign?.joints.status, raft: r0.towerDesign?.raft.status, details: r0.towerDesign?.details.status, newlyFailing },
+      history, converged, ms: Date.now() - t0, target, ok: okAll, maxedOut: maxed,
+      note: (okAll ? (converged ? "Converged" : `Stopped after ${maxIter} rounds`) + `: every tower member at or below ${target} of its IS 800 capacity and within its slenderness limit.`
+        : `Not every member passes: worst ratio ${(worstOf(tw) ?? 0).toFixed(2)}, ${tw.slenderFails.length} member(s) over the slenderness limit.` + (maxed.length ? ` Already at the largest ${mode === "pipe" ? "tube" : "section of its shape"}: ${maxed.join(", ")}.` : "") + " Widen the tower base, add levels to shorten the members, or change the shape of the failing group.") +
+        (mode === "pipe" ? " Every group sized as an IS 1239 tube." : " Each group keeps its present shape.") + (changes.some((c) => c.fixed) ? ` Not resized (only one size of that shape in the list): ${changes.filter((c) => c.fixed).map((c) => c.group + " " + c.current).join(", ")}.` : "") +
+        (newlyFailing.length ? ` With the new sections these checks now fail and need attention before applying: ${newlyFailing.join(", ")}.` : "") + " Joints, connection detailing, base plates and the raft are re-checked with the new sections and forces but not resized: read their status before applying."
     };
   }
   function compareStrakeOptions(input, options = {}) {

@@ -1121,20 +1121,22 @@
       N(b, 'Response reduction factor R (tower)', 'support.tower.responseReductionR', null, 0.5, { hint: 'IS 1893 (Part 1):2016 Table 9 / IS 800:2007 Table 23: 4 for an ordinary concentrically braced frame.' });
       N(b, 'Imposed load in seismic weight', 'support.tower.seismicLiveFraction', null, 0.05, { hint: 'IS 1893 (Part 1) Table 10: 0.25 up to 3 kN/m², 0.5 above.' });
       N(b, 'Modes', 'support.tower.seismicModes', 'nos', 1, { hint: 'SRSS of these modes plus the missing mass at zero period.' });
-      var runT = el('button', 'pill sg-run', 'Suggest tower sections (takes 10-60 s)');
+      var runT = el('button', 'pill sg-run', 'Suggest tower sections (takes 10-60 s)'); runT.id = 'run-tower-opt';
       runT.style.cssText = 'margin:6px 0;cursor:pointer;background:none;color:var(--blue-glow)';
       runT.onclick = function () {
         runT.textContent = 'Working\u2026';
-        setTimeout(function () { try { STATE.towerSuggestion = Engine.optimiseTower(STATE.input); } catch (err) { alert('Could not optimise: ' + err.message); } render(); }, 20);
+        setTimeout(function () { try { STATE.towerSuggestion = Engine.optimiseTower(STATE.input, { family: STATE.towerOptFamily || 'same' }); } catch (err) { alert('Could not optimise: ' + err.message); } render(); }, 20);
       };
+      b.appendChild(field('Optimiser: member shapes', null, select(STATE.towerOptFamily || 'same', [{ v: 'same', t: 'Keep each group\u2019s present shape (tube, SHS, angle, double angle)' }, { v: 'pipe', t: 'Size every group as an IS 1239 tube' }], function (v) { STATE.towerOptFamily = v; })));
       b.appendChild(runT);
+      b.appendChild(el('p', 'hint', 'Sizes each leg zone, each bracing zone, the entry diagonal, horizontals, top perimeter, deck grid, tie frame and tie struts to 90 % of the IS 800 capacity and the slenderness limit. The frame is solved again after every change.'));
       if (STATE.towerSuggestion) {
         var ts = STATE.towerSuggestion, pr = ts.proposal, box = el('div');
         box.style.cssText = 'border:1px solid var(--line);padding:8px;margin:4px 0 10px;font-size:12px';
         box.innerHTML = '<b>' + (ts.ok ? 'Suggested sections' : 'No passing set found') + '</b><br>' +
-          'Legs: ' + pr.legSections.map(function (z) { return z.section + ' to EL ' + z.toEl; }).join(', ') + '<br>' +
-          'Bracing ' + pr.bracingSection + ', entry diagonal ' + pr.entryBracingSection + ', horizontals ' + pr.horizontalSection + ', top perimeter ' + pr.topPerimeterSection + ', deck and top grid ' + pr.topGridSection + ', tie frame ' + pr.tieFrameSection + '<br>' +
-          'Tower steel ' + Math.round(ts.before.steelKg) + ' \u2192 ' + Math.round(ts.after.steelKg) + ' kg; worst ratio ' + ts.before.worst.toFixed(2) + ' \u2192 ' + ts.after.worst.toFixed(2) + '; joints ' + (ts.after.joints || '\u2014') + ', raft ' + (ts.after.raft || '\u2014') + '<br><span class="hint">' + ts.note + '</span>';
+          (ts.changes ? '<table style="width:100%;margin:4px 0"><thead><tr><th style="text-align:left">Group</th><th style="text-align:left">Now</th><th style="text-align:left">Suggested</th><th style="text-align:left">Shape</th></tr></thead><tbody>' + ts.changes.map(function (c) { return '<tr' + (c.current !== c.suggested ? ' style="font-weight:600"' : '') + '><td>' + c.group + '</td><td>' + c.current + '</td><td>' + c.suggested + (c.atLargest ? ' (largest)' : '') + '</td><td>' + (c.fixed ? 'not resized' : c.family) + '</td></tr>'; }).join('') + '</tbody></table>'
+            : 'Legs: ' + pr.legSections.map(function (z) { return z.section + ' to EL ' + z.toEl; }).join(', ') + '<br>') +
+          'Tower steel ' + Math.round(ts.before.steelKg) + ' \u2192 ' + Math.round(ts.after.steelKg) + ' kg; worst ratio ' + ts.before.worst.toFixed(2) + ' \u2192 ' + ts.after.worst.toFixed(2) + '; joints ' + (ts.after.joints || '\u2014') + ', detailing ' + (ts.after.details || '\u2014') + ', raft ' + (ts.after.raft || '\u2014') + '<br><span class="hint">' + ts.note + '</span>';
         var ap = el('button', 'pill', 'Apply these sections');
         ap.style.cssText = 'margin-top:6px;cursor:pointer;background:none;color:var(--fg)';
         ap.onclick = function () { recompute(function (d) { Object.assign(d.support.tower, JSON.parse(JSON.stringify(ts.proposal))); }); STATE.towerSuggestion = null; };
