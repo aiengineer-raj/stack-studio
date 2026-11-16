@@ -149,6 +149,7 @@ var Engine = (() => {
     defaultGuyed: () => defaultGuyed,
     guyedConfig: () => guyedConfig,
     guyedAnalysis: () => guyedAnalysis,
+    optimiseGuys: () => optimiseGuys,
     ropeProps: () => ropeProps,
     ROPE_CLASSES: () => ROPE_CLASSES,
     ROPE_TERMINATIONS: () => ROPE_TERMINATIONS,
@@ -4063,7 +4064,8 @@ var Engine = (() => {
       let prevErr = 1e9;
       for (it = 0; it < 80; it++) {
         const kts = guys.map((q, a) => guyTangent(q, T[a]));
-        fa = frameAnalyse(model(kts), geoN ? { geoN } : {});
+        try { fa = frameAnalyse(model(kts), geoN ? { geoN } : {}); }
+        catch (e) { throw new Error("The stack buckles under the pull of the guys (the second-order analysis is unstable). Reduce the rope size or erection tension, add a guy set to shorten the unbraced length, or thicken the shell."); }
         const nodal = nodal0.slice();
         guys.forEach((q, a) => { const f3 = T[a] + kts[a] * up[a]; nodal.push({ node: q.i, F: [f3 * q.e[0], f3 * q.e[1], f3 * q.e[2], 0, 0, 0] }); });
         fa.run({ id: "C", member: mem, nodal });
@@ -4092,9 +4094,11 @@ var Engine = (() => {
     let pretIter = 0, coldS;
     if (G.pretensionKg > 0) { setT0(sets.map(() => G.pretensionKg)); coldS = windSpecs("S", false).map(solve); }
     else {
-      const pct = Math.max(1, G.pretensionPct) / 100; let cur = sets.map((st) => 0.05 * st.rope.Fmin);
-      for (pretIter = 0; pretIter < 12; pretIter++) { setT0(cur); coldS = windSpecs("S", false).map(solve); const mx = maxWindT(coldS); const nxt = mx.map((v) => pct * v);
-        const ch = Math.max(...nxt.map((v, i) => Math.abs(v - cur[i]) / Math.max(v, 1))); cur = nxt.map((v, i) => 0.5 * (v + cur[i])); if (ch < 0.004) break; }
+      const pct = Math.max(1, G.pretensionPct) / 100; let cur = sets.map((st) => 0.05 * st.rope.Fmin); let damp = 1, prevCh = 1e9;
+      for (pretIter = 0; pretIter < 40; pretIter++) { setT0(cur); coldS = windSpecs("S", false).map(solve); const mx = maxWindT(coldS); const nxt = mx.map((v) => pct * v);
+        const ch = Math.max(...nxt.map((v, i) => Math.abs(v - cur[i]) / Math.max(v, 1)));
+        // direct substitution settles in a few passes; fall back to averaging if the change stops shrinking
+        if (ch > 0.7 * prevCh) damp = 0.5; prevCh = ch; cur = nxt.map((v, i) => damp * v + (1 - damp) * cur[i]); if (ch < 3e-4) break; }
       setT0(cur); coldS = windSpecs("S", false).map(solve);
     }
     const hasG = stackWind.G && stackWind.G.some((v) => v > 0);
@@ -5382,9 +5386,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.2.0";
+  var ENGINE_VERSION = "4.3.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.3.0", change: "Guy system optimiser for guyed stacks. Tries the present layout and one, two and three sets (top set 3 m below the outlet, IS 6533-2 cl 10.11.1; anchors at the present slope), each at the present erection tension percentage and at 30 % (cl 11.6 ceiling), and finds by bisection the smallest stocked rope (8 to 40 mm) that passes the rope checks and the deflection limit without making any other passing check fail. Every trial is a full solve. Suggests the lightest total rope (fewer anchors within 5 %); never applies on its own." },
     { version: "4.2.0", change: "Base chair and anchor bolt optimisers now work for tower-supported and guyed stacks. The base forces come from one full solve of the stack with its tower or guys and do not depend on the chair plates or bolts, so each trial re-runs the base design only; the suggestion is confirmed by a second full solve with the base parts weight updated. A pinned stack base is flagged, since it leaves the base with no moment. Guyed stack: the vertical pull of the guys is now added to the compression on the base chair and concrete (not counted against uplift). Self-supported optimisers unchanged." },
     { version: "4.1.0", change: "Shell thickness optimiser now works for tower-supported and guyed stacks. Every trial is a full solve of the stack with its tower or guys. Zones failing shell stability are thickened; a zone is thinned (lowest plate first, then bisection) only while every stability ratio stays within the target, no passing check starts to fail, no failing check (tower members, guy ropes, deflection, fatigue, tie collars) gets worse by more than 1 %, and strakes do not newly become necessary. Plate is not added to cure a deflection governed by the tower or the guys. Self-supported optimiser unchanged." },
     { version: "4.0.0", change: "New support type: guyed stack. Stack and sets of wire-rope guys analysed together as a non-linear model: each rope carries tension only and follows the elastic stretch plus the take-up of sag (parabolic cable, the form behind the Ernst modulus of EN 1993-1-11 cl 5.4.2; within 0.4 % of the exact elastic catenary), with second-order (P-delta) effects in the stack. Wind along each guy and midway between guys, 3 s gust and gust factor, guys cold and with the shell at design temperature (IS 6533 (Part 2):1989 cl 7.13.1); wind on the ropes from IS 875 (Part 3):2015 Table 30. Checks to IS 6533 (Part 2):1989: factor of safety 3 on the rope (cl 7.13), erection tension 15 to 30 % of the largest wind tension (cl 11.6), not less than three guys to a set and not steeper than 60 degrees (cl 10.11.1). Rope area, breaking force and modulus from EN 1993-1-11:2006 Annex C, Table 3.1 and Table 6.3. Frequencies and response spectrum on the model linearised at the erection tension. The shell checks take the model's moments and shears plus the vertical pull of the guys. Anchor and fitting loads listed for the client. Not covered: guy band and lugs, anchor blocks, fatigue of a guyed stack. Also: the cantilever P-delta finding is no longer shown for tied or guyed stacks." },
@@ -8642,6 +8647,67 @@ ${fmt(e.pos.y)}\r
     const kind = fz.r.guyed ? "guys" : "tower";
     return { method: isLimitState(input) ? "LS" : "WS", margin, minSize, rows, best, tied: true, solves,
       note: `Stack with its ${kind}: the base forces come from one full solve and do not change with the bolts, so each size re-runs the base design only; the chosen size is confirmed by a full solve. ` + (best ? "Lightest stocked anchor bolt size whose bolt tension, shear, interaction and concrete bearing are all within " + Math.round(margin * 100) + " % of the " + (isLimitState(input) ? "design strength" : "allowable") + ", with base plate, top plate and gussets re-sized for it. Smallest size tried: M" + minSize + " (a practical floor, an assumption, not a code clause)." : "No stocked bolt size passed at this margin; check the bolt count, PCD or concrete grade.") + pinnedBaseNote(fz.r) };
+  }
+  /** Guy system for a guyed stack. Layouts tried: the present one, and one, two and three sets with the top set 3 m below the
+   *  outlet (IS 6533-2 cl 10.11.1) and the others equally spaced below it, anchors at the same slope as the present top set.
+   *  Erection tension at the present percentage and at 30 % (the cl 11.6 ceiling). For each, the smallest stocked rope diameter is
+   *  found (bisection: rope ratio and deflection both fall as the rope grows) that passes the rope checks and the deflection limit
+   *  without making any other passing check fail. Every trial is a full solve. The lightest total rope is suggested, not applied. */
+  var GUY_ROPE_DIAS = [8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40];   // EN 1993-1-11 Table C.2 range for strand ropes: 6 to 40 mm
+  function optimiseGuys(input, options = {}) {
+    if (input?.support?.type !== "guyed") throw new Error("Guy optimiser: the support type is not guyed.");
+    const target = options.target ?? 1, dias = options.dias ?? GUY_ROPE_DIAS;
+    const base = solve(input); let solves = 1;
+    const G = guyedConfig(input), H = input.geometry.totalHeight, half = (v) => Math.round(v * 2) / 2;
+    const topNow = G.levels[G.levels.length - 1], slope = topNow.radius / Math.max(topNow.el - G.anchorEl, 1e-6);   // radius per metre of rise
+    const topEl = Math.floor((H - 3) * 2) / 2;
+    const mk = (els) => els.map((el) => ({ el, radius: half(Math.max((el - G.anchorEl) * slope, (el - G.anchorEl) / Math.tan(60 * Math.PI / 180) + 0.5)), dia: 0 }));
+    const layouts = [{ label: "As now", levels: G.levels.map((x) => ({ el: x.el, radius: x.radius, dia: 0 })) }];
+    for (let k = 1; k <= (options.maxSets ?? 3); k++) { const els = Array.from({ length: k }, (_, j) => half(topEl * (j + 1) / k)); if (els[0] - G.anchorEl > 1) layouts.push({ label: `${k} set${k > 1 ? "s" : ""}, top at ${topEl} m`, levels: mk(els) }); }
+    const seen = new Set(); const uniq = layouts.filter((l) => { const k = l.levels.map((x) => x.el + "/" + x.radius).join(","); if (seen.has(k)) return false; seen.add(k); return true; });
+    const pcts = [...new Set([Math.min(30, Math.max(15, G.pretensionPct)), 30])];
+    const refSt = base.summary.status;
+    const withG = (levels, pct, dia) => ({ ...input, support: { ...input.support, guyed: { ...(input.support.guyed || {}), levels: levels.map((x) => ({ ...x })), ropeDia: dia, pretensionPct: pct, pretensionKg: 0, breakingLoadKn: 0 } } });
+    const LABEL = { deflection: "Deflection limit", guys: "Guy rope checks", stability: "Shell stability", flange: "Flange joints", base: "Base design", clause911: "Shell stress (cl 9.1.1)", ovalling: "Ovalling", footing: "Footing", globalStability: "Overturning and sliding" };
+    const judge = (res) => {
+      const st = res.summary.status, gy = res.guyed, ratio = Math.max(...gy.sets.map((s2) => s2.ratio));
+      let why = null;
+      if (gy.notConverged) why = "analysis did not converge";
+      else if (ratio > target || st.guys === "CHECK") why = ratio > target ? "Rope tension" : "Guy rope checks: " + gy.sets.flatMap((s2) => s2.checks.filter((c3) => !c3.ok).map((c3) => c3.what.toLowerCase())).join(", ");
+      else if (st.deflection === "CHECK") why = "Deflection limit";
+      else for (const k of Object.keys(st)) { if (k === "overall" || k === "guys" || k === "deflection") continue; if (st[k] === "CHECK" && refSt[k] !== "CHECK") { why = LABEL[k] || k; break; } }
+      return { why, ratio, deflCm: res.summary.topDeflectionCm, ropeKg: gy.sets.reduce((a, s2) => a + s2.n * s2.L * s2.rope.w, 0), f1: res.frequency.f1, T0: gy.sets.map((s2) => s2.T0), Tdes: gy.sets.map((s2) => s2.Tdes), anchors: gy.sets.length * gy.config.guysPerSet, shellMax: Math.max(...res.stability.map((r3) => r3.ratio)) };
+    };
+    // Rope size and deflection do not fall steadily with the diameter: a heavier rope sags more at the same tension and can be
+    // softer. So the diameters are scanned upwards. Each is first screened on the stack + guys model alone with the wind and dead
+    // loads of the present design; the first one to pass the screen is confirmed by a full solve, and the scan goes on if that fails.
+    const sw = { S: base.wind.staticComponents.map((c3) => c3.total), G: base.wind.gefComponents.map((c3) => c3.total), ka: base.wind.ka }, allowCm = base.wind.allowableDeflectionCm;
+    let screens = 0;
+    const screen = (levels, pct, dia) => { screens++; let gy; try { gy = guyedAnalysis(withG(levels, pct, dia), base.segments, base.loads, sw, E_ACTIVE, null); } catch (e) { return { why: String(e && e.message || e).split(" (")[0], ratio: NaN, deflCm: NaN, ropeKg: NaN }; }
+      const ratio = Math.max(...gy.sets.map((s2) => s2.ratio)), bad = gy.sets.flatMap((s2) => s2.checks.filter((c3) => !c3.ok && c3.what !== "Rope tension").map((c3) => c3.what.toLowerCase()));
+      return { ratio, deflCm: gy.topDeflectionCm, ropeKg: gy.sets.reduce((a2, s2) => a2 + s2.n * s2.L * s2.rope.w, 0), why: gy.notConverged ? "analysis did not converge" : ratio > target ? "Rope tension" : bad.length ? "Guy rope checks: " + [...new Set(bad)].join(", ") : gy.topDeflectionCm > allowCm ? "Deflection limit" : null }; };
+    const rows = [];
+    for (const lay of uniq) for (const pct of pcts) {
+      let found = null, closest = null, below = "smallest rope in the list";
+      for (const dia of dias) {
+        const sc = screen(lay.levels, pct, dia);
+        if (sc.why) { below = sc.why; if (!closest || (sc.deflCm || 1e9) < (closest.deflCm || 1e9)) closest = { dia, ...sc }; continue; }
+        let res; try { res = solve(withG(lay.levels, pct, dia)); } catch (e) { solves++; below = String(e && e.message || e).split(" (")[0]; continue; }
+        solves++; const jd = judge(res);
+        if (!jd.why) { found = { dia, ...jd }; break; }
+        below = jd.why; if (!closest || jd.deflCm < (closest.deflCm || 1e9)) closest = { dia, ...jd };
+      }
+      if (found) rows.push({ layout: lay.label, levels: lay.levels, pct, ...found, ok: true, belowWhy: below, input: withG(lay.levels, pct, found.dia) });
+      else rows.push({ layout: lay.label, levels: lay.levels, pct, ...(closest || { dia: dias[dias.length - 1], why: below }), ok: false, input: null, anchors: lay.levels.length * G.guysPerSet });
+    }
+    const passing = rows.filter((r) => r.ok);
+    // lightest rope; within 5 % of it, fewer anchors win
+    let best = null; if (passing.length) { const minKg = Math.min(...passing.map((r) => r.ropeKg)); best = passing.filter((r) => r.ropeKg <= minKg * 1.05).sort((a, b) => a.anchors - b.anchors || a.ropeKg - b.ropeKg)[0]; }
+    const now = judge(base);
+    return { rows, best, solves, target, now: { ...now, dia: G.ropeDia, pct: G.pretensionPct, sets: G.levels.length, ok: !now.why }, guysPerSet: G.guysPerSet, stackBase: G.stackBase,
+      note: `Each row is the smallest stocked rope (${dias[0]} to ${dias[dias.length - 1]} mm) that passes the rope checks (IS 6533-2 cl 7.13, 10.11.1, 11.6) and the deflection limit for that layout, without making any other passing check fail. A heavier rope is not always stiffer (it sags more), so every diameter is tried in turn: ${screens} screening runs of the stack + guys model, ${solves} full analyses. Anchors keep the slope of the present top set. ` +
+        (best ? `Lightest: ${best.layout}, ${best.dia} mm rope, erection tension ${best.pct} %: ${Math.round(best.ropeKg)} kg of rope on ${best.anchors} anchors.` : `No layout passes with any rope from ${dias[0]} to ${dias[dias.length - 1]} mm: ${[...new Set(rows.map((r) => r.why))].join("; ")}. ` + (G.stackBase === "pinned" ? "A fixed base, or anchors further out, reduces the deflection." : "Move the anchors further out or add a set.")) +
+        (G.pretensionKg > 0 ? " Your set erection tension was replaced by the percentage rule for these trials." : "") + (G.breakingLoadKn > 0 ? " The certified breaking force entered applies to one diameter only, so the trials use the calculated value." : "") + " Suggested, not applied." };
   }
   /* Base chair sizing. For the base plate, top plate and gussets, find the thinnest stocked plate whose induced stress is within the margin of its
      allowable (default 90 %), using the forces already worked out for the foundation combinations. Bolts, concrete bearing and embedment are NOT

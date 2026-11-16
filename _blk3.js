@@ -117,7 +117,7 @@
     mutate(STATE.input);
     // A suggestion computed under one design method is wrong under the other, so drop them all when the method changes.
     if (((STATE.input.design && STATE.input.design.method) || 'WS') !== prevMethod) {
-      STATE.suggestion = null; STATE.flangeSuggestion = null; STATE.chairSuggestion = null; STATE.boltSuggestion = null; STATE.towerSuggestion = null;
+      STATE.suggestion = null; STATE.flangeSuggestion = null; STATE.chairSuggestion = null; STATE.boltSuggestion = null; STATE.towerSuggestion = null; STATE.guySuggestion = null;
     }
     try {
       result = solve(STATE.input);
@@ -750,6 +750,37 @@
     return box;
   }
 
+  function guyPanel(sg) {
+    var box = el('div', 'suggest');
+    box.appendChild(el('div', 'sg-head', 'Guy system \u2014 smallest rope for each layout'));
+    var cell = function (v, d) { return v === undefined || v === null || isNaN(v) ? '\u2014' : Number(v).toFixed(d); };
+    var h = '<table><thead><tr><th>Layout</th><th>Level / anchor radius (m)</th><th>Erection %</th><th>Rope (mm)</th><th>Rope ratio</th><th>Deflection (cm)</th><th>Rope (kg)</th><th>Anchors</th><th></th></tr></thead><tbody>';
+    h += '<tr><td>Present design</td><td>' + sg.now.sets + ' set(s)</td><td>' + sg.now.pct + '</td><td>' + sg.now.dia + '</td><td>' + cell(sg.now.ratio, 2) + '</td><td>' + cell(sg.now.deflCm, 1) + '</td><td>' + cell(sg.now.ropeKg, 0) + '</td><td>' + (sg.now.sets * sg.guysPerSet) + '</td><td>' + (sg.now.ok ? 'passes' : 'fails: ' + sg.now.why) + '</td></tr>';
+    sg.rows.forEach(function (r) {
+      var isBest = sg.best === r;
+      h += '<tr' + (isBest ? ' style="font-weight:600"' : '') + '><td>' + r.layout + '</td><td>' + r.levels.map(function (x) { return x.el + ' / ' + x.radius; }).join(', ') + '</td><td>' + r.pct + '</td><td>' + (r.dia || '\u2014') + '</td><td>' + cell(r.ratio, 2) + '</td><td>' + cell(r.deflCm, 1) + '</td><td>' + cell(r.ropeKg, 0) + '</td><td>' + (r.levels.length * sg.guysPerSet) + '</td><td>' +
+        (isBest ? 'lightest passing' : r.ok ? 'passes' : 'no rope passes: ' + r.why + (r.dia ? ' (closest shown)' : '')) + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    box.appendChild(el('div', null, h));
+    box.appendChild(el('div', 'sg-note' + (sg.best ? '' : ' warn'), sg.note));
+    var acts = el('div', 'sg-actions');
+    if (sg.best) {
+      var apply = el('button', 'apply', 'Apply ' + sg.best.layout.toLowerCase() + ' with ' + sg.best.dia + ' mm rope');
+      apply.onclick = function () {
+        var o = sg.best.input.support.guyed;
+        recompute(function (d) { d.support.guyed = Object.assign({}, d.support.guyed || {}, { levels: o.levels.map(function (x) { return { el: x.el, radius: x.radius, dia: 0 }; }), ropeDia: o.ropeDia, pretensionPct: o.pretensionPct, pretensionKg: 0, breakingLoadKn: 0 }); });
+        STATE.guySuggestion = null; render();
+      };
+      acts.appendChild(apply);
+    }
+    var dismiss = el('button', 'dismiss', 'Dismiss');
+    dismiss.onclick = function () { STATE.guySuggestion = null; render(); };
+    acts.appendChild(dismiss);
+    box.appendChild(acts);
+    return box;
+  }
+
   function flangePanel(sg) {
     var box = el('div', 'suggest');
     box.appendChild(el('div', 'sg-head', 'Suggested flange thicknesses'));
@@ -946,6 +977,15 @@
       gNum('Erection tension, % of the largest wind tension', '%', 'pretensionPct', 1, 'Between 15 and 30 % (cl 11.6). The tool finds the tension that meets this.');
       gNum('Set erection tension per guy (0 = use the %)', 'kg', 'pretensionKg', 50);
       gNum('Temperature when the guys are tensioned', '\u00B0C', 'erectionTemp', 5, 'The hot cases take the shell at its design temperature (Materials). The stack grows and tightens the ropes (cl 7.13.1).');
+      var runG = el('button', 'pill sg-run', 'Suggest rope size and guy sets');
+      runG.style.cssText = 'margin-top:8px;cursor:pointer;background:none;color:var(--blue-glow)';
+      runG.onclick = function () {
+        runG.textContent = 'Working\u2026 several layouts and every rope size are tried, allow one to two minutes';
+        setTimeout(function () { try { STATE.guySuggestion = Engine.optimiseGuys(STATE.input); } catch (err) { alert('Could not optimise: ' + err.message); } render(); }, 30);
+      };
+      b.appendChild(runG);
+      b.appendChild(el('p', 'hint', 'Tries the present layout and one, two and three sets, at the present erection tension and at 30 %, and finds the smallest rope that passes the rope checks and the deflection limit. Guys per set, stack base, rope type and termination stay as entered.'));
+      if (STATE.guySuggestion) b.appendChild(guyPanel(STATE.guySuggestion));
     }
     if (i.support && i.support.type === 'structural' && (b = addGroup('tower', 'Geometry'))) {
       // the Tower inputs are split into sub-tabs: each SUB() starts a new group, shown one at a time by the page strip
