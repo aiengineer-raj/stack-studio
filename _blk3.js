@@ -2414,6 +2414,7 @@
       '.rp-sum h2 { margin-top: 0; } .rp-sum ol, .rp-sum ul { margin: 6px 0 12px 18px; font: 11px/1.45 Arial, sans-serif; } .rp-sum li { margin-bottom: 4px; }' +
       '.rp-sum td.PASS { color: #17703a !important; font-weight: 700; } .rp-sum td.REVIEW { color: #a06a00 !important; font-weight: 700; } .rp-sum td.CHECK { color: #b3261e !important; font-weight: 700; }' +
       '.rp-fig { margin: 10px 0 18px; text-align: center; } .rp-fig svg { max-width: 100%; height: auto; background: #fff; } .rp-fig figcaption, .rp-figcap { font: 600 10.5px/1.4 Arial, sans-serif; color: #333; margin-top: 4px; text-align: center; }' +
+      '.rp-nums svg { height: 205mm; width: auto; max-width: 100%; }' +
       '.rp-figs { display: grid; grid-template-columns: 44% 54%; gap: 2%; align-items: start; } .rp-figs svg { width: 100%; height: auto; max-height: 215mm; } .rp-figs .rp-fig { margin: 4px 0 10px; }' +
       '.rp-work td { font-size: 10.5px !important; padding: 4px 6px !important; } .rp-sum li { font-size: 11px; }' +
       '.rp-work { font: 11px/1.55 Arial, sans-serif; color: #111; margin: 6px 0 16px; } .rp-work table { width: 100%; border-collapse: collapse; } .rp-work td { border-bottom: 1px solid #d5dae0; padding: 4px 6px; vertical-align: top; background: #fff; color: #111; } .rp-work td.q { width: 30%; font-weight: 600; } .rp-work td.r { width: 20%; text-align: right; font-weight: 700; white-space: nowrap; } .rp-work td.f { font-family: "Cambria Math", Cambria, Georgia, serif; }' +
@@ -2472,7 +2473,8 @@
     var main = ['Design basis', 'Shell fabrication zones', 'Weight and dynamics', 'Across-wind (vortex) screening', 'Wind loading', 'Seismic loading', 'Governing design loads', 'Foundation', 'Flange joints', 'Assumptions carried', 'Calculation sheets'];
     h += '<div class="rp-sum rp-page"><h2>Contents</h2><div class="rp-toc"><div><a href="#rp-summary">Design summary</a></div><div><a href="#rp-figs">General arrangement (figures)</a></div><div><a href="#rp-assume">Assumptions and exclusions</a></div><div><a href="#rp-worked">Worked checks for the governing items</a></div>' +
       main.map(function (t, k2) { return '<div><a href="#rp-s' + (k2 + 1) + '">' + (k2 + 1) + '  ' + t + '</a></div>'; }).join('') +
-      sheets.map(function (sec, k2) { return '<div class="sub"><a href="#rp-c' + k2 + '">11.' + (k2 + 1) + '  ' + escH(sec.title) + '</a></div>'; }).join('') + '</div></div>';
+      sheets.map(function (sec, k2) { return '<div class="sub"><a href="#rp-c' + k2 + '">11.' + (k2 + 1) + '  ' + escH(sec.title) + '</a></div>'; }).join('') +
+      (r.tower ? '<div><a href="#rp-appA">Appendix A  Tower members: numbered elevations, schedule of all members, joint list</a></div>' : '') + '</div></div>';
     return h;
   }
 
@@ -2625,6 +2627,57 @@
       '<h3>Not covered by this calculation</h3><ul>' + ex.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div>';
   }
 
+  /* ── Appendix A: every tower member ──────────────────────────────────── */
+  function figFaceNumbers(tw, f) {
+    var g = tw.geometry, nL = g.nLegs, nd = {}; tw.model.nodes.forEach(function (n) { nd[n.id] = n; });
+    var c0 = g.W / 2, la = g.legPlan[f], lb = g.legPlan[(f + 1) % nL], ux = lb[0] - la[0], uz = lb[1] - la[1], ul = Math.hypot(ux, uz) || 1; ux /= ul; uz /= ul;
+    var U = function (n) { return (n.x - c0) * ux + (n.z + c0) * uz; };
+    var PH = 900, sc = (PH - 40) / g.top, half = g.W / 2 + 0.25, W = 2 * half * sc + 16, cx = W / 2, base = PH - 14;
+    var X = function (u) { return cx + u * sc; }, Y = function (y) { return base - y * sc; }, h = svgOpen(W, PH), lab = '';
+    tw.model.members.forEach(function (m) {
+      if (m.group === 'stack') return; var on = m.group === 'leg' ? (m.legIndex === f || m.legIndex === (f + 1) % nL) : m.face === f; if (!on) return;
+      var a = nd[m.i], b = nd[m.j], x1 = X(U(a)), y1 = Y(a.y), x2 = X(U(b)), y2 = Y(b.y);
+      h += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + (m.group === 'leg' ? '#111' : '#2a5d9f') + '" stroke-width="' + (m.group === 'leg' ? 1.2 : 0.6) + '"/>';
+      var mx = (x1 + x2) / 2 + (m.group === 'leg' ? (U(a) < 0 ? -9 : 9) : 0), my = (y1 + y2) / 2 + 2.5;
+      lab += '<text x="' + mx.toFixed(1) + '" y="' + my.toFixed(1) + '" text-anchor="middle" font-size="6.5" fill="#111" stroke="#fff" stroke-width="2" paint-order="stroke">' + m.id + '</text>';
+    });
+    return h + lab + '</svg>';
+  }
+  function reportMemberAppendix(r) {
+    var tw = r.tower; if (!tw) return '';
+    var nd = {}; tw.model.nodes.forEach(function (n) { nd[n.id] = n; });
+    var mem = {}; tw.model.members.forEach(function (m) { mem[m.id] = m; });
+    var LS = tw.method === 'LS', GN = { leg: 'Leg', bracing: 'Bracing', horizontal: 'Horizontal', topPerimeter: 'Top perimeter', topGrid: 'Top grid', deckGrid: 'Deck beam', tieFrame: 'Tie frame', strut: 'Tie strut' };
+    var ORDER = ['leg', 'bracing', 'horizontal', 'topPerimeter', 'topGrid', 'deckGrid', 'tieFrame', 'strut'];
+    var rows = tw.memberRows.map(function (x) { var m = mem[x.id], a = nd[m.i], b = nd[m.j]; return { x: x, m: m, y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y),
+      T: LS ? x.nEnv.lsT : x.nEnv.wsT, C: LS ? x.nEnv.lsC : x.nEnv.wsC }; });
+    rows.sort(function (p, q) { return ORDER.indexOf(p.m.group) - ORDER.indexOf(q.m.group) || p.y0 - q.y0 || p.y1 - q.y1 || p.x.id - q.x.id; });
+    // summary by group and level band
+    var sumMap = {}, sumKeys = [];
+    rows.forEach(function (w) { var k = w.m.group + '|' + w.y0.toFixed(2) + '|' + w.y1.toFixed(2) + '|' + w.m.section; if (!sumMap[k]) { sumMap[k] = { g: w.m.group, y0: w.y0, y1: w.y1, sec: w.m.section, n: 0, L: 0, worst: 0, sl: 0, bad: 0 }; sumKeys.push(k); }
+      var e = sumMap[k]; e.n++; e.L += w.x.L; e.worst = Math.max(e.worst, w.x.design.ratio); e.sl = Math.max(e.sl, w.x.KLr); if (w.x.design.ratio > 1 || !w.x.slOk) e.bad++; });
+    var st = function (ok) { return ok ? 'PASS' : 'CHECK'; };
+    var sumT = { title: 'Members by group and level', note: 'One row for each group, level band and section. The worst ratio and slenderness of the members in the row are shown.',
+      columns: ['Group', 'From EL (m)', 'To EL (m)', 'Section', 'Members', 'Total length (m)', 'Worst KL/r', 'Worst ratio', 'Failing', 'Status'],
+      rows: sumKeys.map(function (k) { var e = sumMap[k]; return [GN[e.g] || e.g, num(e.y0, 2), num(e.y1, 2), e.sec, e.n, num(e.L, 2), num(e.sl, 1), num(e.worst, 3), e.bad, st(e.bad === 0)]; }),
+      status: sumKeys.map(function (k) { return st(sumMap[k].bad === 0); }) };
+    var allT = { title: 'Member schedule: all ' + rows.length + ' members', note: 'Joint numbers refer to the joint list below. Forces are the largest in any ' + (LS ? 'factored' : 'working') + ' combination: tension positive, compression negative. The ratio is for the governing combination named.',
+      columns: ['No.', 'Group', 'Section', 'Joint i', 'Joint j', 'From EL (m)', 'To EL (m)', 'L (m)', 'KL/r', 'Limit', 'Max tension (kg)', 'Max compression (kg)', 'Governing combination', 'Ratio', 'Status'],
+      rows: rows.map(function (w) { var x = w.x; return [x.id, GN[w.m.group] || w.m.group, w.m.section + (w.m.custom ? ' (added)' : w.m.edited ? ' (resized)' : ''), w.m.i, w.m.j, num(w.y0, 2), num(w.y1, 2), num(x.L, 3), num(x.KLr, 1), x.slLimit, num(Math.max(0, w.T), 0), num(Math.min(0, w.C), 0), x.design.comboName || x.design.combo, num(x.design.ratio, 3), st(x.design.ratio <= 1 && x.slOk)]; }),
+      status: rows.map(function (w) { return st(w.x.design.ratio <= 1 && w.x.slOk); }) };
+    // joint list, four joints across
+    var used = {}; tw.model.members.forEach(function (m) { if (m.group !== 'stack') { used[m.i] = 1; used[m.j] = 1; } });
+    var js = Object.keys(used).map(Number).sort(function (a, b) { return a - b; }), per = 4, nR = Math.ceil(js.length / per), jr = [];
+    for (var q = 0; q < nR; q++) { var row = []; for (var c = 0; c < per; c++) { var id = js[q + c * nR]; if (id == null) row.push('', '', '', ''); else row.push(id, num(nd[id].x, 3), num(nd[id].y, 3), num(nd[id].z, 3)); } jr.push(row); }
+    var jc = []; for (var c2 = 0; c2 < per; c2++) jc.push('Joint', 'X (m)', 'EL (m)', 'Z (m)');
+    var jT = { title: 'Joint list: ' + js.length + ' joints', note: 'X and Z in plan from leg 1 (Z is negative towards the back face); EL above the stack base.', columns: jc, rows: jr };
+    var nF = tw.geometry.nLegs, figs = '';
+    for (var f = 0; f < nF; f++) figs += '<figure class="rp-fig" style="margin:0">' + figFaceNumbers(tw, f) + '<figcaption>Face ' + (f + 1) + ' (L' + (f + 1) + '–L' + ((f + 1) % nF + 1) + ')</figcaption></figure>';
+    return '<div class="rp-sum rp-page" id="rp-appA"><h2>Appendix A · Tower members</h2><p style="font:10.5px/1.45 Arial,sans-serif;color:#555">Every member of the supporting tower, with its number, section, position, forces and result. The elevations below carry the member numbers of the legs, bracing and face horizontals; members in plan (deck beams, tie frame, struts) are located by their joints and level in the schedule.</p>' +
+      '<div style="display:flex;gap:10px;justify-content:space-around;align-items:flex-end" class="rp-nums">' + figs + '</div></div>' +
+      '<div class="rp-sec">' + sectionHtml({ id: 'appA', title: 'Tower members', tables: [sumT, allT, jT] }) + '</div>';
+  }
+
   function renderReport() {
     var r = result, i = r.input, s = r.summary;
     var today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -2746,6 +2799,7 @@
       var secP = Object.assign({}, sec, { tables: (sec.tables || []).filter(function (t) { return t.title !== 'Validation findings'; }) });
       h += '<div class="rp-sec"><h2 id="rp-c' + k9 + '">11.' + (k9 + 1) + ' · ' + sec.title + '</h2>' + sectionHtml(secP) + '</div>';
     });
+    try { h += reportMemberAppendix(r); } catch (eApp) { if (window.console) console.warn('report appendix', eApp); }
 
     h += '</div>';
     $('#reportpane').innerHTML = h;

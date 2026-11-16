@@ -5503,9 +5503,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.8.0";
+  var ENGINE_VERSION = "4.9.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.9.0", change: "Printed report, tower jobs: Appendix A lists every tower member. Elevation of each face with the member numbers marked; a summary by group, level band and section with the worst ratio; a schedule of all members (number, group, section, joints, levels, length, slenderness, largest tension and compression, governing combination, ratio, status); and a joint list with coordinates." },
     { version: "4.8.0", change: "Printed report: (1) general arrangement figures drawn from the model: elevation with levels and ties (or guys, or shell zones), plan with leg numbers and wind directions, stack base plan; (2) an assumptions and exclusions page; (3) worked checks for the governing items, with the numbers put into the formula: design wind pressure at the top, the governing shell segment, and the governing tower member or guy rope; (4) tables of 10 to 15 columns print whole on a landscape page, wider ones in landscape bands." },
     { version: "4.7.2", change: "Printed report: the design summary page no longer lists the failing checks and review items from the validation findings; it shows the verdict, key figures and the check roll-up." },
     { version: "4.7.1", change: "Printed report: the validation findings table is no longer printed (it stays on screen under Results), and the tab icons that printed after it are gone; only the report itself prints." },
