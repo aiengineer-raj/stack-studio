@@ -933,7 +933,8 @@
       S(b, 'Tie frame beams', 'support.tower.tieFrameSection', SEC);
       S(b, 'Stack struts', 'support.tower.strutSection', SEC);
       S(b, 'Leg supports', 'support.tower.legSupport', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
-      S(b, 'Stack base', 'support.tower.stackBase', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
+      S(b, 'Stack base', 'support.tower.stackBase', [{ v: 'envelope', t: 'Both: design for the worse of fixed and pinned' }, { v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }], { hint: 'Fixed: a normal base chair with anchor bolts on a pitch circle. Pinned: a seat that carries weight and shear only. Both doubles the analysis time.' });
+      S(b, 'Second-order (P-delta)', 'support.tower.secondOrder', [{ v: true, t: 'Included (IS 800 cl 4.4.3.1(b))' }, { v: false, t: 'First-order only' }]);
       S(b, 'Stack diameter', 'support.tower.uniformDiameter', [{ v: true, t: 'Uniform: top = bottom, no flare' }, { v: false, t: 'Flared base (existing stack, Geometry tab inputs)' }], { hint: 'A structurally supported stack is normally a uniform cylinder. Choose flared only for an existing flared stack being extended and braced.' });
       if (STATE.fitMoves && STATE.fitMoves.length) b.appendChild(el('p', 'hint', 'Fitted to the stack: ' + STATE.fitMoves.join(' ')));
       S(b, 'Cat ladder', 'support.tower.ladderPosition', [{ v: 'inside', t: 'Inside the tower, switching sides at each deck' }, { v: 'outside', t: 'Outside the tower (ground to top platform)' }, { v: 'stack', t: 'On the stack (Geometry tab inputs)' }], { hint: 'Inside: flight 1 from the ground in the left front bay, flight 2 from that deck in the right front bay, and so on, each arriving through a hatch with a guard rail and self-closing gate. Ladder weight and wind act on the leg at its bay.' });
@@ -956,7 +957,7 @@
       N(b, 'Duct load Fy (+ up)', 'support.tower.duct.Fy', 'kg', 10);
       N(b, 'Duct load Fz', 'support.tower.duct.Fz', 'kg', 10);
       b.appendChild(el('p', 'hint', 'Member design (IS 800:2007, method from Project)'));
-      N(b, 'Yield stress fy of tower tubes', 'support.tower.fy', 'kg/cm²', 10, { hint: 'IS 1239 gives no yield strength. Use the value guaranteed by the purchase specification or mill certificates.' });
+      N(b, 'Yield stress fy of tower tubes', 'support.tower.fy', 'kg/cm²', 10, { hint: 'IS 1239 gives no yield strength. Default 2141 kg/cm² = 210 MPa (IS 1161 YSt 210). Use more only with mill certificates or tubes bought to IS 1161.' });
       N(b, 'Modulus E', 'support.tower.E', 'kg/cm²', 1000);
       S(b, 'Buckling class (tubes)', 'support.tower.bucklingClass', [{ v: 'a', t: 'a: hot rolled hollow' }, { v: 'b', t: 'b: cold formed hollow (IS 1239 welded)' }], { hint: 'IS 800:2007 Table 10.' });
       N(b, 'Effective length factor K', 'support.tower.kFactor', null, 0.05, { hint: 'On member length. IS 800 cl 7.2.4 allows 0.7 to 1.0 for members of braced frames.' });
@@ -1542,7 +1543,7 @@
 
   function isStructUI(inp) { return !!(inp && inp.support && inp.support.type === 'structural'); }
   var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
-  var PRELIM_TEXT = 'PRELIMINARY \u2014 not for construction. Structurally supported design: gust, across-wind, deflection, P-delta, overturning and the stack base still use the free-standing basis; tie brackets, tower connections, leg footings and the system foundation are not yet checked.';
+  var PRELIM_TEXT = 'PRELIMINARY \u2014 not for construction. Structurally supported design: gust factor, across-wind, overturning and the stack footing still use the free-standing basis; tie collars, tower bolted joints, leg base plates and the foundation under the whole tower and stack are not yet checked.';
   function prelimBanner() { return '<div class="prelim-banner" style="padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(255,170,0,.12);color:#e0a000;font:600 11.5px/1.45 var(--body,inherit)">' + PRELIM_TEXT + '</div>'; }
   function renderResults() {
     if (is3d()) { render3dPanel(); return; }

@@ -2198,7 +2198,7 @@ var Engine = (() => {
     tieHalfSize: 0.475,            // m, half side of the square tie frame round the stack
     gratingSpacing: 0.8,           // m, max spacing of top grid beams
     legSupport: "fixed",           // "fixed" | "pinned"
-    stackBase: "fixed",
+    stackBase: "envelope",         // "fixed" | "pinned" | "envelope": analyse both and design every part for the worse
     selfWeightFactor: 1.1,         // connections, gussets
     gratingDead: 45,               // kg/m2
     gratingLive: 250,              // kg/m2
@@ -2206,7 +2206,8 @@ var Engine = (() => {
     railingArea: 0.39,             // m2 per m
     railingCf: 0.8,
     towerKd: 1,                    // IS 875-3:2015 cl 7.2.1 allows 0.90 for lattice towers
-    fy: 2540,                      // kg/cm2 -- IS 1239 gives no yield strength: confirm from purchase spec
+    fy: 2141,                      // kg/cm2 = 210 MPa: IS 1239 gives no yield strength; IS 1161 YSt 210 (fu 330 MPa, matching IS 1239's 320 MPa) is the
+                                   // nearest structural-tube grade. Use more only with mill certificates or tubes bought to IS 1161 (IS 800 cl 2.2.3, 2.2.3.1)
     E: 2.0394e6,                   // kg/cm2 (2.0E5 N/mm2, IS 800 cl 2.2.4.1)
     bucklingClass: "b",            // Table 10: cold-formed hollow sections
     kFactor: 1,                    // effective length factor on member length (cl 7.2.4 allows 0.7-1.0 in braced frames)
@@ -2230,7 +2231,8 @@ var Engine = (() => {
     entryBracingSection: "100M",   // that diagonal is long (about 4.8 m): sized for KL/r within 180
     entryClearHeight: 2.0,         // m (assumption)
     entryClearWidth: 0.7,          // m (assumption)
-    hatchDepth: 1.0, hatchWidth: 0.9   // m, opening in the deck where a flight arrives
+    hatchDepth: 1.0, hatchWidth: 0.9,  // m, opening in the deck where a flight arrives
+    secondOrder: true              // P-delta: wind cases solved with the geometric stiffness of the gravity axial forces (IS 800 cl 4.4.3.1(b), Annex B)
   };
   /** Fits a (default) tower to the stack on switching to structurally supported: top platform 1.5 m below the stack top,
    *  first level high enough for the ground entry of an inside ladder, and Platforms-tab platforms moved onto tower levels
@@ -2334,7 +2336,8 @@ var Engine = (() => {
   }
   /** model: {nodes: Map id->[x,y,z] (m), members: [{id,i,j,E,G,A,Iy,Iz,J (kg, m),truss,rel}], supports: Map id->[6 flags]}
    *  Loads: {id, nodal:[{node,F:[6]}], member:[{member,type:'UNI'|'CON',vec:[gx,gy,gz],w|P,a}]} */
-  function frameAnalyse(model) {
+  /** opts.geoN: Map member id -> axial force N (kg, + tension) for the geometric (P-delta) stiffness of a second-order run. */
+  function frameAnalyse(model, opts = {}) {
     // node order by elevation then plan: keeps the profile of the stiffness matrix narrow
     const ids = [...model.nodes.keys()].sort((a, b) => { const p = model.nodes.get(a), q = model.nodes.get(b); return p[1] - q[1] || p[0] - q[0] || p[2] - q[2]; });
     const idx = new Map(ids.map((id, i) => [id, i])); const n = ids.length * 6;
@@ -2348,7 +2351,16 @@ var Engine = (() => {
       const a = idx.get(m.i) * 6, b = idx.get(m.j) * 6; const dof = [];
       for (let d = 0; d < 6; d++) dof.push(a + d); for (let d = 0; d < 6; d++) dof.push(b + d);
       for (let p = 0; p < 12; p++) for (let q = 0; q < 12; q++) K[dof[p] * n + dof[q]] += kg[p][q];
-      mem.set(m.id, { m, L, R, kl, cp, dof });
+      // geometric stiffness (string / P-delta form): (N/L)(I - x x^T) on the translations of both ends
+      const N0 = opts.geoN ? (opts.geoN.get(m.id) || 0) : 0;
+      if (N0) {
+        const x = R[0], c = N0 / L;
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+          const g = c * ((i === j ? 1 : 0) - x[i] * x[j]); if (!g) continue;
+          K[(a + i) * n + (a + j)] += g; K[(b + i) * n + (b + j)] += g; K[(a + i) * n + (b + j)] -= g; K[(b + i) * n + (a + j)] -= g;
+        }
+      }
+      mem.set(m.id, { m, L, R, kl, cp, dof, N0 });
     }
     const free = [], weak = [];
     for (let i = 0; i < n; i++) if (!restrained[i]) { if (Math.abs(K[i * n + i]) < 1e-9) { K[i * n + i] = 1; weak.push(i); } free.push(i); }
@@ -2398,6 +2410,7 @@ var Engine = (() => {
         const ug = new Float64Array(12); for (let i = 0; i < 12; i++) ug[i] = u[e.dof[i]];
         const ul = twToLocal(e.R, ug); const f3 = new Float64Array(12); const pq = peq.get(mid);
         for (let i = 0; i < 12; i++) { let s = 0; for (let j = 0; j < 12; j++) s += e.kl[i][j] * ul[j]; f3[i] = s - (pq ? pq[i] : 0); }
+        if (e.N0) { const c = e.N0 / e.L; for (const d of [1, 2]) { const v = c * (ul[d] - ul[d + 6]); f3[d] += v; f3[d + 6] -= v; } }
         forces.set(mid, f3);
       }
       const res = { reactions, forces, u, applied: F, mloads };
@@ -2876,6 +2889,26 @@ var Engine = (() => {
     const fa = ctx ? ctx.fa : frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
     const { cases, zones, shares } = towerLoadCases(input, tw, loads, stackWind, ka);
     for (const lc of cases) fa.run(lc);
+    // second-order (P-delta) run of the wind cases: geometric stiffness from the gravity axial forces of the design loads
+    let pDelta = null;
+    if (T.secondOrder !== false) {
+      const LSg = isLimitState(input), gam = LSg ? 1.5 : 1.0;
+      const geoN = new Map();
+      for (const m of tw.members) { const e = fa.members.get(m.id); const nm = (fa.station("DL", m.id, e.L / 2)[0] + fa.station("LL", m.id, e.L / 2)[0]) * gam; if (Math.abs(nm) > 1e-6) geoN.set(m.id, nm); }
+      const topN = tw.stackNodes[tw.stackNodes.length - 1], legTop = tw.levelNodes.get(tw.top).legs;
+      const d1 = {}; for (const lc of cases.filter((c3) => c3.set)) { d1[lc.id] = { stack: Math.hypot(...[0, 2].map((k) => fa.disp(lc.id, topN)[k])), tower: Math.max(...legTop.map((n2) => Math.hypot(fa.disp(lc.id, n2)[0], fa.disp(lc.id, n2)[2]))), legs: tw.legBase.map((n2) => fa.results.get(lc.id).reactions.get(n2)[1]) }; }
+      const fa2 = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports }, { geoN });
+      let ampS = 1, ampT = 1, ampL = 1, gov = null;
+      for (const lc of cases.filter((c3) => c3.set)) {
+        const res = fa2.run(lc); fa.results.set(lc.id, res);
+        const s2 = Math.hypot(...[0, 2].map((k) => fa.disp(lc.id, topN)[k])), t2 = Math.max(...legTop.map((n2) => Math.hypot(fa.disp(lc.id, n2)[0], fa.disp(lc.id, n2)[2])));
+        const l2 = tw.legBase.map((n2) => res.reactions.get(n2)[1]);
+        const aS = d1[lc.id].stack > 1e-9 ? s2 / d1[lc.id].stack : 1, aT = d1[lc.id].tower > 1e-9 ? t2 / d1[lc.id].tower : 1;
+        const m1 = Math.max(...d1[lc.id].legs.map(Math.abs)), aL = m1 > 1 ? Math.max(...l2.map(Math.abs)) / m1 : 1;
+        if (aT > ampT) { ampT = aT; gov = lc.id; } ampS = Math.max(ampS, aS); ampL = Math.max(ampL, aL);
+      }
+      pDelta = { gravityFactor: gam, ampStackTop: ampS, ampTowerTop: ampT, ampLegReaction: ampL, governing: gov, basis: "IS 800:2007 cl 4.4.3.1(b) and Annex B: second-order elastic analysis, geometric stiffness of the " + (LSg ? "1.5 x (DL + LL)" : "DL + LL") + " axial forces, applied to every wind case" };
+    }
     const seis = towerSeismic(input, tw, fa, seisParams);
     const windS = cases.filter((c3) => c3.set === "S").map((c3) => c3.id);
     const windG = cases.filter((c3) => c3.set === "G").map((c3) => c3.id);
@@ -2957,7 +2990,45 @@ var Engine = (() => {
       wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
       memberRows, worstWS: worst("ws"), worstLS: worst("ls"), slenderFails: memberRows.filter((r) => !r.slOk),
       fieldS, fieldG, fieldEQ, seismic: seis ? seis.summary : null, topDeflectionCm: topDefl, towerTopDeflectionCm: towerTopDefl, modes,
-      bolts, steelKg, steelKgWithFactor: steelKg * T.selfWeightFactor, groupsKg, weak: fa.weak
+      bolts, steelKg, steelKgWithFactor: steelKg * T.selfWeightFactor, groupsKg, weak: fa.weak, pDelta
+    };
+  }
+  /** Stack base "envelope": the frame is solved with the stack base fixed and again pinned; each member, the stack shell,
+   *  the legs and their bolts are designed for the worse of the two. */
+  function towerAnalysisEnvelope(input, segments, loads, stackWind, ka, E_stack, ctx, seisParams) {
+    const T0 = towerConfig(input);
+    if (T0.stackBase !== "envelope") return towerAnalysis(input, segments, loads, stackWind, ka, E_stack, ctx, seisParams);
+    const withBase = (b) => ({ ...input, support: { ...input.support, tower: { ...(input.support?.tower || {}), stackBase: b } } });
+    const A = towerAnalysis(withBase("fixed"), segments, loads, stackWind, ka, E_stack, ctx, seisParams);
+    const B = towerAnalysis(withBase("pinned"), segments, loads, stackWind, ka, E_stack, null, seisParams);
+    const tag = (rows, sfx, lbl) => rows.map((r) => ({ ...r, id: r.id + "-" + sfx, name: r.name + " \u00B7 " + lbl, base: lbl }));
+    const LS = A.method === "LS";
+    const wsReac = [...tag(A.wsReactions, "F", "fixed stack base"), ...tag(B.wsReactions, "P", "pinned stack base")];
+    const lsReac = [...tag(A.lsReactions, "F", "fixed stack base"), ...tag(B.lsReactions, "P", "pinned stack base")];
+    const envelope = (rows) => {
+      let comp = { v: -1e99 }, upl = { v: 1e99 }, shear = { v: 0 };
+      for (const r of rows) r.legs.forEach((x, L) => { if (x[1] > comp.v) comp = { v: x[1], combo: r.id, name: r.name, leg: L }; if (x[1] < upl.v) upl = { v: x[1], combo: r.id, name: r.name, leg: L }; const h = Math.hypot(x[0], x[2]); if (h > shear.v) shear = { v: h, combo: r.id, name: r.name, leg: L }; });
+      return { compression: comp, uplift: upl, shear };
+    };
+    const bRows = new Map(B.memberRows.map((r) => [r.id, r]));
+    const memberRows = A.memberRows.map((a) => {
+      const b = bRows.get(a.id); if (!b) return { ...a, base: "fixed" };
+      const pick = (k) => (b[k]?.ratio ?? 0) > (a[k]?.ratio ?? 0) ? { ...b[k], comboName: b[k].comboName + " (pinned stack base)" } : { ...a[k], comboName: a[k].comboName + " (fixed stack base)" };
+      const ws = pick("ws"), ls = pick("ls");
+      return { ...a, ws, ls, design: LS ? ls : ws, compDLLL: a.compDLLL || b.compDLLL, slOk: a.slOk && b.slOk, base: (LS ? ls : ws).comboName.includes("pinned") ? "pinned" : "fixed" };
+    });
+    const maxField = (f1, f2) => f1 && f2 ? { moment: f1.moment.map((v, i) => Math.max(v, f2.moment[i])), shear: f1.shear.map((v, i) => Math.max(v, f2.shear[i])) } : (f1 || f2);
+    const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
+    const T = { ...A.config, stackBase: "envelope" };
+    return {
+      ...A, config: T, ms: A.ms + B.ms, modes: (B.modes[0]?.frequency ?? 1e9) < (A.modes[0]?.frequency ?? 1e9) ? B.modes : A.modes,
+      wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
+      memberRows, worstWS: worst("ws"), worstLS: worst("ls"), slenderFails: memberRows.filter((r) => !r.slOk),
+      fieldS: maxField(A.fieldS, B.fieldS), fieldG: maxField(A.fieldG, B.fieldG), fieldEQ: maxField(A.fieldEQ, B.fieldEQ),
+      topDeflectionCm: Math.max(A.topDeflectionCm, B.topDeflectionCm), towerTopDeflectionCm: Math.max(A.towerTopDeflectionCm, B.towerTopDeflectionCm),
+      bolts: legBoltCheck(input, T, LS ? lsReac : wsReac, LS),
+      pDelta: A.pDelta && B.pDelta ? { ...A.pDelta, ampStackTop: Math.max(A.pDelta.ampStackTop, B.pDelta.ampStackTop), ampTowerTop: Math.max(A.pDelta.ampTowerTop, B.pDelta.ampTowerTop), ampLegReaction: Math.max(A.pDelta.ampLegReaction, B.pDelta.ampLegReaction) } : (A.pDelta || B.pDelta),
+      envelope: { fixed: { topDeflectionCm: A.topDeflectionCm, f1: A.modes[0]?.frequency, stackBaseMoment: A.fieldS.moment[A.fieldS.moment.length - 1], worst: (LS ? A.worstLS?.ls : A.worstWS?.ws)?.ratio }, pinned: { topDeflectionCm: B.topDeflectionCm, f1: B.modes[0]?.frequency, stackBaseMoment: B.fieldS.moment[B.fieldS.moment.length - 1], worst: (LS ? B.worstLS?.ls : B.worstWS?.ws)?.ratio } }
     };
   }
   function legBoltCheck(input, T, reacRows, LS) {
@@ -3089,6 +3160,19 @@ var Engine = (() => {
       const ref = { id: "REF", member: tw.stackMembers.map((sm) => ({ member: sm.id, type: "UNI", vec: [1, 0, 0], w: refStackForces[sm.segIndex - 1] || 0 })), nodal: [] };
       fa.run(ref); refDeflectionCm = fa.disp("REF", tw.stackNodes[tw.stackNodes.length - 1])[0] * 100;
     }
+    // stack base envelope: the pinned base is the more flexible frame; its lower frequency governs gust and vortex checks
+    if (towerConfig(input).stackBase === "envelope") {
+      const inP = { ...input, support: { ...input.support, tower: { ...(input.support?.tower || {}), stackBase: "pinned" } } };
+      const twP = buildTower(inP, segments, E_stack); const faP = frameAnalyse({ nodes: twP.nodes, members: twP.members, supports: twP.supports });
+      const casesP = towerLoadCases(inP, twP, loads, {}, 1).cases; faP.run(casesP.find((c3) => c3.id === "DL"));
+      const FdP = faP.results.get("DL").applied; const massP = new Map(); faP.ids.forEach((id, k) => { const w = Math.abs(FdP[k * 6 + 1]); if (w) massP.set(id, w / 9.80665); });
+      const modeP = faP.modes(massP, 1)[0];
+      if (modeP.frequency < mode.frequency) {
+        let refP = refDeflectionCm;
+        if (refStackForces) { faP.run({ id: "REF", member: twP.stackMembers.map((sm) => ({ member: sm.id, type: "UNI", vec: [1, 0, 0], w: refStackForces[sm.segIndex - 1] || 0 })), nodal: [] }); refP = Math.max(refDeflectionCm ?? 0, faP.disp("REF", twP.stackNodes[twP.stackNodes.length - 1])[0] * 100); }
+        return { ...modeP, refDeflectionCm: refP, governingBase: "pinned", ctx: { tw, fa } };
+      }
+    }
     return { ...mode, refDeflectionCm, ctx: { tw, fa } };
   }
   // src/engine/validation.ts
@@ -3104,16 +3188,18 @@ var Engine = (() => {
       "Design method", "IS 800:2007 cl 10.3, 8.2, 7.1.2; IS 456:2000 cl 26.2.1.1, 34.4"));
     if (r.tower) {
       const tw = r.tower, T = tw.config, m = tw.method;
-      out.push(f("warning", "tower-preliminary", "Preliminary — not for construction", "Structurally supported design is preliminary in this version. Still on the free-standing (cantilever) basis: gust factor, across-wind / strakes, top deflection limit, P-delta, overturning and sliding (stack alone), stack base plate and anchors, stack footing. Not yet checked: tie brackets and local shell stress at the ties, tower connections, tower leg base plates and footings, foundation of the whole system. Check these by hand before issue.", "Supporting structure", "Stack Studio applicability audit, steps 2–3"));
+      out.push(f("warning", "tower-preliminary", "Preliminary \u2014 not for construction", "Structurally supported design is preliminary in this version. Still on the free-standing (cantilever) basis: gust factor, across-wind / strakes, overturning and sliding (stack alone), stack footing. Not yet checked: tie collars and local shell stress at the ties, tower bolted joints, tower leg base plates, and the foundation under the whole tower and stack. Check these by hand before issue.", "Supporting structure", "Stack Studio applicability audit, steps 3\u20134"));
+      if (r.tower.pDelta) out.push(f("info", "tower-pdelta", "Second-order (P-delta) analysis included", `Wind cases solved with the geometric stiffness of the gravity axial forces. Amplification of the tower top deflection ${round2(r.tower.pDelta.ampTowerTop, 3)}, stack top ${round2(r.tower.pDelta.ampStackTop, 3)}, leg reactions ${round2(r.tower.pDelta.ampLegReaction, 3)}. Member moments already include it; member checks keep the IS 800 interaction factors of cl 9.3.2.2.`, "Supporting structure", "IS 800:2007 cl 4.4.3.1(b), Annex B"));
+      if (r.tower.envelope) out.push(f("info", "tower-envelope", "Stack base designed for fixed and pinned", `The frame was solved twice. Fixed base: stack base moment ${round2(r.tower.envelope.fixed.stackBaseMoment, 0)} kg\u00B7m, worst member ratio ${round2(r.tower.envelope.fixed.worst, 3)}. Pinned base: stack top deflection ${round2(r.tower.envelope.pinned.topDeflectionCm, 2)} cm, f1 ${round2(r.tower.envelope.pinned.f1, 3)} Hz, worst member ratio ${round2(r.tower.envelope.pinned.worst, 3)}. Every member, the shell, the legs and the bolts use the worse of the two; gust and vortex checks use the lower frequency.`, "Supporting structure"));
       const worstM = m === "LS" ? tw.worstLS : tw.worstWS, wr = worstM ? (m === "LS" ? worstM.ls : worstM.ws) : null;
       out.push(f("info", "tower-model", "Structurally supported stack: 3D frame analysis", `Stack and ${round2(T.baseWidth, 2)} m square tower analysed as one frame (${tw.nodes} nodes, ${tw.members} members), 8 wind directions including wind onto a corner. The stack's wind moments and shears, its top deflection and the first frequency come from this model instead of the free-standing cantilever.`, "Supporting structure", "IS 875 (Part 3):2015 cl 7.4.3.5; IS 800:2007"));
       if (wr && wr.ratio > 1) out.push(f("error", "tower-member", `Tower member over-stressed: ratio ${round2(wr.ratio, 2)}`, `${worstM.group} member ${worstM.id} (${worstM.section}) in ${wr.comboName}, clause ${wr.clause}. ${tw.memberRows.filter((x) => x.design.ratio > 1).length} member(s) exceed 1.0.`, "Supporting structure", m === "LS" ? "IS 800:2007 Sections 7-9" : "IS 800:2007 Section 11"));
       if (tw.slenderFails.length) out.push(f("error", "tower-slender", `${tw.slenderFails.length} member(s) exceed the slenderness limit`, `Worst KL/r ${round2(Math.max(...tw.slenderFails.map((x) => x.KLr)), 1)} (${tw.slenderFails[0].group}). Limit 180 where the member is in compression under dead + imposed load, 250 where compression comes only from wind. Effective length factor K = ${T.kFactor}; cl 7.2.4 allows 0.7 to 1.0 for members of braced frames.`, "Supporting structure", "IS 800:2007 cl 3.8, Table 3"));
       if ((tw.bolts.worst?.ratio ?? 0) > 1) out.push(f("error", "tower-bolts", "Leg anchor bolts over-stressed", `Interaction ${round2(tw.bolts.worst.ratio, 2)} in ${tw.bolts.worst.name}.`, "Supporting structure", "IS 800:2007 cl 11.6.2.5 / 10.3.6"));
-      const isCorner = (x) => /^S-S(45|135|225|315)[ab]$/.test(x.id); const face = tw.wsReactions.filter((x) => !isCorner(x)); const corner = tw.wsReactions.filter(isCorner);
+      const isCorner = (x) => /^S-S(45|135|225|315)[ab](-[FP])?$/.test(x.id); const face = tw.wsReactions.filter((x) => !isCorner(x)); const corner = tw.wsReactions.filter(isCorner);
       const maxC = (rows) => Math.max(...rows.flatMap((x) => x.legs.map((l) => l[1])));
       if (corner.length && maxC(corner) > 1.05 * maxC(face)) out.push(f("warning", "tower-corner", "Wind onto a corner governs the legs", `Largest leg compression ${Math.round(maxC(corner))} kg with wind onto a corner against ${Math.round(maxC(face))} kg with wind onto a face. A design checked for face wind only would miss this.`, "Supporting structure", "IS 875 (Part 3):2015 cl 7.4.3.5, Table 34"));
-      out.push(f("warning", "tower-fy", `Tower tube yield strength taken as ${T.fy} kg/cm2`, "IS 1239 (Part 1) gives a minimum tensile strength (320 MPa) but no yield strength. The yield strength used must be guaranteed by the purchase specification or mill certificates.", "Supporting structure", "IS 1239 (Part 1):2004 cl 14.1"));
+      out.push(f(T.fy > 2141 + 1 ? "warning" : "info", "tower-fy", `Tower tube yield strength taken as ${T.fy} kg/cm2 (${round2(T.fy / 10.1972, 0)} MPa)`, T.fy > 2141 + 1 ? "Above 210 MPa. IS 1239 (Part 1) gives a minimum tensile strength (320 MPa) but no yield strength, and IS 800 cl 2.2.3 allows other steels only with suitably modified design strengths backed by mill test results (cl 2.2.3.1). Use this value only with mill certificates or tubes bought to IS 1161." : "210 MPa: IS 1239 gives no yield strength, so the tubes are taken at IS 1161 grade YSt 210 (fu 330 MPa, matching IS 1239's 320 MPa). Use a higher value only with mill certificates or tubes bought to IS 1161.", "Supporting structure", "IS 1239 (Part 1):2004 cl 14.1; IS 800:2007 cl 2.2.3; IS 1161"));
       if (tw.seismic) {
         const sz = tw.seismic;
         out.push(f("info", "tower-seismic", "Seismic by response spectrum on the stack + tower frame", `${sz.nModes} modes, SRSS, plus the missing-mass residual at zero period. R = ${sz.R} (braced frame), I = ${sz.I}, Z = ${sz.Z}, seismic weight ${Math.round(sz.seismicWeight)} kg (dead + ${Math.round(sz.liveFraction * 100)} % imposed). Base shear ${Math.round(sz.baseShearX)} kg (x) / ${Math.round(sz.baseShearZ)} kg (z). The stack's seismic moments for the shell, flanges and base come from this analysis.`, "Supporting structure", "IS 1893 (Part 1):2016 cl 7.7.5; Table 9"));
@@ -3547,7 +3633,7 @@ var Engine = (() => {
     let tower = null;
     if (structural) {
       // Stack wind fields come from the 3D frame (stack tied to the tower), worst of 8 wind directions.
-      tower = towerAnalysis(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total) }, ka, E_ACTIVE, towerCtx, (() => {
+      tower = towerAnalysisEnvelope(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total) }, ka, E_ACTIVE, towerCtx, (() => {
         const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
         return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
       })());
@@ -3882,7 +3968,7 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "2.7.0";
+  var ENGINE_VERSION = "2.8.0";
   var ENGINE_DATE = "2026-11-04";
   var ENGINE_CHANGELOG = [
     { version: "2.3.0", change: "Load combinations now follow IS 6533-2 cl 6.5 (a) to (d), each tagged with its clause: DL + WL and DL + EQ without imposed load added (C10, C11, C12); C5 removed (a wind stress increase that cl 7.10 does not allow); C6 0.9 DL + 1.5 WL kept but off, as it has no IS 6533 basis. Foundation is designed for every foundation combination, the way STAAD support reactions feed a foundation design: anchor bolts, chair, concrete and RC pad are checked per combination and the governing one reported, with new per-combination tables. Combinations without imposed load use the minimum (corroded) dead weight. Overturning and sliding now use IS 456 cl 20.1 / 20.2 (only dead load restoring, FOS 1.4/0.9 = 1.56) instead of an un-cited 1.5 that counted the imposed load as restoring. Old design files are upgraded on opening, with a note." },
@@ -5338,7 +5424,9 @@ var Engine = (() => {
         ["Horizontal levels", tw.geometry.levels.map((v) => n(v, 3)).join(", ") + " m", "input"],
         ["Bracing", T.bracing === "X" ? "X bracing" : "inverted V (chevron) to the mid-point of each horizontal", "input"],
         ["Stack tie levels", tw.geometry.ties.map((v) => n(v, 3)).join(", ") + " m; tie frame half-size " + n(T.tieHalfSize, 3) + " m", "input"],
-        ["Leg supports / stack base", T.legSupport + " / " + T.stackBase, "input"],
+        ["Leg supports / stack base", T.legSupport + " / " + (T.stackBase === "envelope" ? "envelope of fixed and pinned (each part designed for the worse)" : T.stackBase), "input"],
+        ...(tw.envelope ? [["Fixed vs pinned stack base", `stack top deflection ${n(tw.envelope.fixed.topDeflectionCm, 2)} / ${n(tw.envelope.pinned.topDeflectionCm, 2)} cm; f1 ${n(tw.envelope.fixed.f1, 3)} / ${n(tw.envelope.pinned.f1, 3)} Hz; stack base moment ${n(tw.envelope.fixed.stackBaseMoment, 0)} / ${n(tw.envelope.pinned.stackBaseMoment, 0)} kg\u00B7m; worst member ratio ${n(tw.envelope.fixed.worst, 3)} / ${n(tw.envelope.pinned.worst, 3)}`, "both solved"]] : []),
+        ...(tw.pDelta ? [["Second-order (P-delta)", `wind cases solved with the geometric stiffness of ${tw.pDelta.gravityFactor === 1 ? "DL + LL" : "1.5 (DL + LL)"} axial forces. Amplification: stack top ${n(tw.pDelta.ampStackTop, 3)}, tower top ${n(tw.pDelta.ampTowerTop, 3)}, leg reactions ${n(tw.pDelta.ampLegReaction, 3)}`, "IS 800:2007 cl 4.4.3.1(b), Annex B"]] : [["Second-order (P-delta)", "not included (first-order analysis)", "input"]]),
         ["Model size", tw.nodes + " nodes, " + tw.members + " members, " + tw.dof + " free degrees of freedom", ""],
         ["Tower steel (take-off)", n(tw.steelKg, 0) + " kg (x " + n(T.selfWeightFactor, 2) + " for connections in the dead load = " + n(tw.steelKgWithFactor, 0) + " kg)", "IS 1239 (Part 1):2004 Tables 3-5"],
         ["Grating dead / imposed", n(T.gratingDead, 0) + " / " + n(T.gratingLive, 0) + " kg/m\u00B2 on " + n(tw.gratingArea, 2) + " m\u00B2, shared to the beams by the 45\u00B0 (nearest beam) rule", "input"],
@@ -5382,7 +5470,7 @@ var Engine = (() => {
       // Structurally supported: preliminary basis flagged in the roll-up, tower row added.
       const twSt = r.summary.status.tower ?? "PASS";
       const P = " (preliminary: cantilever basis)";
-      statusTable.rows = statusTable.rows.map((row) => /^(Overturning|Concrete footing|Deflection|Foundation)/.test(row[0]) ? [row[0] + P, row[1]] : row);
+      statusTable.rows = statusTable.rows.map((row) => /^(Overturning|Concrete footing|Foundation)/.test(row[0]) ? [row[0] + P, row[1]] : row);
       statusTable.rows.splice(statusTable.rows.length - 1, 0, ["Supporting tower \u2014 IS 800:2007 members, slenderness, leg bolts", twSt]);
       statusTable.status.splice(statusTable.status.length - 1, 0, twSt);
       statusTable.rows[statusTable.rows.length - 1] = ["FINAL STATUS (PRELIMINARY \u2014 not for construction)", statusTable.rows[statusTable.rows.length - 1][1]];
@@ -5404,9 +5492,10 @@ var Engine = (() => {
     if (!r.tower) return sheetsOut;
     // Structurally supported: hide tables that describe the free-standing cantilever only
     // (the 3D frame replaces them), and flag the ones still on the cantilever basis.
-    const hideT = new Set([massTable, rayleighTable, modalTable, femTable, modeShapeTable, deflectionCaseTable, nodeDispTable, reactionTable, spectrumTable, seismicDist].filter(Boolean));
+    const hideT = new Set([massTable, rayleighTable, modalTable, femTable, modeShapeTable, deflectionCaseTable, nodeDispTable, reactionTable, spectrumTable, seismicDist, pDeltaTable].filter(Boolean));
     const prelimNote = "PRELIMINARY for a structurally supported stack: this table still uses the free-standing cantilever basis. ";
-    const prelimT = new Set([gustTable, acrossTable, deflectionTable, pDeltaTable, globalStabilityTable, padTable, padComboTable, foundationComboTable, baseChecks].filter(Boolean));
+    const prelimT = new Set([gustTable, acrossTable, globalStabilityTable, padTable, padComboTable, foundationComboTable, baseChecks].filter(Boolean));
+    deflectionTable.note = "Structurally supported: stack top deflection from the 3D frame (second-order, worst of 8 wind directions" + (r.tower.config.stackBase === "envelope" ? ", worse of fixed and pinned stack base" : "") + ") under unfactored wind, against H/" + r.input.assumptions.deflectionLimitRatio + " of IS 6533 (Part 2) cl 7.4.";
     return sheetsOut.map((sh) => ({ ...sh, tables: sh.tables.filter((t) => t && !hideT.has(t)).map((t) => prelimT.has(t) ? { ...t, title: t.title + " \u2014 preliminary", note: prelimNote + (t.note || "") } : t) }));
   }
 
