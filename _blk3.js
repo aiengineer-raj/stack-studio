@@ -951,11 +951,15 @@
         else b.appendChild(mk('Download STAAD file (.std)', null));
         b.appendChild(el('p', 'hint', 'Writes this frame for STAAD.Pro exactly as the tool analyses it: joints, members, sections, supports, releases, every load case and every combination (seismic left out: add it in STAAD). Open it in STAAD, run it, and compare the support reactions with the Foundation loads sheet.'));
       })();
-      b.appendChild(el('p', 'hint', 'Square tower, legs at the four corners, stack on the centre line. Elevations are from the stack base. The stack is tied to the tower at the tie levels by four struts released at the stack end, so the stack carries its own weight and the tower takes the horizontal load.'));
+      var tri0 = Number(tw0.legs) === 3;
+      b.appendChild(field('Tower plan', null, select(tri0 ? '3' : '4', [{ v: '4', t: 'Square, four legs' }, { v: '3', t: 'Triangular, three legs' }], function (v) { recompute(function (d) { var T9 = d.support.tower; T9.legs = Number(v);
+        if (T9.legs === 3) { var need = Math.ceil((4.74 * (T9.tieHalfSize || 0) + 0.1) * 20) / 20; if (!(T9.baseWidth >= need)) T9.baseWidth = need; if (T9.topWidth > 0 && T9.topWidth < need) T9.topWidth = need >= T9.baseWidth ? 0 : need; } }); })));
+      if (tri0) b.appendChild(el('p', 'hint', 'Three-leg tower: an equilateral triangle with the stack at its centre. Legs 1 and 2 stand on the front face, leg 3 at the back. The width below is the side of the triangle (c/c of legs); it must be at least 4.73 x the tie frame half-size, and is widened to that when you switch to three legs' + (tw0.tieHalfSize ? ' (' + (4.74 * tw0.tieHalfSize + 0.1).toFixed(2) + ' m here)' : '') + '. Wind: IS 875 (Part 3) Table 33 (flat-sided members) or Table 35 (all round members), the same load for every wind direction.'));
+      b.appendChild(el('p', 'hint', (tri0 ? 'Triangular tower, legs at the three corners' : 'Square tower, legs at the four corners') + ', stack on the centre line. Elevations are from the stack base. The stack is tied to the tower at the tie levels by four struts released at the stack end, so the stack carries its own weight and the tower takes the horizontal load.'));
       N(b, 'Tower width at the base (c/c of legs)', 'support.tower.baseWidth', 'm', 0.05);
       N(b, 'Tower width at the top (0 = straight tower)', 'support.tower.topWidth', 'm', 0.05, { hint: 'Tapered tower: enter a width smaller than the base. The tower narrows in a straight line from the base and stays centred on the stack.' + (result.tower && result.tower.geometry.tapered ? ' Now ' + result.tower.geometry.W + ' m to ' + result.tower.geometry.Wtop + ' m at EL ' + result.tower.geometry.taperTopEl + ' m.' : '') });
       N(b, 'Taper ends at elevation (0 = tower top)', 'support.tower.taperTopEl', 'm', 0.5, { hint: 'Above this level the tower is straight at the top width. Use a horizontal level.' });
-      LIST(b, 'Horizontal levels', 'support.tower.levels', 'm', 'Every level gets horizontals on all four faces; the highest is the top platform. Separate with commas.');
+      LIST(b, 'Horizontal levels', 'support.tower.levels', 'm', 'Every level gets horizontals on every face; the highest is the top platform. Separate with commas.');
       var PATS = [{ v: 'invertedV', t: 'Inverted V (to mid-point of the horizontal above)' }, { v: 'X', t: 'X bracing' }, { v: 'V', t: 'V (to mid-point of the horizontal below)' }, { v: 'diagonal', t: 'Single diagonal, alternating panel by panel' }];
       var pz0 = (tw0.bracingPatterns || []).slice();
       S(b, 'Bracing' + (pz0.length ? ' (above the zones below)' : ''), 'support.tower.bracing', PATS);
@@ -1008,6 +1012,11 @@
       S(b, 'Second-order (P-delta)', 'support.tower.secondOrder', [{ v: true, t: 'Included (IS 800 cl 4.4.3.1(b))' }, { v: false, t: 'First-order only' }]);
       S(b, 'Stack diameter', 'support.tower.uniformDiameter', [{ v: true, t: 'Uniform: top = bottom, no flare' }, { v: false, t: 'Flared base (existing stack, Geometry tab inputs)' }], { hint: 'A structurally supported stack is normally a uniform cylinder. Choose flared only for an existing flared stack being extended and braced.' });
       if (STATE.fitMoves && STATE.fitMoves.length) b.appendChild(el('p', 'hint', 'Fitted to the stack: ' + STATE.fitMoves.join(' ')));
+      if (Number(tw0.legs) === 3) {
+        var lpT = (tw0.ladderPosition || (tw0.ladderOnTower === false ? 'stack' : 'inside')) === 'stack' ? 'stack' : 'outside';
+        b.appendChild(field('Cat ladder', null, select(lpT, [{ v: 'outside', t: 'Outside the tower, one face (ground to top platform)' }, { v: 'stack', t: 'On the stack (Geometry tab inputs)' }], function (v) { recompute(function (d) { d.support.tower.ladderPosition = v; }); })));
+        b.appendChild(el('p', 'hint', 'Three-leg tower: one ladder up a face of the tower (weight and wind shared by the two legs of that face), or the ladder on the stack. Flights inside the tower are not offered: the corner bays of a triangle are too tight for a caged ladder.'));
+      } else
       S(b, 'Cat ladder', 'support.tower.ladderPosition', [{ v: 'inside', t: 'Inside the tower, switching sides at each deck' }, { v: 'outsideAlternate', t: 'Outside, alternating faces at each deck' }, { v: 'outside', t: 'Outside the tower, one face (ground to top platform)' }, { v: 'stack', t: 'On the stack (Geometry tab inputs)' }], { hint: 'Inside: flight 1 from the ground in the left front bay, flight 2 from that deck in the right front bay, and so on, each arriving through a hatch with a guard rail and self-closing gate. Ladder weight and wind act on the leg at its bay.' });
       S(b, 'Platforms', 'support.tower.platformsOn', [{ v: 'tower', t: 'Tower decks (grating on tower beams)' }, { v: 'stack', t: 'Brackets on the stack (existing stack)' }], { hint: 'Tower decks: each Platforms-tab elevation must be a tower level. Each deck carries grating ' + tw0.gratingDead + ' kg/m2 plus the imposed load of its type on the Platforms tab: service ' + i.allowances.liveLoadService + ' kg/m2, landing ' + i.allowances.liveLoadLanding + ' kg/m2 (Unit weights tab). The stack carries none.' });
       if (Engine.towerLadderPosition(Object.assign({}, Engine.defaultTower, tw0)) === 'inside') {
@@ -2282,7 +2291,7 @@
       ['Corrosion allowance', i.materials.corrosionInternal + ' mm inside + ' + i.materials.corrosionExternal + ' mm outside'],
       ['Basic wind speed, Vb', i.wind.basicWindSpeed + ' m/s, terrain ' + i.wind.terrainCategory + ', ' + i.wind.designLife + '-year life'],
       ['Seismic', 'Zone ' + i.seismic.zone + ' (Z = ' + num(r.seismic.Z, 2) + '), ' + i.seismic.soil + ' soil, ' + i.seismic.foundation],
-      ['Support', r.tower ? 'Structurally supported: ' + num(r.tower.geometry.W, 2) + ' m square lattice tower to ' + num(r.tower.geometry.top, 2) + ' m, stack tied at ' + r.tower.geometry.ties.join(', ') + ' m (see "Supporting tower" in the calculation sheets)' : 'Self-supported']
+      ['Support', r.tower ? 'Structurally supported: ' + num(r.tower.geometry.W, 2) + (r.tower.geometry.tri ? ' m three-leg (triangular) lattice tower to ' : ' m square lattice tower to ') + num(r.tower.geometry.top, 2) + ' m, stack tied at ' + r.tower.geometry.ties.join(', ') + ' m (see "Supporting tower" in the calculation sheets)' : 'Self-supported']
     ]);
 
     h += '<h2>2 · Shell fabrication zones</h2><table><thead><tr><th>Zone</th><th>Type</th><th>Length (m)</th>' +
@@ -2993,7 +3002,11 @@
       var widthAt3 = function (y) { var ws = twr.geometry.widths || []; for (var q = 0; q < ws.length; q++) if (Math.abs(ws[q].y - y) < 1e-6) return ws[q].w; return twr.geometry.W; };
       decks3.forEach(function (yd) {
         var Wd = widthAt3(yd), hw = Wd / 2, lo3 = c0 - hw, hi3 = c0 + hw;
-        var deckShape = new THREE.Shape(); deckShape.moveTo(-hw, -hw); deckShape.lineTo(hw, -hw); deckShape.lineTo(hw, hw); deckShape.lineTo(-hw, hw); deckShape.lineTo(-hw, -hw);
+        var triLegs = null;
+        if (twr.geometry.tri) { var la = (twr.geometry.legPlanAt || []).filter(function (q) { return Math.abs(q.y - yd) < 1e-6; })[0]; triLegs = la ? la.legs : twr.geometry.legPlan; }
+        var deckShape = new THREE.Shape();
+        if (triLegs) { deckShape.moveTo(triLegs[0][0] - c0, triLegs[0][1] + c0); deckShape.lineTo(triLegs[1][0] - c0, triLegs[1][1] + c0); deckShape.lineTo(triLegs[2][0] - c0, triLegs[2][1] + c0); deckShape.lineTo(triLegs[0][0] - c0, triLegs[0][1] + c0); }
+        else { deckShape.moveTo(-hw, -hw); deckShape.lineTo(hw, -hw); deckShape.lineTo(hw, hw); deckShape.lineTo(-hw, hw); deckShape.lineTo(-hw, -hw); }
         var hole = new THREE.Path(); hole.absarc(0, 0, outerRadiusAt(Math.min(yd, H)) + 0.075, 0, Math.PI * 2, true); deckShape.holes.push(hole);
         var hs = hatches3.filter(function (h) { return Math.abs(h.y - yd) < 1e-6; });
         hs.forEach(function (h) { var hp = new THREE.Path(); hp.moveTo(h.x0 - c0, h.z0 + c0); hp.lineTo(h.x0 - c0, h.z1 + c0); hp.lineTo(h.x1 - c0, h.z1 + c0); hp.lineTo(h.x1 - c0, h.z0 + c0); hp.lineTo(h.x0 - c0, h.z0 + c0); deckShape.holes.push(hp); });
@@ -3011,7 +3024,8 @@
           var asc = az < bz; pts = [az].concat(gs.map(function (gp) { return asc ? [gp.z0, gp.z1] : [gp.z1, gp.z0]; }).reduce(function (a, b2) { return a.concat(b2); }, [])).concat([bz]);
           for (var q = 0; q + 1 < pts.length; q += 2) railRun(rg3, yd, ax, pts[q], bx, pts[q + 1], railMat, true);
         };
-        faceRun(0, lo3, -lo3, hi3, -lo3); faceRun(1, hi3, -lo3, hi3, -hi3); faceRun(2, hi3, -hi3, lo3, -hi3); faceRun(3, lo3, -hi3, lo3, -lo3);
+        if (triLegs) [[0, 1], [1, 2], [2, 0]].forEach(function (fc) { railRun(rg3, yd, triLegs[fc[0]][0], triLegs[fc[0]][1], triLegs[fc[1]][0], triLegs[fc[1]][1], railMat, true); });
+        else { faceRun(0, lo3, -lo3, hi3, -lo3); faceRun(1, hi3, -lo3, hi3, -hi3); faceRun(2, hi3, -hi3, lo3, -hi3); faceRun(3, lo3, -hi3, lo3, -lo3); }
         hs.forEach(function (h) {
           railRun(rg3, yd, h.x0, h.z0, h.x1, h.z0, railMat, false); railRun(rg3, yd, h.x0, h.z1, h.x1, h.z1, railMat, false);
           railRun(rg3, yd, h.gateX, h.z0, h.gateX, h.z1, gateMat, false);   // self-closing gate on the open side
@@ -3040,12 +3054,14 @@
         });
       } else if (lpos3 === 'outside') {
         // cat ladder outside the tower face on +x, ground to 1.0 m above the top platform, caged from 2.3 m
-        var legR = secD((twr.config.legSections[0] || {}).section) / 2, lxT = c0 + legR + 0.22, topL = twr.geometry.top + 1.0;
-        var ladT = new THREE.Group(); ladT.position.x = lxT;
+        // three-leg tower: on face 2 (legs 2-3), square to that face
+        var triL = !!twr.geometry.tri, fd0 = triL ? twr.geometry.W / (2 * Math.sqrt(3)) : c0;
+        var legR = secD((twr.config.legSections[0] || {}).section) / 2, lxT = fd0 + legR + 0.22, topL = twr.geometry.top + 1.0;
+        var ladT = new THREE.Group(); if (triL) { ladT.position.set(lxT * Math.cos(Math.PI / 6), 0, -lxT * Math.sin(Math.PI / 6)); ladT.rotation.y = Math.PI / 6; } else ladT.position.x = lxT;
         [-0.2, 0.2].forEach(function (z) { var st = new THREE.Mesh(new THREE.BoxGeometry(0.04, topL, 0.04), ladY()); st.position.set(0, topL / 2, z); st.castShadow = true; ladT.add(st); });
         for (var yy2 = 0.3; yy2 <= topL - 0.7; yy2 += 0.3) { var rg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 8), ladY()); rg.rotation.x = Math.PI / 2; rg.position.y = yy2; ladT.add(rg); }
         twr.geometry.levels.forEach(function (lv) {   // stand-off brackets back to the face horizontal at every level
-          [-0.2, 0.2].forEach(function (z) { var bk = new THREE.Mesh(new THREE.BoxGeometry(lxT - c0, 0.04, 0.04), ladY()); bk.position.set(-(lxT - c0) / 2, lv, z); ladT.add(bk); });
+          [-0.2, 0.2].forEach(function (z) { var bk = new THREE.Mesh(new THREE.BoxGeometry(lxT - fd0, 0.04, 0.04), ladY()); bk.position.set(-(lxT - fd0) / 2, lv, z); ladT.add(bk); });
         });
         var cFrom = 2.3, cxT = 0.25, crT = 0.42;
         for (var hy2 = cFrom; hy2 <= topL + 1e-6; hy2 += 0.9) {
@@ -3058,7 +3074,7 @@
       }
       // leg base plates
       var lpB = ((twr.config.legPlate || {}).B || 330) / 1000, lpT = ((twr.config.legPlate || {}).t || 25) / 1000;
-      [[-c0, -c0], [c0, -c0], [c0, c0], [-c0, c0]].forEach(function (p) {
+      (twr.geometry.tri ? twr.geometry.legPlan.map(function (q) { return [q[0] - c0, q[1] + c0]; }) : [[-c0, -c0], [c0, -c0], [c0, c0], [-c0, c0]]).forEach(function (p) {
         var bp = new THREE.Mesh(new THREE.BoxGeometry(lpB, lpT, lpB), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.5, roughness: 0.5 }));
         bp.position.set(p[0], lpT / 2, p[1]); bp.userData = { kind: 'ground', tower: true }; modelGroup.add(bp);
       });
@@ -3345,7 +3361,7 @@
     modelGroup.add(pad);
     if (r.towerDesign && r.tower) {
       var hwT = r.tower.geometry.W / 2, clT = r.towerDesign.raft.legPed;
-      [[-hwT, -hwT], [hwT, -hwT], [hwT, hwT], [-hwT, hwT]].forEach(function (p2) {
+      (r.tower.geometry.tri ? r.tower.geometry.legPlan.map(function (q) { return [q[0] - hwT, q[1] + hwT]; }) : [[-hwT, -hwT], [hwT, -hwT], [hwT, hwT], [-hwT, hwT]]).forEach(function (p2) {
         var lpd = new THREE.Mesh(new THREE.BoxGeometry(clT, hpM, clT), concMat()); lpd.position.set(p2[0], -hpM / 2, p2[1]);
         lpd.userData = { kind: 'ground', layer: 'footing' }; modelGroup.add(lpd);
       });

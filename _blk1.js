@@ -2279,6 +2279,7 @@ var Engine = (() => {
       strut: { n: 2, d: 20, grade: "4.6", t: 10 }, legSplice: { n: 4, d: 20, grade: "8.8" }, gussetFyMpa: 250, gussetFuMpa: 410, gussetFreeLength: 150
     },
     collar: { b: 150, t: 16, fyMpa: 250, fuMpa: 410, weld: 6 },          // tie collar: flat ring b (radial) x t (mm) welded round the stack
+    legs: 4,                       // 4 = square tower, 3 = equilateral triangular tower (IS 875-3 Tables 33, 35)
     topWidth: 0,                   // m, width at the top of a tapered tower (0 or the base width = straight tower)
     taperTopEl: 0,                 // m, elevation where the taper ends (0 = the tower top); straight above it
     bracingPatterns: [],           // [{ toEl, pattern }] bracing pattern by height zone ("invertedV" | "X" | "V" | "diagonal"); empty = one pattern
@@ -2304,7 +2305,7 @@ var Engine = (() => {
       top = r2(top);
     }
     T.levels = [...new Set(T.levels)].sort((a, b) => a - b);
-    if (!towerIsTapered(T) && towerLadderPosition(T) === "inside" && T.baseWidth / 2 - T.tieHalfSize < 1.0) {
+    if (!towerIsTri(T) && !towerIsTapered(T) && towerLadderPosition(T) === "inside" && T.baseWidth / 2 - T.tieHalfSize < 1.0) {
       T.ladderPosition = "outsideAlternate";
       moves.push(`Tower too narrow for a caged ladder inside (${(T.baseWidth / 2 - T.tieHalfSize).toFixed(2)} m between leg and tie frame): ladders put outside, alternating faces.`);
     }
@@ -2328,6 +2329,7 @@ var Engine = (() => {
   function towerIsTapered(T) { return Number(T.topWidth) > 0 && Number(T.topWidth) < Number(T.baseWidth) - 1e-9; }
   function towerLadderPosition(T) {
     const p0 = towerLadderPosition0(T);
+    if (towerIsTri(T)) return p0 === "stack" ? "stack" : "outside";   // three-leg tower: one ladder up a face, or on the stack
     // tapered tower: separate vertical flights cannot run outside an inclined face, so they go inside; a single ladder "outside"
     // (weight and wind only) stays, following the slope of the face
     return towerIsTapered(T) && p0 === "outsideAlternate" ? "inside" : p0;
@@ -2549,8 +2551,118 @@ var Engine = (() => {
       legPlate: { ...defaultTower.legPlate, ...(t.legPlate || {}) }, raft: { ...defaultTower.raft, ...(t.raft || {}) }, collar: { ...defaultTower.collar, ...(t.collar || {}) }, guide: { ...defaultTower.guide, ...(t.guide || {}) }, joints };
   }
   function isStructural(input) { return input.support?.type === "structural"; }
+  function towerIsTri(T) { return Number(T && T.legs) === 3; }
+  /** Three-leg tower: an equilateral triangle of side w(y) (c/c of legs) centred on the stack at (c, -c), c = base width / 2.
+   *  Face 0 (legs 1-2) is the front, parallel to x at z = -(c - inradius); leg 3 is the apex at the back. Faces 1 (legs 2-3) and
+   *  2 (legs 3-1) are the inclined sides. The tie frame is the same square of half-size a round the stack: its four lines run from
+   *  face to face, and the four struts meet it as in the square tower. Deck beams run parallel to the front face. Taper and bracing
+   *  patterns as in the square tower. Ladders: a single outside ladder on a face, or on the stack. */
+  function buildTowerTri(input, segments, E_stack_kgcm2) {
+    const T = towerConfig(input); const W = T.baseWidth, c = W / 2, a = T.tieHalfSize, S3 = Math.sqrt(3);
+    const levels = [...new Set(T.levels.map(Number).filter((v) => v > 0))].sort((p, q) => p - q);
+    const top = levels[levels.length - 1], stackH = input.geometry.totalHeight;
+    const ties = [...new Set(T.tieLevels.map(Number))].filter((v) => v <= stackH + 1e-9 && levels.some((l) => Math.abs(l - v) < 1e-6)).sort((p, q) => p - q);
+    const deckReq = (T.platformsOn ?? "tower") === "tower" ? (T.deckLevels || []).map(Number).filter((v) => v > 0) : [];
+    const deckMiss = [], decks = [top];
+    for (const v of deckReq) { const l = levels.find((q) => Math.abs(q - v) <= 0.05 + 1e-9); if (l === void 0) deckMiss.push(v); else if (!decks.some((d) => Math.abs(d - l) < 1e-6)) decks.push(l); }
+    decks.sort((p, q) => p - q);
+    const deckType = (y) => { const t = (T.deckTypes || []).find((q) => Math.abs(q.el - y) <= 0.05 + 1e-9); return t ? t.type : null; };
+    const deckInfo = decks.map((y) => ({ y, type: deckType(y) }));
+    const p0 = towerLadderPosition0(T), ladderPos = p0 === "stack" ? "stack" : "outside";
+    const Wt = Number(T.topWidth) > 0 && Number(T.topWidth) < W - 1e-9 ? Number(T.topWidth) : W, tapered = Wt < W - 1e-9;
+    const yTaper = Number(T.taperTopEl) > 0 ? Math.min(Number(T.taperTopEl), top) : top;
+    const wAt = (y) => !tapered || y >= yTaper - 1e-9 ? Wt : W + (Wt - W) * Math.max(0, y) / yTaper;
+    // plan measures at elevation y, in p = -z: front face at pf, apex at pa; half-width of the triangle at p
+    const pfAt = (y) => c - wAt(y) / (2 * S3), paAt = (y) => c + wAt(y) / S3;
+    const hwAt = (y, p) => Math.max(0, (wAt(y) / 2) * (paAt(y) - p) / (wAt(y) * S3 / 2));
+    const pEndAt = (y, x) => paAt(y) - Math.abs(x - c) * S3;        // where the line x = const meets an inclined face
+    const legXZ = (y) => { const w = wAt(y), pf = pfAt(y); return [[c - w / 2, -pf], [c + w / 2, -pf], [c, -paAt(y)]]; };
+    const inside = (y, x, z, margin = 0) => { const p = -z; return p > pfAt(y) + margin && p < paAt(y) && Math.abs(x - c) < hwAt(y, p) - margin * 1.2; };
+    if (ties.length || decks.length) for (const y of [...new Set([...ties, ...decks])]) if (hwAt(y, c + a) <= a + 0.02 || c - a <= pfAt(y) + 0.02)
+      throw new Error(`The tie frame (half-size ${a} m) does not fit inside the three-leg tower at EL ${y} m (side ${wAt(y).toFixed(2)} m). A triangular tower needs a side of at least ${(4.74 * a + 0.1).toFixed(2)} m for this tie frame (4.73 x the half-size). Widen the tower or reduce the tie frame half-size.`);
+    const nodes = new Map(); const key = new Map(); let nid = 1;
+    const node = (x, y, z) => { const k = `${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`; if (key.has(k)) return key.get(k); const id = nid++; nodes.set(id, [x, y, z]); key.set(k, id); return id; };
+    const members = []; let mid = 1;
+    const Esteel = T.E * 1e4, Gsteel = Esteel / 2.6;
+    const addMember = (i, j, group, secKey, extra = {}) => { if (i === j) return null; const s = towerSection(secKey);
+      const m = { id: mid++, i, j, group, secKey, sec: s, E: Esteel, G: Gsteel, A: s.A / 1e4, Iz: s.Iz / 1e8, Iy: s.Iy / 1e8, J: s.J / 1e8, massPerM: s.massPerM, ...extra }; members.push(m); return m; };
+    const legSecAt = (y) => (T.legSections.find((x) => y <= x.toEl + 1e-9) || T.legSections[T.legSections.length - 1]).section;
+    const strip = (from, to) => { const n2 = Math.max(1, Math.ceil((to - from) / T.gratingSpacing - 1e-9)); const out = []; for (let k = 1; k < n2; k++) out.push(from + (to - from) * k / n2); return out; };
+    const uniq = (arr) => [...new Set(arr.map((v) => +v.toFixed(6)))].sort((p, q) => p - q);
+    const levelNodes = new Map(); const allLevels = [0, ...levels];
+    const FACES = [[0, 1], [1, 2], [2, 0]];
+    for (const y of allLevels) { const L = legXZ(y); const legs = L.map(([x, z]) => node(x, y, z));
+      const faceMidXZ = FACES.map(([p, q]) => [(L[p][0] + L[q][0]) / 2, (L[p][1] + L[q][1]) / 2]);
+      levelNodes.set(y, { legs, faceMidXZ, faceMid: y === 0 ? [null, null, null] : faceMidXZ.map(([x, z]) => node(x, y, z)) }); }
+    for (let k = 0; k < allLevels.length - 1; k++) { const y0 = allLevels[k], y1 = allLevels[k + 1]; for (let L = 0; L < 3; L++) addMember(levelNodes.get(y0).legs[L], levelNodes.get(y1).legs[L], "leg", legSecAt((y0 + y1) / 2), { legIndex: L }); }
+    // horizontals and plan members
+    for (const y of levels) {
+      const isTop = Math.abs(y - top) < 1e-6, tieHere = ties.some((t) => Math.abs(t - y) < 1e-6), isDeck = decks.some((d) => Math.abs(d - y) < 1e-6);
+      const pf = pfAt(y), pa = paAt(y), L = legXZ(y), framed = tieHere || isTop || isDeck;
+      const tieP = framed ? [c - a, c + a] : [];
+      let zLines = [...tieP]; if (isTop || isDeck) zLines.push(...strip(pf, c - a), ...strip(c + a, pa).filter((p) => hwAt(y, p) > 0.15));
+      zLines = uniq(zLines);
+      const xLines = framed ? [c - a, c + a] : [];
+      const isTieLine = (v) => Math.abs(v - (c - a)) < 1e-9 || Math.abs(v - (c + a)) < 1e-9;
+      const innerGrp = (v) => isTop ? "topGrid" : (tieHere && isTieLine(v)) ? "tieFrame" : "deckGrid";
+      const secOf = (grp) => grp === "horizontal" ? T.horizontalSection : grp === "topPerimeter" ? T.topPerimeterSection : grp === "topGrid" || grp === "deckGrid" ? T.topGridSection : T.tieFrameSection;
+      const faceGrp = isTop ? "topPerimeter" : "horizontal";
+      // lines parallel to x at p (z = -p): between the two inclined faces
+      for (const p of zLines) { const hw = hwAt(y, p); const st = [c - hw, c + hw]; for (const x of xLines) if (Math.abs(x - c) < hw - 1e-6 && p <= pEndAt(y, x) + 1e-9) st.push(x); if (isTieLine(p)) st.push(c);
+        const s2 = uniq(st); const grp = innerGrp(p); for (let k = 0; k < s2.length - 1; k++) addMember(node(s2[k], y, -p), node(s2[k + 1], y, -p), grp, secOf(grp), { level: y, face: null }); }
+      // lines parallel to z at x = c -+ a: from the front face back to the inclined face
+      for (const x of xLines) { const pe = pEndAt(y, x); const st = [pf, pe, c]; for (const p of zLines) if (p < pe - 1e-6) st.push(p);
+        const s2 = uniq(st); const grp = innerGrp(x); for (let k = 0; k < s2.length - 1; k++) addMember(node(x, y, -s2[k]), node(x, y, -s2[k + 1]), grp, secOf(grp), { level: y, face: null }); }
+      // face horizontals, split at the mid-point and wherever a plan line lands
+      // face 0: front, along x
+      { const st = uniq([L[0][0], L[1][0], c, ...xLines]); for (let k = 0; k < st.length - 1; k++) addMember(node(st[k], y, -pf), node(st[k + 1], y, -pf), faceGrp, secOf(faceGrp), { level: y, face: 0 }); }
+      // faces 1 (x > c) and 2 (x < c): points by p from the front leg to the apex
+      for (const [fi, sg] of [[1, 1], [2, -1]]) {
+        const ps = [pf, pa, (pf + pa) / 2, ...zLines, ...xLines.map((x) => pEndAt(y, x)).slice(0, 1)];
+        const s2 = uniq(ps.filter((p) => p >= pf - 1e-9 && p <= pa + 1e-9));
+        for (let k = 0; k < s2.length - 1; k++) addMember(node(c + sg * hwAt(y, s2[k]), y, -s2[k]), node(c + sg * hwAt(y, s2[k + 1]), y, -s2[k + 1]), faceGrp, secOf(faceGrp), { level: y, face: fi });
+      }
+    }
+    // bracing
+    const panelPattern = [];
+    for (let k = 0; k < allLevels.length - 1; k++) {
+      const y0 = allLevels[k], y1 = allLevels[k + 1], loN = levelNodes.get(y0), hiN = levelNodes.get(y1);
+      const ym = (y0 + y1) / 2, bz = (T.bracingSections || []).find((z) => ym <= z.toEl + 1e-9), brSec = bz ? bz.section : T.bracingSection;
+      const pz = (T.bracingPatterns || []).find((z) => ym <= z.toEl + 1e-9); let pat = pz ? pz.pattern : T.bracing; if (pat === "V" && k === 0) pat = "invertedV";
+      panelPattern.push(pat);
+      FACES.forEach(([p, q], f3) => {
+        const ex = { truss: true, face: f3, panel: k };
+        if (pat === "X") { addMember(loN.legs[p], hiN.legs[q], "bracing", brSec, ex); addMember(loN.legs[q], hiN.legs[p], "bracing", brSec, ex); }
+        else if (pat === "diagonal") { if (k % 2 === 0) addMember(loN.legs[p], hiN.legs[q], "bracing", brSec, ex); else addMember(loN.legs[q], hiN.legs[p], "bracing", brSec, ex); }
+        else if (pat === "V") { addMember(hiN.legs[p], loN.faceMid[f3], "bracing", brSec, ex); addMember(loN.faceMid[f3], hiN.legs[q], "bracing", brSec, ex); }
+        else { addMember(loN.legs[p], hiN.faceMid[f3], "bracing", brSec, ex); addMember(hiN.faceMid[f3], loN.legs[q], "bracing", brSec, ex); }
+      });
+    }
+    // stack and struts: as in the square tower
+    const stackEls = new Set([0, stackH]); segments.forEach((s) => { stackEls.add(+s.elTop.toFixed(6)); stackEls.add(+s.elBottom.toFixed(6)); });
+    ties.forEach((t) => stackEls.add(+t.toFixed(6)));
+    const els = [...stackEls].filter((e) => e >= 0 && e <= stackH + 1e-9).sort((p, q) => p - q);
+    const stackNodes = els.map((e) => node(c, e, -c));
+    const segAt = (y) => segments.find((s) => y <= s.elTop + 1e-9 && y >= s.elBottom - 1e-9) || segments[segments.length - 1];
+    const Es = E_stack_kgcm2 * 1e4, stackMembers = [];
+    for (let k = 0; k < els.length - 1; k++) { const s = segAt((els[k] + els[k + 1]) / 2); const D = (s.avgOd - s.corrodedThickness) / 1e3, t = s.corrodedThickness / 1e3; const A = Math.PI * D * t, I = Math.PI * D ** 3 * t / 8;
+      const m = { id: mid++, i: stackNodes[k], j: stackNodes[k + 1], group: "stack", E: Es, G: Es / 2.6, A, Iz: I, Iy: I, J: 2 * I, massPerM: 0, segIndex: s.index, y0: els[k], y1: els[k + 1] }; members.push(m); stackMembers.push(m); }
+    const rel = new Array(12).fill(false); rel[1] = rel[3] = rel[4] = rel[5] = true;
+    for (const t of ties) { const sn = node(c, t, -c); for (const [x, z] of [[c - a, -c], [c + a, -c], [c, -(c - a)], [c, -(c + a)]]) addMember(sn, node(x, t, z), "strut", T.strutSection, { rel, level: t }); }
+    const supports = new Map(); const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
+    levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
+    supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
+    for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
+    const lo = (y) => c - wAt(y) / 2, hi = (y) => c + wAt(y) / 2;
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights: [], hatches: [], railGaps: [],
+      tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern, tri: true, nLegs: 3, inside, legXZ, pfAt, paAt,
+      ladderMoved: p0 !== "stack" && p0 !== "outside" };
+  }
+
   /** Builds nodes and members. Plan: legs at (0,0), (W,0), (W,-W), (0,-W) in x / z; stack on the centre line (W/2, -W/2). y up, from stack base. */
   function buildTower(input, segments, E_stack_kgcm2) {
+    if (towerIsTri(towerConfig(input))) return buildTowerTri(input, segments, E_stack_kgcm2);
     const T = towerConfig(input); const W = T.baseWidth, c = W / 2, a = T.tieHalfSize;
     const levels = [...new Set(T.levels.map(Number).filter((v) => v > 0))].sort((p, q) => p - q);
     const top = levels[levels.length - 1];
@@ -2757,7 +2869,7 @@ var Engine = (() => {
       let low = null;
       for (const m of tw.members) {
         if (m.group === "stack" || m.group === "leg" || onFace(m)) continue;
-        for (const [x, yy, z] of pts(m, 20)) if (yy > y + 0.05 && yy < y + T.headroomMin + 0.5 && x > tw.lo(y) + 0.1 && x < tw.hi(y) - 0.1 && z < -tw.lo(y) - 0.1 && z > -tw.hi(y) + 0.1) { const hcl = yy - y; if (!low || hcl < low.clear) low = { clear: hcl, member: m.id, group: m.group }; }
+        for (const [x, yy, z] of pts(m, 20)) if (yy > y + 0.05 && yy < y + T.headroomMin + 0.5 && (tw.tri ? tw.inside(y, x, z, 0.1) : x > tw.lo(y) + 0.1 && x < tw.hi(y) - 0.1 && z < -tw.lo(y) - 0.1 && z > -tw.hi(y) + 0.1)) { const hcl = yy - y; if (!low || hcl < low.clear) low = { clear: hcl, member: m.id, group: m.group }; }
       }
       // next tower level above (its face beams bound the space at the edges)
       const next = tw.levels.find((l) => l > y + 1e-6);
@@ -2778,16 +2890,22 @@ var Engine = (() => {
   var TABLE34_PHI = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5];
   var TABLE34 = { subFace: [2.4, 2.2, 1.9, 1.7, 1.6, 1.4], subCorner: [2.5, 2.3, 2.1, 1.9, 1.9, 1.9], supFace: [1.1, 1.2, 1.3, 1.4, 1.4, 1.4], supCorner: [1.2, 1.3, 1.6, 1.6, 1.6, 1.6] };
   var TOWER_DIRS = [0, 90, 180, 270, 45, 135, 225, 315];   // degrees from +x towards +z
+  // three-leg tower: wind square onto each face (270 front, 150, 30), onto each leg (90 apex, 330, 210), and along the front face (0, 180)
+  var TOWER_DIRS_TRI = [270, 150, 30, 90, 330, 210, 0, 180];
+  var TRI_FACE_NORMAL = [[0, 0, 1], [Math.sqrt(3) / 2, 0, -0.5], [-Math.sqrt(3) / 2, 0, -0.5]];   // outward, faces 0 (front), 1, 2
+  var TABLE35 = { sub: [1.8, 1.7, 1.6, 1.5, 1.5, 1.4], sup: [0.8, 0.8, 1.1, 1.1, 1.1, 1.2] };
   // nearest-beam (45 degree) share of a floor pressure onto the beams of one level; returns [{member, P, a}] point loads
   function floorShares(tw, y, samples = 80) {
     const ck = "shares@" + y; if (tw[ck]) return tw[ck];
     const beams = tw.members.filter((m) => m.level !== void 0 && Math.abs(m.level - y) < 1e-6 && m.group !== "strut");
     const W = tw.wAt(y), l0 = tw.lo(y), N = samples, dA = W * W / (N * N), nb = 8, bins = new Map();
     const segs = beams.map((m) => { const p = tw.nodes.get(m.i), q = tw.nodes.get(m.j); return { m, ax: p[0], az: p[2], dx: q[0] - p[0], dz: q[2] - p[2], L2: (q[0] - p[0]) ** 2 + (q[2] - p[2]) ** 2 }; });
+    const triP0 = tw.tri ? tw.pfAt(y) : 0, triD = tw.tri ? tw.paAt(y) - triP0 : 0, dAu = tw.tri ? W * triD / (N * N) : dA;
     for (let u = 0; u < N; u++) for (let v = 0; v < N; v++) {
-      const x = l0 + (u + 0.5) * W / N, z = -(l0 + (v + 0.5) * W / N); let best = null, bd = 1e9, bt = 0;
+      const x = l0 + (u + 0.5) * W / N, z = tw.tri ? -(triP0 + (v + 0.5) * triD / N) : -(l0 + (v + 0.5) * W / N); let best = null, bd = 1e9, bt = 0;
       for (const g of segs) { let t = ((x - g.ax) * g.dx + (z - g.az) * g.dz) / g.L2; t = Math.max(0, Math.min(1, t)); const d = (g.ax + t * g.dx - x) ** 2 + (g.az + t * g.dz - z) ** 2; if (d < bd - 1e-12) { bd = d; best = g; bt = t; } }
-      const k = Math.min(nb - 1, Math.floor(bt * nb)); const arr = bins.get(best.m.id) || new Float64Array(nb); arr[k] += dA; bins.set(best.m.id, arr);
+      if (tw.tri && !tw.inside(y, x, z)) continue;
+      const k = Math.min(nb - 1, Math.floor(bt * nb)); const arr = bins.get(best.m.id) || new Float64Array(nb); arr[k] += dAu; bins.set(best.m.id, arr);
     }
     const out = [];
     for (const [id, arr] of bins) { const g = segs.find((s) => s.m.id === id); const L = Math.sqrt(g.L2); for (let k = 0; k < nb; k++) if (arr[k]) out.push({ member: id, area: arr[k], a: L * (k + 0.5) / nb }); }
@@ -2814,9 +2932,12 @@ var Engine = (() => {
       // any flat-sided member in the face (square hollow sections, angles): Table 33 for square towers, wind onto a corner
       // 1.2 x the face load (cl 7.4.3.5 (a), (b)); all circular: Table 34 (cl 7.4.3.5 (d))
       const flat = face.some((m) => m.sec.type !== "pipe");
-      const cfFace = flat ? interp(Math.max(ph, 0.1), [0.1, 0.2, 0.3, 0.4, 0.5], [3.8, 3.3, 2.8, 2.3, 2.1]) : interp(ph, TABLE34_PHI, sub ? TABLE34.subFace : TABLE34.supFace);
-      const cfCorner = flat ? 1.2 * cfFace : interp(ph, TABLE34_PHI, sub ? TABLE34.subCorner : TABLE34.supCorner);
-      zones.push({ panel: k, y0, y1, h, ym, Ae, enclosed, phi, vz, vHourly, pz, pd, regime: flat ? "flat-sided (Table 33)" : sub ? "sub-critical" : "super-critical", DVd: Dmax * vHourly, cfFace, cfCorner, faceForce: cfFace * Ae * pd, cornerForce: cfCorner * Ae * pd, phiOutside: phi > 0.5 });
+      // three-leg tower: Table 33 (equilateral triangular towers) for flat-sided members, Table 35 for all-circular members;
+      // the load is taken as constant for any inclination of the wind to a face (cl 7.4.3.5 (c), (e))
+      const cfFace = tw.tri ? (flat ? interp(Math.max(ph, 0.1), [0.1, 0.2, 0.3, 0.4, 0.5], [3.1, 2.7, 2.3, 1.9, 1.5]) : interp(ph, TABLE34_PHI, sub ? TABLE35.sub : TABLE35.sup))
+        : flat ? interp(Math.max(ph, 0.1), [0.1, 0.2, 0.3, 0.4, 0.5], [3.8, 3.3, 2.8, 2.3, 2.1]) : interp(ph, TABLE34_PHI, sub ? TABLE34.subFace : TABLE34.supFace);
+      const cfCorner = tw.tri ? cfFace : flat ? 1.2 * cfFace : interp(ph, TABLE34_PHI, sub ? TABLE34.subCorner : TABLE34.supCorner);
+      zones.push({ panel: k, y0, y1, h, ym, Ae, enclosed, phi, vz, vHourly, pz, pd, regime: flat ? "flat-sided (Table 33)" : (sub ? "sub-critical" : "super-critical") + (tw.tri ? " (Table 35)" : ""), DVd: Dmax * vHourly, cfFace, cfCorner, faceForce: cfFace * Ae * pd, cornerForce: cfCorner * Ae * pd, phiOutside: phi > 0.5 });
     }
     return zones;
   }
@@ -2852,7 +2973,7 @@ var Engine = (() => {
     const lw = input.allowances?.ladderUnitWeight ?? 45;
     // outside: shared by the two legs of the ladder face; inside: each flight hangs off the leg at its corner bay
     const ladderLegs = [];   // {m, share}
-    if (lpos === "outside") tw.members.filter((m) => m.group === "leg" && (m.legIndex === lf || m.legIndex === (lf + 1) % 4)).forEach((m) => ladderLegs.push({ m, share: 0.5 }));
+    if (lpos === "outside") tw.members.filter((m) => m.group === "leg" && (m.legIndex === lf % tw.legBase.length || m.legIndex === (lf + 1) % tw.legBase.length)).forEach((m) => ladderLegs.push({ m, share: 0.5 }));
     if (lpos === "inside" || lpos === "outsideAlternate") for (const fl of tw.flights) tw.members.filter((m) => m.group === "leg" && m.legIndex === fl.leg).forEach((m) => { const y0 = tw.nodes.get(m.i)[1], y1 = tw.nodes.get(m.j)[1]; if (Math.min(y0, y1) >= fl.y0 - 1e-6 && Math.max(y0, y1) <= fl.y1 + 1e-6) ladderLegs.push({ m, share: 1 }); });
     for (const { m, share } of ladderLegs) DL.member.push({ member: m.id, type: "UNI", vec: down, w: lw * share });
     cases.push(DL, LL);
@@ -2860,16 +2981,17 @@ var Engine = (() => {
     const d = T.duct; if (d && (d.Fx || d.Fy || d.Fz)) { const sn = tw.stackNodes[tw.stackEls.reduce((bi, e, i) => Math.abs(e - d.el) < Math.abs(tw.stackEls[bi] - d.el) ? i : bi, 0)]; TH.nodal.push({ node: sn, F: [d.Fx || 0, d.Fy || 0, d.Fz || 0, 0, 0, 0] }); }
     cases.push(TH);
     const zones = towerWindZones(input, tw, ka);
-    for (const [setName, stackW] of Object.entries(stackWindSets)) for (const deg of TOWER_DIRS) {
+    for (const [setName, stackW] of Object.entries(stackWindSets)) for (const deg of (tw.tri ? TOWER_DIRS_TRI : TOWER_DIRS)) {
       const th = deg * Math.PI / 180, dir = [Math.cos(th), 0, Math.sin(th)];
-      const corner = deg % 90 !== 0;
+      const corner = !tw.tri && deg % 90 !== 0;
       const W = { id: `${setName}${deg}`, member: [], nodal: [], dir: deg, corner, set: setName };
       // stack: segment force spread over its pieces
       for (const sm of tw.stackMembers) { const f3 = stackW[sm.segIndex - 1] || 0; if (f3) W.member.push({ member: sm.id, type: "UNI", vec: dir, w: f3 / 1 }); }
       // tower: face wind on the two windward legs (report method), corner wind shared by the four legs
       const proj = (L) => { const p = tw.nodes.get(tw.legBase[L]); return p[0] * dir[0] + p[2] * dir[2]; };
-      const pr = [0, 1, 2, 3].map(proj); const minP = Math.min(...pr);
-      const windLegs = corner ? [0, 1, 2, 3] : [0, 1, 2, 3].filter((L) => Math.abs(pr[L] - minP) < 1e-6);
+      const LG = tw.legBase.map((_, L) => L);
+      const pr = LG.map(proj); const minP = Math.min(...pr);
+      const windLegs = corner || tw.tri ? LG : LG.filter((L) => Math.abs(pr[L] - minP) < 1e-6);
       for (const z of zones) {
         const F = corner ? z.cornerForce : z.faceForce; const w = F / (windLegs.length * z.h);
         for (const m of tw.members) if (m.group === "leg" && windLegs.includes(m.legIndex) && Math.abs(tw.nodes.get(m.i)[1] - z.y0) < 1e-6) W.member.push({ member: m.id, type: "UNI", vec: dir, w });
@@ -2880,11 +3002,12 @@ var Engine = (() => {
         for (const { m, share } of ladderLegs) { const y0 = tw.nodes.get(m.i)[1]; const z = zones.find((q) => Math.abs(q.y0 - y0) < 1e-6); if (z) W.member.push({ member: m.id, type: "UNI", vec: dir, w: z.pd * sf.ladderAreaPerM * sf.ladder * share }); }
       }
       // railing on the windward face(s) of every deck, pressure of the panel the railing stands in
-      const faceOf = { 0: [3], 90: [0], 180: [1], 270: [2], 45: [3, 0], 135: [0, 1], 225: [1, 2], 315: [2, 3] }[deg];
+      const triCos = (fc) => { const nn = TRI_FACE_NORMAL[fc]; return nn ? -(nn[0] * dir[0] + nn[2] * dir[2]) : 0; };   // > 0 on a windward face
+      const faceOf = tw.tri ? [0, 1, 2].filter((fc) => triCos(fc) > 1e-6) : { 0: [3], 90: [0], 180: [1], 270: [2], 45: [3, 0], 135: [0, 1], 225: [1, 2], 315: [2, 3] }[deg];
       for (const m of perim) if (faceOf.includes(m.face)) {
         const zr = zones.find((q) => m.level >= q.y0 - 1e-6 && m.level < q.y1 - 1e-6) || zones[zones.length - 1];
         const wr = T.railingArea * zr.pd * T.railingCf;
-        W.member.push({ member: m.id, type: "UNI", vec: dir, w: wr / (corner ? Math.SQRT2 : 1) });
+        W.member.push({ member: m.id, type: "UNI", vec: dir, w: tw.tri ? wr * triCos(m.face) : wr / (corner ? Math.SQRT2 : 1) });
       }
       cases.push(W);
     }
@@ -2965,10 +3088,10 @@ var Engine = (() => {
     if (klass === "slender") { out.ratio = Math.max(out.ratio, 1.0001); out.clause = "Table 2 (slender)"; }
     return out;
   }
-  function towerCombinations(windIds, eqIds = []) {
+  function towerCombinations(windIds, eqIds = [], tri = false) {
     const ws = [{ id: "S1", name: "DL + LL", f: { DL: 1, LL: 1 }, hasLL: true }];
     const ls = [{ id: "U1", name: "1.5 (DL + LL + T)", f: { DL: 1.5, LL: 1.5, T: 1.5 } }];
-    const lab = (w) => { const d = Number(String(w).replace(/^[A-Z]+/, "")); return `WL ${d}\u00B0${d % 90 ? " corner" : ""}`; };
+    const lab = (w) => { const d = Number(String(w).replace(/^[A-Z]+/, "")); return `WL ${d}\u00B0${d % 90 && !tri ? " corner" : ""}`; };
     for (const w of windIds) {
       ws.push({ id: `S-${w}a`, name: `DL + LL + ${lab(w)} + T`, f: { DL: 1, LL: 1, [w]: 1, T: 1 }, hasLL: true, wind: w });
       ws.push({ id: `S-${w}b`, name: `DL + ${lab(w)} + T`, f: { DL: 1, [w]: 1, T: 1 }, hasLL: false, wind: w });
@@ -3061,7 +3184,7 @@ var Engine = (() => {
     const seis = towerSeismic(input, tw, fa, seisParams);
     const windS = cases.filter((c3) => c3.set === "S").map((c3) => c3.id);
     const windG = cases.filter((c3) => c3.set === "G").map((c3) => c3.id);
-    const combos = towerCombinations(windS, seis ? ["EX", "EZ"] : []);
+    const combos = towerCombinations(windS, seis ? ["EX", "EZ"] : [], !!tw.tri);
     const reac = (cid, node) => seis && seis.reaction[cid] ? seis.reaction[cid](node) : fa.results.get(cid).reactions.get(node);
     const comboReac = (f3, node) => { const r = [0, 0, 0, 0, 0, 0]; for (const [k, v] of Object.entries(f3)) { const x = reac(k, node); for (let d = 0; d < 6; d++) r[d] += v * x[d]; } return r; };
     const LS = isLimitState(input);
@@ -3145,7 +3268,7 @@ var Engine = (() => {
     const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
     const outT = {
       config: T, method: LS ? "LS" : "WS", nodes: tw.nodes.size, members: tw.members.length, dof: fa.dofCount, ms: Date.now() - t0,
-      geometry: { W: tw.W, Wtop: tw.Wtop, tapered: tw.tapered, taperTopEl: tw.taperTopEl, widths: tw.allLevels.map((y) => ({ y, w: tw.wAt(y) })), panelPattern: tw.panelPattern, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, deckInfo: (tw.deckInfo || []).map((d) => ({ ...d, live: d.type === "Service" ? (input.allowances?.liveLoadService ?? T.gratingLive) : d.type === "Landing" ? (input.allowances?.liveLoadLanding ?? T.gratingLive) : T.gratingLive })), hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos, railGaps: tw.railGaps },
+      geometry: { tri: !!tw.tri, nLegs: tw.legBase.length, legPlan: tw.legBase.map((id) => [tw.nodes.get(id)[0], tw.nodes.get(id)[2]]), legPlanAt: tw.allLevels.map((y) => ({ y, legs: tw.levelNodes.get(y).legs.map((id) => [tw.nodes.get(id)[0], tw.nodes.get(id)[2]]) })), W: tw.W, Wtop: tw.Wtop, tapered: tw.tapered, taperTopEl: tw.taperTopEl, widths: tw.allLevels.map((y) => ({ y, w: tw.wAt(y) })), panelPattern: tw.panelPattern, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, deckInfo: (tw.deckInfo || []).map((d) => ({ ...d, live: d.type === "Service" ? (input.allowances?.liveLoadService ?? T.gratingLive) : d.type === "Landing" ? (input.allowances?.liveLoadLanding ?? T.gratingLive) : T.gratingLive })), hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos, railGaps: tw.railGaps },
       access: towerAccessChecks(tw),
       model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack", face: m.face ?? null, legIndex: m.legIndex ?? null, panel: m.panel ?? null })) },
       zones, gratingArea: shares.reduce((s, x) => s + x.area, 0),
@@ -3156,8 +3279,8 @@ var Engine = (() => {
     };
     // STAAD file of this frame, built only when asked for (kept off the saved result: not enumerable)
     Object.defineProperty(outT, "staadFile", { enumerable: false, value: () => towerStaadText(input, tw, cases, combos, {
-      title: `${input.project?.title || input.project?.name || "Stack"}: ${input.geometry.totalHeight} m stack in a ${tw.W} m square tower`, stackBase: towerConfig(input).stackBase, Estack: E_stack, segments, seismic: !!seis,
-      windNote: "8 directions (0, 90, 180, 270 on a face; 45, 135, 225, 315 onto a corner)" + (windG.length ? "; set S = static wind, set G = gust-factor wind on the stack" : "") }) });
+      title: `${input.project?.title || input.project?.name || "Stack"}: ${input.geometry.totalHeight} m stack in a ${tw.W} m ${tw.tri ? "three-leg (triangular)" : "square"} tower`, stackBase: towerConfig(input).stackBase, Estack: E_stack, segments, seismic: !!seis,
+      windNote: (tw.tri ? "8 directions (270, 150, 30 square onto a face; 90, 330, 210 onto a leg; 0, 180 along the front face); the tower load is the same for every direction (IS 875-3 cl 7.4.3.5 (c), (e))" : "8 directions (0, 90, 180, 270 on a face; 45, 135, 225, 315 onto a corner)") + (windG.length ? "; set S = static wind, set G = gust-factor wind on the stack" : "") }) });
     return outT;
   }
   /** STAAD.Pro input file (.std) of the stack + tower frame exactly as analysed here: joints, members, sections, materials, supports,
@@ -3524,7 +3647,8 @@ var Engine = (() => {
       const cb = (T.collar?.b ?? 150) / 1e3;
       add("Collar ring width against that gap", `${round2(cb * 1e3, 0)} mm ring in a ${round2((a - odMax / 2) * 1e3, 0)} mm gap`, "ring narrower than the gap, or set clear of the frame", cb > a - odMax / 2 + 1e-9 ? "advice" : "ok", "Practice (no IS clause)", cb > a - odMax / 2 + 1e-9 ? "In plan the collar ring reaches past the tie frame beams. Detail it just above or below the frame so the stack can slide, or narrow the ring, or increase the tie frame half-size." : "");
       const wTie = Math.min(...g.ties.map((t) => wOf(t)));   // narrowest tower width at a tie level
-      add("Tie frame inside the tower", `half-size ${round2(a, 3)} m in a ${round2(wTie, 2)} m tower${g.tapered ? " (at the narrowest tie)" : ""}`, `< ${round2(wTie / 2, 3)} m`, a >= wTie / 2 - 1e-9 ? "error" : "ok", "Geometry", a >= wTie / 2 - 1e-9 ? "The tie frame is as wide as the tower. Reduce the half-size or widen the tower." : "");
+      const aLim = g.tri ? wTie / 4.732 : wTie / 2;   // triangle: the frame must fit between the front face and the two inclined faces
+      add("Tie frame inside the tower", `half-size ${round2(a, 3)} m in a ${round2(wTie, 2)} m tower${g.tapered ? " (at the narrowest tie)" : ""}`, `< ${round2(aLim, 3)} m`, a >= aLim - 1e-9 ? "error" : "ok", "Geometry", a >= wTie / 2 - 1e-9 ? "The tie frame is as wide as the tower. Reduce the half-size or widen the tower." : "");
       // 5. stack spans between ties and the cantilever above the top tie
       const sp = [g.ties[0], ...g.ties.slice(1).map((t, k) => t - g.ties[k])], spans = g.ties.slice(1).map((t, k) => t - g.ties[k]);
       const avg = spans.length ? spans.reduce((s, x) => s + x, 0) / spans.length : g.ties[0], cant = H - g.ties[g.ties.length - 1];
@@ -3577,12 +3701,13 @@ var Engine = (() => {
   }
   /** Raft under the tower and the stack (IS 456:2000): soil pressure and stability on unfactored (working) reactions, RC design on factored ones. */
   function towerRaftDesign(input, T, tw, stackBasePlateOdMm, embedmentMm) {
-    const f = input.footing || {}, G = 9.80665, W = tw.geometry.W, c0 = W / 2;
+    // three-leg tower: the square raft is centred on the stack (the centroid) and reaches the back leg, so its reference width is 2 w / sqrt(3)
+    const f = input.footing || {}, G = 9.80665, triR = !!tw.geometry.tri, nL = tw.geometry.nLegs || 4, c0 = tw.geometry.W / 2, W = triR ? 2 * tw.geometry.W / Math.sqrt(3) : tw.geometry.W;
     const sbc = f.allowableBearingKpa || 0, fck = f.fck || 25, fyr = f.fy || 500, cover = f.coverMm || 50, dBar = f.padBarDia || 16;
     const rhoC = (f.concreteDensity || 2400) * G / 1e3, rhoS = (f.soilDensity || 1800) * G / 1e3, backH = f.backfillDepthM ?? 0.5, hp = f.pedestalHeightM || 0.5;
     const R = T.raft, cl = R.legPedestal, cs = Math.ceil((stackBasePlateOdMm + 300) / 50) * 50 / 1e3;
     const fosReq = input.assumptions.overturningFosRequired, fosSl = input.assumptions.slidingFosRequired, mu = input.assumptions.slidingFriction;
-    const legXY = [[0, 0], [W, 0], [W, -W], [0, -W]].map(([x, z]) => [x - c0, z + c0]);
+    const legXY = (triR ? tw.geometry.legPlan : [[0, 0], [W, 0], [W, -W], [0, -W]]).map(([x, z]) => [x - c0, z + c0]);
     const kN = (kg) => kg * G / 1e3;
     // resultant of one reaction row at the raft base centre (kN, kN m): V down, e_x, e_z
     const resultant = (row, Dm) => {
@@ -3596,7 +3721,7 @@ var Engine = (() => {
     const ast = (Mu, b, d) => { const k = Mu / (fck * b * d * d); if (k > muCoef) return Infinity; return 0.5 * fck / fyr * b * d * (1 - Math.sqrt(Math.max(0, 1 - 4.6 * k))); };
     const evalRaft = (L, Dmm) => {
       const Dm = Dmm / 1e3, A = L * L;
-      const Wself = A * Dm * rhoC + (4 * cl * cl + cs * cs) * hp * rhoC + (A - 4 * cl * cl - cs * cs) * backH * rhoS;
+      const Wself = A * Dm * rhoC + (nL * cl * cl + cs * cs) * hp * rhoC + (A - nL * cl * cl - cs * cs) * backH * rhoS;
       const dl = resultant(tw.dlReactions, Dm);
       // working (unfactored) combinations: soil pressure, overturning, sliding
       let soil = null;
@@ -3868,7 +3993,7 @@ var Engine = (() => {
       if (r.tower.pDelta) out.push(f("info", "tower-pdelta", "Second-order (P-delta) analysis included", `Wind cases solved with the geometric stiffness of the gravity axial forces. Amplification of the tower top deflection ${round2(r.tower.pDelta.ampTowerTop, 3)}, stack top ${round2(r.tower.pDelta.ampStackTop, 3)}, leg reactions ${round2(r.tower.pDelta.ampLegReaction, 3)}. Member moments already include it; member checks keep the IS 800 interaction factors of cl 9.3.2.2.`, "Supporting structure", "IS 800:2007 cl 4.4.3.1(b), Annex B"));
       if (r.tower.envelope) out.push(f("info", "tower-envelope", "Stack base designed for fixed and pinned", `The frame was solved twice. Fixed base: stack base moment ${round2(r.tower.envelope.fixed.stackBaseMoment, 0)} kg\u00B7m, worst member ratio ${round2(r.tower.envelope.fixed.worst, 3)}. Pinned base: stack top deflection ${round2(r.tower.envelope.pinned.topDeflectionCm, 2)} cm, f1 ${round2(r.tower.envelope.pinned.f1, 3)} Hz, worst member ratio ${round2(r.tower.envelope.pinned.worst, 3)}. Every member, the shell, the legs and the bolts use the worse of the two; gust and vortex checks use the lower frequency.`, "Supporting structure"));
       const worstM = m === "LS" ? tw.worstLS : tw.worstWS, wr = worstM ? (m === "LS" ? worstM.ls : worstM.ws) : null;
-      out.push(f("info", "tower-model", "Structurally supported stack: 3D frame analysis", `Stack and ${tw.geometry.tapered ? round2(T.baseWidth, 2) + " m to " + round2(tw.geometry.Wtop, 2) + " m tapered" : round2(T.baseWidth, 2) + " m"} square tower analysed as one frame (${tw.nodes} nodes, ${tw.members} members), 8 wind directions including wind onto a corner. The stack's wind moments and shears, its top deflection and the first frequency come from this model instead of the free-standing cantilever.`, "Supporting structure", "IS 875 (Part 3):2015 cl 7.4.3.5; IS 800:2007"));
+      out.push(f("info", "tower-model", "Structurally supported stack: 3D frame analysis", `Stack and ${tw.geometry.tapered ? round2(T.baseWidth, 2) + " m to " + round2(tw.geometry.Wtop, 2) + " m tapered" : round2(T.baseWidth, 2) + " m"} ${tw.geometry.tri ? "three-leg (equilateral triangular)" : "square"} tower analysed as one frame (${tw.nodes} nodes, ${tw.members} members), 8 wind directions including wind onto a ${tw.geometry.tri ? "leg" : "corner"}. The stack's wind moments and shears, its top deflection and the first frequency come from this model instead of the free-standing cantilever.`, "Supporting structure", "IS 875 (Part 3):2015 cl 7.4.3.5; IS 800:2007"));
       if (wr && wr.ratio > 1) out.push(f("error", "tower-member", `Tower member over-stressed: ratio ${round2(wr.ratio, 2)}`, `${worstM.group} member ${worstM.id} (${worstM.section}) in ${wr.comboName}, clause ${wr.clause}. ${tw.memberRows.filter((x) => x.design.ratio > 1).length} member(s) exceed 1.0.`, "Supporting structure", m === "LS" ? "IS 800:2007 Sections 7-9" : "IS 800:2007 Section 11"));
       if (tw.slenderFails.length) out.push(f("error", "tower-slender", `${tw.slenderFails.length} member(s) exceed the slenderness limit`, `Worst KL/r ${round2(Math.max(...tw.slenderFails.map((x) => x.KLr)), 1)} (${tw.slenderFails[0].group}). Limit 180 where the member is in compression under dead + imposed load, 250 where compression comes only from wind. Effective length factor K = ${T.kFactor}; cl 7.2.4 allows 0.7 to 1.0 for members of braced frames.`, "Supporting structure", "IS 800:2007 cl 3.8, Table 3"));
       if ((tw.bolts.worst?.ratio ?? 0) > 1) out.push(f("error", "tower-bolts", "Leg anchor bolts over-stressed", `Interaction ${round2(tw.bolts.worst.ratio, 2)} in ${tw.bolts.worst.name}.`, "Supporting structure", "IS 800:2007 cl 11.6.2.5 / 10.3.6"));
@@ -5004,9 +5129,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "3.8.0";
+  var ENGINE_VERSION = "3.9.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "3.9.0", change: "Structurally supported: three-leg (equilateral triangular) tower as an alternative to the square tower. Legs 1 and 2 on the front face, leg 3 at the back, stack at the centroid; same tie frame, struts, decks, taper and bracing patterns. Wind on the tower from IS 875 (Part 3):2015 Table 33 (flat-sided members, triangular column) or Table 35 (all circular members), the same load for every wind direction (cl 7.4.3.5 (c), (e)), shared by the three legs; 8 directions (square onto each face, onto each leg, along the front face). Ladder: one outside ladder on a face, or on the stack. Foundation loads, STAAD file, tower GA, bill of materials and 3D model follow the three legs; the reference raft is a square centred on the stack. Square towers are unchanged." },
     { version: "3.8.0", change: "Structurally supported: tapered square tower (base width narrowing in a straight line to a top width at a chosen elevation, centred on the stack) and bracing pattern by height zone (inverted V, X, V, single alternating diagonal). Deck loads, wind solidity, access checks, layout review, STAAD export, GA drawing and the 3D view follow the width at each level. On a tapered tower the ladders go inside (a vertical ladder cannot run outside an inclined face). A straight tower with one pattern gives the same results as before." },
     { version: "3.7.0", change: "Structurally supported: tower general arrangement as an editable DXF from the Fabrication tab: elevations on two faces (levels, panel heights, leg and bracing sizes, stack and collars), plans at the tower top, a deck, a tie level and the base (base plates, anchor bolts), member schedule, connection schedule, tie guides, anchor bolts and foundation loads, design data, notes and title block. A drafting aid: ladders, railing and grating are not drawn." },
     { version: "3.6.0", change: "Structurally supported: layout review of the tower arrangement: bracing angle, panel regularity, stack-to-tie-frame gap (hot, with insulation), collar ring against that gap, tie frame inside the tower, stack spans and the cantilever above the top tie, top tie position, leg sections by height, and the basic wind speed against the IS 875-3 zone values. Each row is marked as a code clause, a geometric clash or practice; practice rows only advise. Tower inputs a saved design does not carry now show the engine defaults instead of 0." },
@@ -5193,26 +5319,27 @@ var Engine = (() => {
       for (const m of tw2.model.members) { if (m.group === "stack") continue; const a = nodeMap.get(m.i), b = nodeMap.get(m.j); const L = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z); const k = m.section; const o = bySec.get(k) || { L: 0, n: 0, groups: new Set() }; o.L += L; o.n += 1; o.groups.add(m.group); bySec.set(k, o); }
       for (const [k, o] of bySec) { let sec; try { sec = towerSection(k); } catch (e) { sec = null; } const mpm = sec ? sec.massPerM : 0; items.push({ item: `Tower ${(towerSectionList().find((x) => x.key === k) || {}).label || k}`, description: `${o.n} members (${[...o.groups].join(", ")})`, material: k.startsWith("ISMC") ? "IS 2062 E250" : "IS 1239 (Part 1) tube", qty: Math.round(o.L * 10) / 10, unit: "m", unitMass: mpm, totalMass: o.L * mpm }); }
       const T3 = tw2.config;
+      const nLg = tw2.geometry.nLegs || 4;
       items.push({ item: "Tower connections allowance", description: `Gussets, splice plates, bolts: ${Math.round((T3.selfWeightFactor - 1) * 100)} % of the tower member steel (as in the dead load)`, material: "IS 2062 E250", qty: 1, unit: "lot", unitMass: tw2.steelKg * (T3.selfWeightFactor - 1), totalMass: tw2.steelKg * (T3.selfWeightFactor - 1) });
       const td = r.towerDesign;
       if (td) {
         const lp = td.legPlates, mP = lp.B / 1000 * lp.B / 1000 * lp.t / 1000 * 7850;
-        items.push({ item: "Leg base plates", description: `${lp.B} x ${lp.B} x ${lp.t} mm, ${T3.legBolts.count} holes for M${T3.legBolts.dia}`, material: "IS 2062 E250", qty: 4, unit: "nos", unitMass: mP, totalMass: 4 * mP });
-        items.push({ item: "Leg anchor bolts", description: `M${T3.legBolts.dia} grade ${T3.legBolts.grade}, bond length ${Math.round(td.raft.Ld)} mm minimum`, material: `Grade ${T3.legBolts.grade}`, qty: 4 * T3.legBolts.count, unit: "nos", unitMass: 0, totalMass: 0 });
+        items.push({ item: "Leg base plates", description: `${lp.B} x ${lp.B} x ${lp.t} mm, ${T3.legBolts.count} holes for M${T3.legBolts.dia}`, material: "IS 2062 E250", qty: nLg, unit: "nos", unitMass: mP, totalMass: nLg * mP });
+        items.push({ item: "Leg anchor bolts", description: `M${T3.legBolts.dia} grade ${T3.legBolts.grade}, bond length ${Math.round(td.raft.Ld)} mm minimum`, material: `Grade ${T3.legBolts.grade}`, qty: nLg * T3.legBolts.count, unit: "nos", unitMass: 0, totalMass: 0 });
         const col = td.collars; for (const c3 of col.rows) { const mC = Math.PI * 2 * c3.R / 1000 * col.b / 1000 * col.t / 1000 * 7850; items.push({ item: `Tie collar EL ${c3.level}`, description: `Flat ring ${col.b} x ${col.t} mm round the stack, ${col.weld} mm fillet welds both faces`, material: "IS 2062 E250", qty: 1, unit: "nos", unitMass: mC, totalMass: mC }); }
         const nb = {}; const grpOf = (g) => g === "bracing" ? "bracing" : g === "horizontal" || g === "topPerimeter" ? "horizontal" : g === "strut" ? "strut" : g === "leg" ? null : "grid";
         for (const m of tw2.model.members) { const k = grpOf(m.group); if (!k) continue; const c3 = T3.joints[k]; const key2 = `M${c3.d} grade ${c3.grade}`; nb[key2] = (nb[key2] || 0) + 2 * c3.n; }
         for (const [k, q] of Object.entries(nb)) items.push({ item: `Joint bolts ${k}`, description: "End connections, 2 ends per member, with nut and washer", material: "IS 1367", qty: q, unit: "nos", unitMass: 0, totalMass: 0 });
-        const rf = td.raft, vol = rf.L * rf.L * rf.Dmm / 1000 + (4 * rf.legPed * rf.legPed + rf.stackPed * rf.stackPed) * rf.hp;
+        const rf = td.raft, vol = rf.L * rf.L * rf.Dmm / 1000 + (nLg * rf.legPed * rf.legPed + rf.stackPed * rf.stackPed) * rf.hp;
         const steelKg = (rf.astB + rf.astT) * 2 * rf.L / 1e6 * rf.L * 7850;   // two layers each face, both ways
-        items.push({ item: "Raft and pedestals (concrete)", description: `Raft ${rf.L} x ${rf.L} x ${rf.Dmm} mm, 4 leg pedestals ${rf.legPed} m and a stack pedestal ${rf.stackPed} m square, ${rf.hp} m high; M${rf.fck}`, material: `M${rf.fck} concrete`, qty: Math.round(vol * 100) / 100, unit: "m3", unitMass: 0, totalMass: 0 });
+        items.push({ item: "Raft and pedestals (concrete)", description: `Raft ${rf.L} x ${rf.L} x ${rf.Dmm} mm, ${nLg} leg pedestals ${rf.legPed} m and a stack pedestal ${rf.stackPed} m square, ${rf.hp} m high; M${rf.fck}`, material: `M${rf.fck} concrete`, qty: Math.round(vol * 100) / 100, unit: "m3", unitMass: 0, totalMass: 0 });
         items.push({ item: "Raft reinforcement", description: `\u00D8${rf.dBar} @ ${rf.spB} bottom and @ ${rf.spT} top, both ways (pedestal steel not included)`, material: `Fe ${rf.fy}`, qty: Math.round(steelKg), unit: "kg", unitMass: 1, totalMass: 0 });
       }
     }
     if (r.tower && r.tower.geometry.decks) {
       const T2 = r.tower.config, gW = r.tower.geometry, wOf = (y) => ((gW.widths || []).find((q) => Math.abs(q.y - y) < 1e-6) || { w: gW.W }).w, n2 = gW.decks.length;
-      const W2 = gW.tapered ? gW.decks.map((y) => round2(wOf(y), 2)).join(" / ") : gW.W, areaD = gW.decks.reduce((s, y) => s + wOf(y) ** 2, 0), perimD = gW.decks.reduce((s, y) => s + 4 * wOf(y), 0);
-      items.push({ item: "Tower deck grating", description: `${n2} deck(s) at EL ${r.tower.geometry.decks.join(", ")} m, ${gW.tapered ? "square, side " + W2 + " m," : W2 + " x " + W2 + " m"} less the stack opening and hatches`, material: "Grating", qty: Math.round(areaD * 10) / 10, unit: "m2", unitMass: T2.gratingDead, totalMass: areaD * T2.gratingDead });
+      const W2 = gW.tapered ? gW.decks.map((y) => round2(wOf(y), 2)).join(" / ") : gW.W, areaD = gW.decks.reduce((s, y) => s + (gW.tri ? Math.sqrt(3) / 4 : 1) * wOf(y) ** 2, 0), perimD = gW.decks.reduce((s, y) => s + (gW.tri ? 3 : 4) * wOf(y), 0);
+      items.push({ item: "Tower deck grating", description: `${n2} deck(s) at EL ${r.tower.geometry.decks.join(", ")} m, ${gW.tri ? "triangular, side " + W2 + " m," : gW.tapered ? "square, side " + W2 + " m," : W2 + " x " + W2 + " m"} less the stack opening and hatches`, material: "Grating", qty: Math.round(areaD * 10) / 10, unit: "m2", unitMass: T2.gratingDead, totalMass: areaD * T2.gratingDead });
       items.push({ item: "Tower deck railing", description: `Round the tower faces at every deck, 1.0 m with mid-rail and toe plate`, material: "Fabricated steel", qty: Math.round(perimD * 10) / 10, unit: "m", unitMass: T2.railingWeight, totalMass: perimD * T2.railingWeight });
     }
     if (ladderRun > 0) {
@@ -6401,16 +6528,16 @@ var Engine = (() => {
         const tw = r.tower, T = tw.config;
         // loads ON the foundation: reaction reversed for the horizontal forces and moments; FY + = downward (compression), \u2212 = uplift
         const onF = (x) => ({ V: x[1], Hx: -x[0], Hz: -x[2], Mx: -x[3], Mz: -x[5] });
-        const sup = (rows) => [...[0, 1, 2, 3].map((L) => ({ name: "Leg " + (L + 1), get: (row) => row.legs[L] })), { name: "Stack base", get: (row) => row.stack }].map((s) => {
+        const sup = (rows) => [...r.tower.wsReactions[0].legs.map((_, L) => L).map((L) => ({ name: "Leg " + (L + 1), get: (row) => row.legs[L] })), { name: "Stack base", get: (row) => row.stack }].map((s) => {
           let comp = null, upl = null, sh = null, mo = null;
           for (const row of rows) { const f = onF(s.get(row)); const H = Math.hypot(f.Hx, f.Hz), M = Math.hypot(f.Mx, f.Mz);
             if (!comp || f.V > comp.v) comp = { v: f.V, c: row.name, H }; if (!upl || f.V < upl.v) upl = { v: f.V, c: row.name, H }; if (!sh || H > sh.v) sh = { v: H, c: row.name, V: f.V }; if (!mo || M > mo.v) mo = { v: M, c: row.name }; }
           return [s.name, `${fF(comp.v)} (${comp.c})`, upl.v < 0 ? `${fF(-upl.v)} (${upl.c})` : "none", `${fF(sh.v)} (${sh.c}), with V ${fF(sh.V)}`, mo.v > 1e-6 ? `${fM(mo.v)} (${mo.c})` : "0 (pinned)"];
         });
-        const legPos = ["(0, 0)", `(${n(T.baseWidth, 3)}, 0)`, `(${n(T.baseWidth, 3)}, ${n(T.baseWidth, 3)})`, `(0, ${n(T.baseWidth, 3)})`];
+        const legPos = r.tower.geometry.tri ? r.tower.geometry.legPlan.map(([x, z]) => `(${n(x - r.tower.geometry.legPlan[0][0], 3)}, ${n(-z + r.tower.geometry.legPlan[0][1], 3)})`) : ["(0, 0)", `(${n(T.baseWidth, 3)}, 0)`, `(${n(T.baseWidth, 3)}, ${n(T.baseWidth, 3)})`, `(0, ${n(T.baseWidth, 3)})`];
         out.push({ title: "Support positions and axes", note: "Plan coordinates in m from leg 1, x along face 1, z across. Y is vertical. Loads below are the loads ON the foundation: V positive = downward (compression), negative = uplift; horizontal forces and moments are the support reactions reversed.", columns: ["Support", "Plan position x, z (m)", "Support condition"],
-          rows: [...legPos.map((p, L) => ["Leg " + (L + 1), p, T.legSupport]), ["Stack base", `(${n(T.baseWidth / 2, 3)}, ${n(T.baseWidth / 2, 3)})`, T.stackBase === "envelope" ? "fixed and pinned (envelope)" : T.stackBase]] });
-        const WSn = "Working (unfactored) loads: for soil pressure, overturning and sliding (IS 456 cl 20). Includes wind on every one of the 8 directions, face and corner.", LSn = "Factored loads (IS 800 Table 4 / IS 875-5 combinations): for the RC design of the pedestals, footing and anchorage (IS 456 limit state).";
+          rows: [...legPos.map((p, L) => ["Leg " + (L + 1), p, T.legSupport]), ["Stack base", `(${n(T.baseWidth / 2, 3)}, ${n(r.tower.geometry.tri ? T.baseWidth / (2 * Math.sqrt(3)) : T.baseWidth / 2, 3)})`, T.stackBase === "envelope" ? "fixed and pinned (envelope)" : T.stackBase]] });
+        const WSn = "Working (unfactored) loads: for soil pressure, overturning and sliding (IS 456 cl 20). Includes wind on every one of the 8 directions.", LSn = "Factored loads (IS 800 Table 4 / IS 875-5 combinations): for the RC design of the pedestals, footing and anchorage (IS 456 limit state).";
         for (const [lab, rows, note] of [["working (unfactored)", tw.wsReactions, WSn], ["factored", tw.lsReactions, LSn]]) {
           out.push({ title: `Design loads per support \u2014 ${lab}`, note, columns: ["Support", `Largest compression V (${uF})`, `Largest uplift (${uF})`, `Largest horizontal shear H (${uF})`, `Largest moment (${uM})`], rows: sup(rows) });
           out.push({ title: `All combinations \u2014 ${lab} (${uF}, ${uM})`, note: "One row per combination and support. V + down; Hx, Hz and Mx, Mz as loads on the foundation.", columns: ["Combination", "Support", "V", "Hx", "Hz", "Mx", "Mz"],
@@ -6573,7 +6700,8 @@ var Engine = (() => {
       const fM = (v, d = 0) => system === "SI" ? n(v * G / 1e3, Math.max(d, 2)) : n(v, d), uM = system === "SI" ? "kN\u00B7m" : "kg\u00B7m";
       const fS = (v, d = 0) => system === "SI" ? n(v * G / 100, Math.max(d, 1)) : n(v, d), uS = system === "SI" ? "MPa" : "kg/cm\u00B2";
       const tw = r.tower, T = tw.config, LSm = tw.method === "LS";
-      const basis = { title: "Supporting tower \u2014 model and design basis", note: "Square lattice tower and stack analysed as one linear-elastic 3D frame (6 degrees of freedom per node). Struts are released at the stack end so the stack carries its own weight to its own base. Wind from 8 directions: onto each face and onto each corner.", columns: ["Item", "Value", "Basis"], rows: [
+      const basis = { title: "Supporting tower \u2014 model and design basis", note: (tw.geometry.tri ? "Three-leg (equilateral triangular) lattice tower" : "Square lattice tower") + " and stack analysed as one linear-elastic 3D frame (6 degrees of freedom per node). Struts are released at the stack end so the stack carries its own weight to its own base. Wind from 8 directions: " + (tw.geometry.tri ? "square onto each face, onto each leg, and along the front face." : "onto each face and onto each corner."), columns: ["Item", "Value", "Basis"], rows: [
+        ["Tower plan", tw.geometry.tri ? "Equilateral triangle, three legs; leg 1 and leg 2 on the front face, leg 3 at the back; stack at the centroid" : "Square, four legs; stack at the centre", "input"],
         ["Tower width (c/c of legs)", r.tower.geometry.tapered ? `${n(T.baseWidth, 3)} m at the base tapering to ${n(r.tower.geometry.Wtop, 3)} m at EL ${n(r.tower.geometry.taperTopEl, 2)} m` : n(T.baseWidth, 3) + " m", "input"],
         ["Bracing pattern by panel (bottom to top)", [...new Set(r.tower.geometry.panelPattern || [])].length > 1 ? (r.tower.geometry.panelPattern || []).join(", ") : (r.tower.geometry.panelPattern || [T.bracing])[0], "input"],
         ["Horizontal levels", tw.geometry.levels.map((v) => n(v, 3)).join(", ") + " m", "input"],
@@ -6592,10 +6720,10 @@ var Engine = (() => {
         ["Natural frequencies (stack + tower)", tw.modes.map((m) => n(m.frequency, 3)).join(" / ") + " Hz", "subspace iteration, masses = dead load"],
         ["Stack top / tower top deflection, static wind", n(tw.topDeflectionCm, 2) + " / " + n(tw.towerTopDeflectionCm, 2) + " cm", ""]
       ] };
-      const windT = { title: "Wind on the tower, per panel (IS 875 (Part 3):2015 cl 7.4.3.5, Table 34)", note: "Ae = projected area of one face (legs, horizontal, bracing). Solidity = Ae / enclosed area. Flow regime from D x hourly mean speed (6 m\u00B2/s). Face wind is applied on the two windward legs; corner wind is shared by the four legs.", columns: ["Panel (m)", "Ae (m\u00B2)", "Enclosed (m\u00B2)", "Solidity", "D\u00B7Vd (m\u00B2/s)", "Regime", "pd (kg/m\u00B2)", "Cf face", "Cf corner", "F face (kg)", "F corner (kg)"],
+      const windT = { title: "Wind on the tower, per panel (IS 875 (Part 3):2015 cl 7.4.3.5, " + (tw.geometry.tri ? "Tables 33 and 35)" : "Table 34)"), note: "Ae = projected area of one face (legs, horizontal, bracing). Solidity = Ae / enclosed area. Flow regime from D x hourly mean speed (6 m\u00B2/s). " + (tw.geometry.tri ? "Triangular tower: the load is the same for any inclination of the wind to a face (cl 7.4.3.5 (c), (e)), so one coefficient serves every direction; it is shared by the three legs." : "Face wind is applied on the two windward legs; corner wind is shared by the four legs."), columns: ["Panel (m)", "Ae (m\u00B2)", "Enclosed (m\u00B2)", "Solidity", "D\u00B7Vd (m\u00B2/s)", "Regime", "pd (kg/m\u00B2)", "Cf face", "Cf corner", "F face (kg)", "F corner (kg)"],
         rows: tw.zones.map((z) => [n(z.y0, 3) + " \u2013 " + n(z.y1, 3), n(z.Ae, 3), n(z.enclosed, 3), n(z.phi, 3), n(z.DVd, 2), z.regime, n(z.pd, 2), n(z.cfFace, 3), n(z.cfCorner, 3), n(z.faceForce, 1), n(z.cornerForce, 1)]) };
       const rows = LSm ? tw.lsReactions : tw.wsReactions;
-      const reacT = { title: "Leg and stack base reactions per combination (" + (LSm ? "factored" : "unfactored") + ", " + uF + " and " + uM + ")", note: "FY positive = compression into the foundation, negative = uplift. Wind direction in degrees from +x; 45, 135, 225, 315 = onto a corner.", columns: ["Combination", "Leg 1 FY", "Leg 2 FY", "Leg 3 FY", "Leg 4 FY", "Max leg shear", "Stack FY", "Stack shear", "Stack moment"],
+      const reacT = { title: "Leg and stack base reactions per combination (" + (LSm ? "factored" : "unfactored") + ", " + uF + " and " + uM + ")", note: "FY positive = compression into the foundation, negative = uplift. Wind direction in degrees from +x" + (tw.geometry.tri ? "; 270, 150, 30 = square onto a face; 90, 330, 210 = onto a leg." : "; 45, 135, 225, 315 = onto a corner.") + "", columns: ["Combination", ...Array.from({ length: tw.geometry.nLegs || 4 }, (_, L) => `Leg ${L + 1} FY`), "Max leg shear", "Stack FY", "Stack shear", "Stack moment"],
         rows: rows.map((x) => [x.name, ...x.legs.map((l) => fF(l[1])), fF(Math.max(...x.legs.map((l) => Math.hypot(l[0], l[2])))), fF(x.stack[1]), fF(Math.hypot(x.stack[0], x.stack[2])), fM(Math.hypot(x.stack[3], x.stack[5]))]) };
       const groups = [...new Set(tw.memberRows.map((m) => m.group))];
       const grpT = { title: "Member checks by group (IS 800:2007)", note: "Each member is checked at 13 points along its length in every combination. Ratio <= 0.90 PASS, 0.90-1.00 REVIEW, > 1.00 CHECK.", columns: ["Group", "Sections", "Members", "Worst WS ratio", "Worst LS ratio", "Governing (" + (LSm ? "LS" : "WS") + ")", "Max KL/r", "Slenderness"],
@@ -7256,7 +7384,7 @@ ${fmt(e.pos.y)}\r
     // ---------- elevations ----------
     const elevation = (ox, title, faceNo, hx) => {
       // members of the face: its horizontals and bracing by their face number, and its two legs (the faces of a tapered tower are inclined)
-      const legsOf = [[0, 1], [1, 2], [2, 3], [3, 0]][faceNo];
+      const legsOf = (g.tri ? [[0, 1], [1, 2], [2, 0]] : [[0, 1], [1, 2], [2, 3], [3, 0]])[faceNo];
       for (const m of mem) { if (m.group === "stack") continue; if (!(m.group === "leg" ? legsOf.includes(m.legIndex) : m.face === faceNo)) continue;
         const p = { x: ox + hx(m.a) * 1e3, y: m.a.y * 1e3 }, q = { x: ox + hx(m.b) * 1e3, y: m.b.y * 1e3 };
         if (m.group === "leg") { const d = towerSection(m.section).D / 2 || 30; dxf.addLine("TOWER-LEG", { x: p.x - d, y: p.y }, { x: q.x - d, y: q.y }); dxf.addLine("TOWER-LEG", { x: p.x + d, y: p.y }, { x: q.x + d, y: q.y }); }
@@ -7291,7 +7419,8 @@ ${fmt(e.pos.y)}\r
     };
     const gapX = Math.max(W + 4200, 6000);
     elevation(0, "ELEVATION ON FACE 1 (LEGS L1-L2)", 0, (p) => p.x);
-    elevation(gapX, "ELEVATION ON FACE 2 (LEGS L2-L3)", 1, (p) => -p.z);
+    // three-leg tower: face 2 is inclined at 60 degrees in plan, so it is drawn in its own plane (true lengths), centred on the stack
+    elevation(gapX, g.tri ? "ELEVATION ON FACE 2 (LEGS L2-L3), TRUE VIEW" : "ELEVATION ON FACE 2 (LEGS L2-L3)", 1, g.tri ? (p) => cx - 0.5 * (p.x - cx) - Math.sqrt(3) / 2 * (p.z + cx) : (p) => -p.z);
     // ---------- plans (x to the right, -z up) ----------
     const plansX = 2 * gapX + 600; let py = H - W - 600;
     const plan = (y, title, opt = {}) => {
@@ -7299,7 +7428,8 @@ ${fmt(e.pos.y)}\r
       for (const m of mem) { if (m.group === "stack" || m.group === "leg") continue; if (Math.abs(m.a.y - y) > eps || Math.abs(m.b.y - y) > eps) continue; dxf.addLine(layerOf(m.group), P(m.a), P(m.b)); }
       // legs
       const sec = towerSection(legSecAt(Math.max(0, y - 1e-3)));
-      const wl = wOf(y), l0 = cx - wl / 2, h0 = cx + wl / 2, legXY = [[l0, -l0], [h0, -l0], [h0, -h0], [l0, -h0]];
+      const wl = wOf(y), l0 = cx - wl / 2, h0 = cx + wl / 2;
+      const legXY = g.tri ? [[l0, -(cx - wl / (2 * Math.sqrt(3)))], [h0, -(cx - wl / (2 * Math.sqrt(3)))], [cx, -(cx + wl / Math.sqrt(3))]] : [[l0, -l0], [h0, -l0], [h0, -h0], [l0, -h0]];
       for (const [lx, lz] of legXY) { const c = P({ x: lx, z: lz });
         if (sec.type === "shs") { const h = sec.D / 2; dxf.addLWPolyline("TOWER-LEG", [{ x: c.x - h, y: c.y - h }, { x: c.x + h, y: c.y - h }, { x: c.x + h, y: c.y + h }, { x: c.x - h, y: c.y + h }], true); } else dxf.addCircle("TOWER-LEG", c, (sec.D || 60) / 2);
         if (opt.base) { const lp = T.legPlate, lb = T.legBolts, B = (TD?.legPlates?.B ?? lp.B) / 2; dxf.addLWPolyline(LAYERS.OBJ, [{ x: c.x - B, y: c.y - B }, { x: c.x + B, y: c.y - B }, { x: c.x + B, y: c.y + B }, { x: c.x - B, y: c.y + B }], true);
@@ -7311,11 +7441,11 @@ ${fmt(e.pos.y)}\r
       if (opt.tie) dxf.addCircle(LAYERS.OBJ, sc, r + (T.collar?.b ?? 150));
       if (opt.base) { const bg = result.base.geometry; dxf.addCircle(LAYERS.OBJ, sc, bg.basePlateOd / 2); dxf.addCircle(LAYERS.CEN, sc, bg.pcd / 2); for (let k = 0; k < bg.boltCount; k++) { const a = 2 * Math.PI * k / bg.boltCount; dxf.addCircle(LAYERS.OBJ, { x: sc.x + bg.pcd / 2 * Math.cos(a), y: sc.y + bg.pcd / 2 * Math.sin(a) }, (bg.boltDia + 3) / 2); } }
       // overall dimension and title
-      const xa = ox + l0 * 1e3, xb = ox + h0 * 1e3, ya = oy + l0 * 1e3, yb = oy + h0 * 1e3;
+      const xa = ox + l0 * 1e3, xb = ox + h0 * 1e3, ya = oy + Math.min(...legXY.map((q) => -q[1])) * 1e3, yb = oy + Math.max(...legXY.map((q) => -q[1])) * 1e3;
       dxf.addLine(LAYERS.DIM, { x: xa, y: oy - 450 }, { x: xb, y: oy - 450 }); for (const xx of [xa, xb]) dxf.addLine(LAYERS.DIM, { x: xx, y: oy - 510 }, { x: xx, y: oy - 390 });
       txt(ox + W / 2, oy - 420, `${Math.round(wl * 1e3)}`, 70, "center");
       dxf.addLine(LAYERS.DIM, { x: ox - 450, y: ya }, { x: ox - 450, y: yb }); for (const yy of [ya, yb]) dxf.addLine(LAYERS.DIM, { x: ox - 510, y: yy }, { x: ox - 390, y: yy });
-      txt(ox - 480, oy + W / 2, `${Math.round(wl * 1e3)}`, 70, "center", 90);
+      txt(ox - 480, (ya + yb) / 2, `${Math.round(yb - ya)}`, 70, "center", 90);
       txt(ox + W / 2, oy - 800, title, 100, "center");
       for (const [k, [lx, lz]] of legXY.entries()) { const c = P({ x: lx, z: lz }); txt(c.x + (k === 1 || k === 2 ? 160 : -160), c.y + (k >= 2 ? 160 : -230), `L${k + 1}`, 60, k === 1 || k === 2 ? "left" : "right"); }
       py -= W + 2000;
@@ -7363,7 +7493,7 @@ ${fmt(e.pos.y)}\r
       ["BASIC WIND SPEED / TERRAIN", `${i.wind.basicWindSpeed} m/s / CATEGORY ${i.wind.terrainCategory}`],
       ["STACK", `${i.geometry.totalHeight} m HIGH, OD ${Math.round(result.segments[0].avgOd)} mm AT TOP, ${i.materials.shellGrade}`],
       ["SHELL DESIGN TEMPERATURE", `${i.materials.shellDesignTemp} DEG C`],
-      ["TOWER", `${g.tapered ? g.W + " m TAPERING TO " + g.Wtop + " m" : g.W + " m"} SQUARE, TOP AT EL +${g.top.toFixed(3)}, ${[...new Set(g.panelPattern || [T.bracing])].map((x) => x === "invertedV" ? "INVERTED V" : x.toUpperCase()).join(" / ")} BRACING`],
+      ["TOWER", `${g.tapered ? g.W + " m TAPERING TO " + g.Wtop + " m" : g.W + " m"} ${g.tri ? "TRIANGULAR (THREE LEGS)" : "SQUARE"}, TOP AT EL +${g.top.toFixed(3)}, ${[...new Set(g.panelPattern || [T.bracing])].map((x) => x === "invertedV" ? "INVERTED V" : x.toUpperCase()).join(" / ")} BRACING`],
       ["TIE LEVELS (m)", g.ties.join(", ")],
       ["TOWER STEEL fy: TUBES / ROLLED", `${Math.round(T.fy / KGCM2_PER_MPA)} / ${Math.round((T.fyRolled || 2549) / KGCM2_PER_MPA)} MPa`],
       ["LEG SUPPORTS / STACK BASE", `${T.legSupport.toUpperCase()} / ${String(T.stackBase).toUpperCase()}`],
