@@ -961,7 +961,7 @@
       S(b, 'Stack diameter', 'support.tower.uniformDiameter', [{ v: true, t: 'Uniform: top = bottom, no flare' }, { v: false, t: 'Flared base (existing stack, Geometry tab inputs)' }], { hint: 'A structurally supported stack is normally a uniform cylinder. Choose flared only for an existing flared stack being extended and braced.' });
       if (STATE.fitMoves && STATE.fitMoves.length) b.appendChild(el('p', 'hint', 'Fitted to the stack: ' + STATE.fitMoves.join(' ')));
       S(b, 'Cat ladder', 'support.tower.ladderPosition', [{ v: 'inside', t: 'Inside the tower, switching sides at each deck' }, { v: 'outsideAlternate', t: 'Outside, alternating faces at each deck' }, { v: 'outside', t: 'Outside the tower, one face (ground to top platform)' }, { v: 'stack', t: 'On the stack (Geometry tab inputs)' }], { hint: 'Inside: flight 1 from the ground in the left front bay, flight 2 from that deck in the right front bay, and so on, each arriving through a hatch with a guard rail and self-closing gate. Ladder weight and wind act on the leg at its bay.' });
-      S(b, 'Platforms', 'support.tower.platformsOn', [{ v: 'tower', t: 'Tower decks (grating on tower beams)' }, { v: 'stack', t: 'Brackets on the stack (existing stack)' }], { hint: 'Tower decks: each Platforms-tab elevation must be a tower level. The deck carries grating ' + tw0.gratingDead + ' kg/m2 and live load ' + tw0.gratingLive + ' kg/m2 on the tower; the stack carries none.' });
+      S(b, 'Platforms', 'support.tower.platformsOn', [{ v: 'tower', t: 'Tower decks (grating on tower beams)' }, { v: 'stack', t: 'Brackets on the stack (existing stack)' }], { hint: 'Tower decks: each Platforms-tab elevation must be a tower level. Each deck carries grating ' + tw0.gratingDead + ' kg/m2 plus the imposed load of its type on the Platforms tab: service ' + i.allowances.liveLoadService + ' kg/m2, landing ' + i.allowances.liveLoadLanding + ' kg/m2 (Unit weights tab). The stack carries none.' });
       if (Engine.towerLadderPosition(Object.assign({}, Engine.defaultTower, tw0)) === 'inside') {
         S(b, 'Ground entry panel', 'support.tower.entryPanel', [{ v: 'diagonal', t: 'Single diagonal, high on the ladder side' }, { v: 'standard', t: 'Same bracing as the other panels' }], { hint: 'The front face bottom panel must leave a walk-in opening to flight 1 (' + (tw0.entryClearWidth || 0.7) + ' m wide x ' + (tw0.entryClearHeight || 2) + ' m high).' });
         S(b, 'Entry diagonal section', 'support.tower.entryBracingSection', SEC);
@@ -970,7 +970,7 @@
       b.appendChild(el('p', 'hint', 'Loads'));
       N(b, 'Self-weight factor (connections)', 'support.tower.selfWeightFactor', null, 0.05);
       N(b, 'Grating dead load', 'support.tower.gratingDead', 'kg/m²', 5);
-      N(b, 'Grating imposed load', 'support.tower.gratingLive', 'kg/m²', 25);
+      N(b, 'Imposed load, top deck when platforms are on the stack', 'support.tower.gratingLive', 'kg/m²', 25, { hint: 'Decks entered on the Platforms tab take the service or landing load from the Unit weights tab instead.' });
       N(b, 'Railing weight', 'support.tower.railingWeight', 'kg/m', 1);
       N(b, 'Railing wind area', 'support.tower.railingArea', 'm²/m', 0.01);
       N(b, 'Railing force coefficient', 'support.tower.railingCf', null, 0.1);
@@ -1101,7 +1101,9 @@
     }
 
     if ((b = addGroup('allowances', '7 · Unit weights & allowances'))) {
-      N(b, 'Platform unit weight', 'allowances.platformUnitWeight', 'kg/m²', 10);
+      var deckMode = i.support && i.support.type === 'structural' && ((i.support.tower || {}).platformsOn || 'tower') === 'tower';
+      if (deckMode) b.appendChild(el('p', 'hint', 'Structurally supported with tower decks: the platform weight comes from the grating (' + ((i.support.tower || {}).gratingDead || 45) + ' kg/m²), the deck beams and the railing on the Tower tab, so there is no platform unit weight here. The live loads below are used for each deck by its type.'));
+      else N(b, 'Platform unit weight', 'allowances.platformUnitWeight', 'kg/m²', 10, { hint: 'All-in weight of a bracketed ring platform per m² of plan: grating, brackets, toe plate and railing.' });
       N(b, 'Live load — service platform', 'allowances.liveLoadService', 'kg/m²', 25);
       N(b, 'Live load — landing platform', 'allowances.liveLoadLanding', 'kg/m²', 25);
       N(b, 'Ladder unit weight', 'allowances.ladderUnitWeight', 'kg/m', 5);
@@ -1222,7 +1224,7 @@
     if ((b = addGroup('platforms', '9 · Platforms'))) {
       if (i.support && i.support.type === 'structural' && ((i.support.tower || {}).platformsOn || 'tower') === 'tower') {
         var lvTxt = ((i.support.tower || {}).levels || []).join(', ');
-        b.appendChild(el('p', 'hint', 'Structurally supported: each platform below is built as a tower deck (grating on the tower beams, railing on the tower faces) and must sit on a tower level: ' + lvTxt + ' m. Type and sweep are not used.'));
+        b.appendChild(el('p', 'hint', 'Structurally supported: each platform below is built as a tower deck (grating on the tower beams, railing on the tower faces) and must sit on a tower level: ' + lvTxt + ' m. The type sets the imposed load: service ' + (i.allowances.liveLoadService) + ' kg/m², landing ' + (i.allowances.liveLoadLanding) + ' kg/m² (Unit weights tab). Sweep and width are not used: the deck fills the tower plan.'));
       }
       var towerDecks = i.support && i.support.type === 'structural' && ((i.support.tower || {}).platformsOn || 'tower') === 'tower';
       var tLevels = towerDecks ? ((i.support.tower || {}).levels || []).slice().sort(function (a, b2) { return a - b2; }) : [];
@@ -1237,6 +1239,9 @@
           wrap.appendChild(field('Platform ' + (idx + 1) + ' — tower level', null, select(onLevel ? tLevels.find(function (l) { return Math.abs(l - p.el) <= 0.05; }) : p.el, opts, function (v) {
             recompute(function (d) { d.geometry.platforms[idx].el = Number(v); });
           }), { hint: onLevel ? 'Deck on the tower beams at this level.' : 'Not on a tower level, so no deck is built and it is not drawn. Pick a level from the list.' }));
+          wrap.appendChild(field('Type', null, select(p.type, ['Service', 'Landing'], function (v) {
+            recompute(function (d) { d.geometry.platforms[idx].type = v; });
+          }), { hint: 'Imposed load ' + (p.type === 'Landing' ? i.allowances.liveLoadLanding : i.allowances.liveLoadService) + ' kg/m² on this deck.' }));
           var rmT = el('button', 'pill', 'Remove');
           rmT.style.cssText = 'cursor:pointer;background:none;color:var(--check)';
           rmT.onclick = function () { recompute(function (d) { d.geometry.platforms.splice(idx, 1); }); };
