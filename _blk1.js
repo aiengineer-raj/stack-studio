@@ -5379,9 +5379,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.0.0";
+  var ENGINE_VERSION = "4.1.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.1.0", change: "Shell thickness optimiser now works for tower-supported and guyed stacks. Every trial is a full solve of the stack with its tower or guys. Zones failing shell stability are thickened; a zone is thinned (lowest plate first, then bisection) only while every stability ratio stays within the target, no passing check starts to fail, no failing check (tower members, guy ropes, deflection, fatigue, tie collars) gets worse by more than 1 %, and strakes do not newly become necessary. Plate is not added to cure a deflection governed by the tower or the guys. Self-supported optimiser unchanged." },
     { version: "4.0.0", change: "New support type: guyed stack. Stack and sets of wire-rope guys analysed together as a non-linear model: each rope carries tension only and follows the elastic stretch plus the take-up of sag (parabolic cable, the form behind the Ernst modulus of EN 1993-1-11 cl 5.4.2; within 0.4 % of the exact elastic catenary), with second-order (P-delta) effects in the stack. Wind along each guy and midway between guys, 3 s gust and gust factor, guys cold and with the shell at design temperature (IS 6533 (Part 2):1989 cl 7.13.1); wind on the ropes from IS 875 (Part 3):2015 Table 30. Checks to IS 6533 (Part 2):1989: factor of safety 3 on the rope (cl 7.13), erection tension 15 to 30 % of the largest wind tension (cl 11.6), not less than three guys to a set and not steeper than 60 degrees (cl 10.11.1). Rope area, breaking force and modulus from EN 1993-1-11:2006 Annex C, Table 3.1 and Table 6.3. Frequencies and response spectrum on the model linearised at the erection tension. The shell checks take the model's moments and shears plus the vertical pull of the guys. Anchor and fitting loads listed for the client. Not covered: guy band and lugs, anchor blocks, fatigue of a guyed stack. Also: the cantilever P-delta finding is no longer shown for tied or guyed stacks." },
     { version: "3.9.0", change: "Structurally supported: three-leg (equilateral triangular) tower as an alternative to the square tower. Legs 1 and 2 on the front face, leg 3 at the back, stack at the centroid; same tie frame, struts, decks, taper and bracing patterns. Wind on the tower from IS 875 (Part 3):2015 Table 33 (flat-sided members, triangular column) or Table 35 (all circular members), the same load for every wind direction (cl 7.4.3.5 (c), (e)), shared by the three legs; 8 directions (square onto each face, onto each leg, along the front face). Ladder: one outside ladder on a face, or on the stack. Foundation loads, STAAD file, tower GA, bill of materials and 3D model follow the three legs; the reference raft is a square centred on the stack. Square towers are unchanged." },
     { version: "3.8.0", change: "Structurally supported: tapered square tower (base width narrowing in a straight line to a top width at a chosen elevation, centred on the stack) and bracing pattern by height zone (inverted V, X, V, single alternating diagonal). Deck loads, wind solidity, access checks, layout review, STAAD export, GA drawing and the 3D view follow the width at each level. On a tapered tower the ladders go inside (a vertical ladder cannot run outside an inclined face). A straight tower with one pattern gives the same results as before." },
@@ -8339,8 +8340,81 @@ ${fmt(e.pos.y)}\r
   };
   var ceilTo = (v, step) => Math.ceil(v / step - 1e-9) * step;
   const STRUCT_OPT_MSG = "Not available for a structurally supported or guyed stack in this version: this optimiser targets the free-standing cantilever (base moment, H/200 deflection, cantilever anchors). Size these by hand from the 3D frame results.";
+  /** Shell thickness for a tower-supported or guyed stack. The whole design is solved again for every trial, because a thinner
+   *  shell changes how the load is shared with the tower or the guys. A zone is thinned only while (a) every shell stability ratio
+   *  stays within the target, (b) no check that passes now starts to fail, (c) a check that already fails (tower members, guy
+   *  ropes, deflection, fatigue) does not get worse by more than 1 %, and (d) helical strakes do not newly become necessary.
+   *  Zones that fail shell stability now are thickened first. It suggests; it never applies on its own. */
+  function optimiseThicknessesTied(input, options = {}) {
+    const opt = { ...defaultOptimiseOptions, ...options };
+    const base = solve(input); let solves = 1;
+    const weightBefore = base.summary.totalWeight, current = base.zones.map((z) => z.thickness);
+    const round1 = (v) => Math.round(v * 10) / 10;
+    const step = (v) => opt.snapToCommercial ? snapToPlate(v) : round1(ceilTo(v, opt.increment));
+    const floors = base.zones.map((z) => codeFloorThickness(z.bottomId, input));
+    const withThickness = (t) => { const overrides = [...input.geometry.zoneOverrides ?? []]; base.zones.forEach((z, k) => { overrides[z.index - 1] = { ...overrides[z.index - 1] ?? {}, thickness: t[k] }; }); return { ...input, geometry: { ...input.geometry, zoneOverrides: overrides } }; };
+    const zoneUtil = (res, z) => { const rows = res.stability.filter((row) => row.zoneIndex === z.index); return rows.length ? Math.max(...rows.map((row) => row.ratio)) : 0; };
+    let trial = current.map((t, i) => Math.max(t, step(floors[i])));
+    // 1. thicken any zone whose stability ratio is over the target
+    let last = base, passes = 0, converged = false;
+    if (trial.some((t, i) => t !== current[i])) { last = solve(withThickness(trial)); solves++; }
+    while (passes < 20) {
+      passes++; let changed = false;
+      last.zones.forEach((z, i) => { const u = zoneUtil(last, z); if (u > opt.targetUtilisation) { const next = step(Math.max(trial[i] * Math.min(u / opt.targetUtilisation, 2), trial[i] + opt.increment)); if (next > trial[i]) { trial[i] = next; changed = true; } } });
+      if (!changed) { converged = true; break; }
+      last = solve(withThickness(trial)); solves++;
+    }
+    const thickened = trial.map((t, i) => t > Math.max(current[i], step(floors[i])) + 1e-9);
+    // 2. measures of the checks that may already be failing
+    const LABEL = { flange: "Flange joints", base: "Base design", thickness: "Minimum thickness (cl 7.3.1)", globalStability: "Overturning and sliding", footing: "Footing", ovalling: "Ovalling", liftingLugs: "Lifting lugs", clause911: "Shell stress (cl 9.1.1)", tower: "Tower members (the stack sheds load to the tower)", towerDesign: "Tower connections", legPlates: "Leg base plates", joints: "Tower bolted joints", collars: "Tie collars on the shell", raft: "Raft", details: "Connection detailing", guides: "Tie guides", fatigue: "Fatigue under vortex shedding", guys: "Guy ropes", deflection: "Deflection limit" };
+    const measures = (res) => ({
+      tower: res.tower ? Math.max(...res.tower.memberRows.map((r3) => r3.design.ratio)) : 0,
+      guys: res.guyed ? Math.max(...res.guyed.sets.map((s2) => s2.ratio)) : 0,
+      deflection: res.summary.topDeflectionCm / Math.max(res.wind.allowableDeflectionCm, 1e-9),
+      fatigue: res.fatigue && res.fatigue.rows.length ? Math.max(...res.fatigue.rows.map((r3) => r3.ratio ?? 0)) : 0,
+      collars: res.towerDesign?.collars?.worst?.ratio ?? 0
+    });
+    const ref = last, refSt = ref.summary.status, refM = measures(ref), strakesAtStart = ref.across.computed === "Yes";
+    /** null when the trial is acceptable, else the reason it is not */
+    const reject = (res) => {
+      if (!res.stability.every((row) => row.ratio <= opt.targetUtilisation)) return "Annex C buckling / stress";
+      if (!strakesAtStart && res.across.computed === "Yes") return "Across-wind (strakes would be required)";
+      const st = res.summary.status, m = measures(res);
+      for (const k of Object.keys(st)) { if (k === "overall" || k === "stability") continue; if (st[k] === "CHECK" && refSt[k] !== "CHECK") return LABEL[k] || k; }
+      for (const k of Object.keys(m)) if (m[k] > 1 && m[k] > refM[k] * 1.01 + 1e-9) return (LABEL[k] || k) + " (already failing, would get worse)";
+      return null;
+    };
+    // 3. thin each zone: lowest plate first, then bisect between the lowest (fails) and the present (passes)
+    const why = trial.map(() => null);
+    if (converged) for (let i = trial.length - 1; i >= 0; i--) {
+      const cand = (opt.snapToCommercial ? COMMERCIAL_PLATES : Array.from({ length: 80 }, (_, k) => round1(step(floors[i]) + k * opt.increment))).filter((p) => p >= step(floors[i]) - 1e-9 && p <= trial[i] + 1e-9);
+      if (cand.length < 2) { why[i] = "cl.7.3.1 minimum"; continue; }
+      const test = (idx) => { const t = [...trial]; t[i] = cand[idx]; const res = solve(withThickness(t)); solves++; return { res, bad: reject(res) }; };
+      const first = test(0);
+      if (!first.bad) { trial[i] = cand[0]; last = first.res; why[i] = "cl.7.3.1 minimum"; continue; }
+      let lo = 0, hi = cand.length - 1, loWhy = first.bad, hiRes = null;
+      while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); const r3 = test(mid); if (r3.bad) { lo = mid; loWhy = r3.bad; } else { hi = mid; hiRes = r3.res; } }
+      if (hiRes) { trial[i] = cand[hi]; last = hiRes; }
+      why[i] = loWhy;
+    }
+    if (solves > 1) { last = solve(withThickness(trial)); solves++; }
+    const deflectionMet = last.summary.status.deflection !== "CHECK";
+    const zones = last.zones.map((z, i) => ({ zone: z.index, current: current[i], suggested: trial[i], delta: round1(trial[i] - current[i]), codeFloor: floors[i], utilisation: zoneUtil(last, z), governedBy: thickened[i] ? "Annex C buckling / stress" : why[i] || "not changed" }));
+    const kind = last.guyed ? "guys" : "tower", stillFailing = Object.keys(last.summary.status).filter((k) => k !== "overall" && last.summary.status[k] === "CHECK").map((k) => LABEL[k] || k);
+    return {
+      zones, passes, converged, tied: true, strakeFlip: base.across.required !== last.across.required, strakesBefore: base.across.required, strakesAfter: last.across.required,
+      strakeMargin: last.across.slendernessC / last.across.allowableC,
+      weightBefore, weightAfter: last.summary.totalWeight, weightDelta: last.summary.totalWeight - weightBefore, solves,
+      deflectionCm: last.summary.topDeflectionCm, allowableDeflectionCm: last.wind.allowableDeflectionCm, deflectionMet, deflectionFixed: false,
+      frequencyHz: last.frequency.f1, criticalSpeedInDangerBand: last.across.check1,
+      measuresBefore: measures(base), measuresAfter: measures(last),
+      note: `Every trial is a full solve of the stack with its ${kind}. A zone is thinned only while the shell stays within ${Math.round(opt.targetUtilisation * 100)} % in stability, no passing check starts to fail, and no failing check gets worse by more than 1 %. ` +
+        (deflectionMet ? "" : `Deflection is over the limit and is governed by the ${kind}, not the plate: the optimiser does not add plate for it. `) +
+        (stillFailing.length ? `Still failing and not curable by shell thickness here: ${stillFailing.join(", ")}. ` : "") + "Suggested, not applied."
+    };
+  }
   function optimiseThicknesses(input, options = {}) {
-    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") return optimiseThicknessesTied(input, options);
     const opt = { ...defaultOptimiseOptions, ...options };
     const base = solve(input);
     const weightBefore = base.summary.totalWeight;

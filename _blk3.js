@@ -662,7 +662,7 @@
       ' ' + U().label('force') + ' (' + (dw > 0 ? '+' : '') + num(U().q(dw, 'force'), 0) + '). ' +
       sg.passes + ' passes, ' + sg.solves + ' full analyses. Top deflection ' + sg.deflectionCm.toFixed(2) + ' cm (limit ' + sg.allowableDeflectionCm.toFixed(2) + ' cm).'));
 
-    var warn = sg.strakeFlip || sg.strakeMargin > 0.95 || !sg.converged || sg.deflectionMet === false;
+    var warn = sg.strakeFlip || (!sg.tied && sg.strakeMargin > 0.95) || !sg.converged || sg.deflectionMet === false;
     box.appendChild(el('div', 'sg-note' + (warn ? ' warn' : ''), sg.note));
 
     var acts = el('div', 'sg-actions');
@@ -1315,7 +1315,7 @@
       var run = el('button', 'pill sg-run', 'Suggest minimum thicknesses');
       run.style.cssText = 'cursor:pointer;background:none;color:var(--blue-glow)';
       run.onclick = function () {
-        run.textContent = 'Working…';
+        run.textContent = isStructUI(STATE.input) ? 'Working… every trial is a full solve, this can take a minute or two' : 'Working…';
         setTimeout(function () {
           try {
             STATE.suggestion = Engine.optimiseThicknesses(STATE.input);
@@ -1325,10 +1325,10 @@
           render();
         }, 20);
       };
-      if (isStructUI(i)) b.appendChild(el('p', 'hint', STRUCT_OPT_HINT));
-      else b.appendChild(run);
+      if (isStructUI(i)) b.appendChild(el('p', 'hint', 'Tower-supported or guyed stack: each trial thickness is a full solve of the stack with its tower or guys. A zone is thinned only while the shell passes, no passing check starts to fail, and no failing check gets worse. Allow a minute or two.'));
+      b.appendChild(run);
 
-      if (STATE.suggestion && !isStructUI(i)) b.appendChild(suggestionPanel(STATE.suggestion));
+      if (STATE.suggestion && (!isStructUI(i) || STATE.suggestion.tied)) b.appendChild(suggestionPanel(STATE.suggestion));
     }
 
     if ((b = addGroup('platforms', '9 · Platforms'))) {
@@ -1749,7 +1749,7 @@
   function opened(key) { return (RESULT_OPEN[STATE.section] || []).indexOf(key) >= 0 ? ' open' : ''; }
 
   function isStructUI(inp) { return !!(inp && inp.support && (inp.support.type === 'structural' || inp.support.type === 'guyed')); }
-  var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported or guyed stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
+  var STRUCT_OPT_HINT = 'This optimiser is not available for a structurally supported or guyed stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
   var PRELIM_TEXT = 'INDEPENDENT CHECK REQUIRED BEFORE ISSUE. Structurally supported design: every check is on the tower basis, and the analysis has been validated against two STAAD jobs (Ankleshwar, Chakan). Base plates, joints, collars, guides and the raft have not yet been compared with an independent design: have the first jobs checked in STAAD or by a checking engineer. Pedestals and footing are by the client from the Foundation loads sheet.';
   function prelimBanner() { return '<div class="prelim-banner" style="padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(255,170,0,.12);color:#e0a000;font:600 11.5px/1.45 var(--body,inherit)">' + PRELIM_TEXT + '</div>'; }
   function renderResults() {
