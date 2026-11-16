@@ -1471,7 +1471,7 @@
           render();
         }, 20);
       };
-      if (!isStructUI(i)) b.appendChild(runC);
+      b.appendChild(runC);
       var runB = el('button', 'pill sg-run', 'Suggest anchor bolt size');
       runB.style.cssText = 'margin-top:8px;margin-left:6px;cursor:pointer;background:none;color:var(--blue-glow)';
       runB.onclick = function () {
@@ -1482,10 +1482,10 @@
           render();
         }, 20);
       };
-      if (isStructUI(i)) b.appendChild(el('p', 'hint', STRUCT_OPT_HINT));
-      else b.appendChild(runB);
-      if (STATE.chairSuggestion && !isStructUI(i)) b.appendChild(chairPanel(STATE.chairSuggestion));
-      if (STATE.boltSuggestion && !isStructUI(i)) b.appendChild(boltPanel(STATE.boltSuggestion));
+      b.appendChild(runB);
+      if (isStructUI(i)) b.appendChild(el('p', 'hint', 'Tower-supported or guyed stack: the base forces come from one full solve of the stack with its tower or guys and do not change with the chair plates or the bolts. The suggestion is confirmed by a second full solve.'));
+      if (STATE.chairSuggestion && (!isStructUI(i) || STATE.chairSuggestion.tied)) b.appendChild(chairPanel(STATE.chairSuggestion));
+      if (STATE.boltSuggestion && (!isStructUI(i) || STATE.boltSuggestion.tied)) b.appendChild(boltPanel(STATE.boltSuggestion));
     }
 
     if ((b = addGroup('footing', '10b · Concrete footing'))) {

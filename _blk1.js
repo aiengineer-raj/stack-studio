@@ -5157,7 +5157,10 @@ var Engine = (() => {
     // Base chair, bolts and concrete: designed for every foundation combination; the governing one (highest utilisation) is reported.
     const baseRatio = (b) => Math.max(b.boltTensileStress / b.allowableBoltTensile, b.concreteStressOuter / b.allowableConcrete, b.boltShearStress / b.allowableBoltShear,
       b.basePlateStress / b.allowableBending, b.topPlateStress / b.allowableBending, b.gussetStress / b.gussetAllowable);
-    const basePerCombination = baseLoadSets.map((st) => {
+    // Guyed: the vertical pull of the guys bears on the base (largest value, working; x 1.5 in limit state). It is not counted
+    // against uplift: Wdead keeps the stack's own minimum weight.
+    const guyBaseV = guyedRes ? (guyedRes.guyAxial[nSeg - 1] ?? 0) * (designIsLS ? 1.5 : 1) : 0;
+    const basePerCombination = (guyBaseV ? baseLoadSets.map((st) => ({ ...st, Wdead: Math.min(st.Wdead ?? st.W, st.W), W: st.W + guyBaseV })) : baseLoadSets).map((st) => {
       const b = baseDesign(input, zones, st.W, st.V, st.M, st.Wdead);
       return { set: st, b, ratio: baseRatio(b) };
     });
@@ -5166,7 +5169,7 @@ var Engine = (() => {
     const base = {
       ...baseGov.b,
       governingCombo: baseGov.set.id,
-      perCombination: basePerCombination.map((x) => ({ id: x.set.id, name: x.set.name, clause: x.set.clause, W: x.set.W, V: x.set.V, M: x.set.M,
+      perCombination: basePerCombination.map((x) => ({ id: x.set.id, name: x.set.name, clause: x.set.clause, W: x.set.W, Wdead: x.set.Wdead, V: x.set.V, M: x.set.M,
         boltStress: x.b.boltTensileStress, concreteStress: x.b.concreteStressOuter, basePlateStress: x.b.basePlateStress, topPlateStress: x.b.topPlateStress,
         gussetStress: x.b.gussetStress, boltLoad: x.b.boltLoad, ratio: x.ratio }))
     };
@@ -5379,9 +5382,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.1.0";
+  var ENGINE_VERSION = "4.2.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.2.0", change: "Base chair and anchor bolt optimisers now work for tower-supported and guyed stacks. The base forces come from one full solve of the stack with its tower or guys and do not depend on the chair plates or bolts, so each trial re-runs the base design only; the suggestion is confirmed by a second full solve with the base parts weight updated. A pinned stack base is flagged, since it leaves the base with no moment. Guyed stack: the vertical pull of the guys is now added to the compression on the base chair and concrete (not counted against uplift). Self-supported optimisers unchanged." },
     { version: "4.1.0", change: "Shell thickness optimiser now works for tower-supported and guyed stacks. Every trial is a full solve of the stack with its tower or guys. Zones failing shell stability are thickened; a zone is thinned (lowest plate first, then bisection) only while every stability ratio stays within the target, no passing check starts to fail, no failing check (tower members, guy ropes, deflection, fatigue, tie collars) gets worse by more than 1 %, and strakes do not newly become necessary. Plate is not added to cure a deflection governed by the tower or the guys. Self-supported optimiser unchanged." },
     { version: "4.0.0", change: "New support type: guyed stack. Stack and sets of wire-rope guys analysed together as a non-linear model: each rope carries tension only and follows the elastic stretch plus the take-up of sag (parabolic cable, the form behind the Ernst modulus of EN 1993-1-11 cl 5.4.2; within 0.4 % of the exact elastic catenary), with second-order (P-delta) effects in the stack. Wind along each guy and midway between guys, 3 s gust and gust factor, guys cold and with the shell at design temperature (IS 6533 (Part 2):1989 cl 7.13.1); wind on the ropes from IS 875 (Part 3):2015 Table 30. Checks to IS 6533 (Part 2):1989: factor of safety 3 on the rope (cl 7.13), erection tension 15 to 30 % of the largest wind tension (cl 11.6), not less than three guys to a set and not steeper than 60 degrees (cl 10.11.1). Rope area, breaking force and modulus from EN 1993-1-11:2006 Annex C, Table 3.1 and Table 6.3. Frequencies and response spectrum on the model linearised at the erection tension. The shell checks take the model's moments and shears plus the vertical pull of the guys. Anchor and fitting loads listed for the client. Not covered: guy band and lugs, anchor blocks, fatigue of a guyed stack. Also: the cantilever P-delta finding is no longer shown for tied or guyed stacks." },
     { version: "3.9.0", change: "Structurally supported: three-leg (equilateral triangular) tower as an alternative to the square tower. Legs 1 and 2 on the front face, leg 3 at the back, stack at the centroid; same tie frame, struts, decks, taper and bracing patterns. Wind on the tower from IS 875 (Part 3):2015 Table 33 (flat-sided members, triangular column) or Table 35 (all circular members), the same load for every wind direction (cl 7.4.3.5 (c), (e)), shared by the three legs; 8 directions (square onto each face, onto each leg, along the front face). Ladder: one outside ladder on a face, or on the stack. Foundation loads, STAAD file, tower GA, bill of materials and 3D model follow the three legs; the reference raft is a square centred on the stack. Square towers are unchanged." },
@@ -8562,11 +8566,88 @@ ${fmt(e.pos.y)}\r
       note: (!deflectionMet ? "Deflection still exceeds the limit and no single plate step helps -- stiffen the stack another way (larger base diameter or flare) rather than the plate. " : deflectionFixed ? `Thickness was raised beyond the stress requirement to bring the top deflection to ${last.summary.topDeflectionCm.toFixed(2)} cm (limit ${last.wind.allowableDeflectionCm.toFixed(2)} cm). ` : "") + (last.across.check1 ? "The critical wind speed falls in the danger band of IS 6533 cl. 8.4.1 -- strakes are called for. " : "") + (!converged ? "Did not settle. The design is chasing its own weight; check the loads rather than the plate." : strakesBefore !== strakesAfter ? `Converged, but the helical-strake decision changes from ${strakesBefore ? "required" : "not required"} to ${strakesAfter ? "required" : "not required"}. That moves the wind load by tens of percent \u2014 read the across-wind check before accepting this.` : last.across.slendernessC / last.across.allowableC > 0.95 ? `Converged, but the across-wind factor C sits at ${Math.round(last.across.slendernessC / last.across.allowableC * 100)} % of its allowable. One step thinner may call for strakes and change the wind load sharply.` : opt.snapToCommercial ? "Converged and snapped to stocked plate sizes." : `Converged on ${opt.increment} mm steps \u2014 check these against what your fabricator stocks.`)
     };
   }
+  /** Base forces of a tower-supported or guyed stack do not depend on the chair plates or the anchor bolts: the stack base is a
+   *  fixed or pinned support of the frame / guy model. So the design is solved once, its base load sets are kept, and each trial
+   *  only re-runs the base design on them. The result is confirmed by one more full solve with the base parts weight updated. */
+  function frozenBase(input) {
+    const r = solve(input), sets = r.base.perCombination;
+    const ratioOf = (b) => Math.max(b.boltTensileStress / b.allowableBoltTensile, b.concreteStressOuter / b.allowableConcrete, b.boltShearStress / b.allowableBoltShear, b.basePlateStress / b.allowableBending, b.topPlateStress / b.allowableBending, b.gussetStress / b.gussetAllowable);
+    const evalB = (inp) => { let best = null, br = -1; for (const st of sets) { const b = baseDesign(inp, r.zones, st.W, st.V, st.M, st.Wdead ?? st.W); const q = ratioOf(b); if (q > br) { br = q; best = b; } } return best; };
+    return { r, evalB };
+  }
+  function optimiseBaseChairTied(input, options = {}, frozen) {
+    const margin = options.margin ?? 0.9, minPlate = options.minPlate ?? 8;
+    const fz = frozen || frozenBase(input), start = fz.r;
+    const withOv = (ov) => ({ ...input, base: { ...input.base, overrides: { ...(input.base.overrides ?? {}), ...ov } } });
+    const PARTS = [
+      { key: "basePlateThickness", name: "Base plate", ratio: (b) => b.basePlateStress / b.allowableBending },
+      { key: "topPlateThickness", name: "Top plate", ratio: (b) => b.topPlateStress / b.allowableBending },
+      { key: "gussetThickness", name: "Gusset", ratio: (b) => b.gussetStress / b.gussetAllowable }
+    ];
+    const b0 = fz.evalB(input), cur = {}, first = {}, ratioBefore = {};
+    PARTS.forEach((p) => { cur[p.key] = b0.geometry[p.key]; first[p.key] = cur[p.key]; ratioBefore[p.key] = p.ratio(b0); });
+    const sizes = COMMERCIAL_PLATES.filter((t) => t >= minPlate);
+    let trials = 0, settled = false;
+    for (let round = 0; round < 8 && !settled; round += 1) {
+      settled = true;
+      for (const p of PARTS) {
+        let chosen = null;
+        for (const t of sizes) { const b = fz.evalB(withOv({ ...cur, [p.key]: t })); trials += 1; if (p.ratio(b) <= margin) { chosen = t; break; } }
+        if (chosen === null) chosen = sizes[sizes.length - 1];
+        if (chosen !== cur[p.key]) { cur[p.key] = chosen; settled = false; }
+      }
+    }
+    // confirm with a full solve, base parts weight updated to the new plates
+    let solves = frozen ? 0 : 1, b = fz.evalB(withOv({ ...cur })), confirmed = null;
+    if (!options.noConfirm) { const y = withOv({ ...cur }); y.assumptions = { ...y.assumptions, assumedBasePartsKg: b.computedWeight }; confirmed = solve(y); solves += 1; b = confirmed.base; }
+    const parts = PARTS.map((p) => { const r2 = p.ratio(b); return { part: p.name, key: p.key, current: first[p.key], suggested: cur[p.key], delta: cur[p.key] - first[p.key], ratioBefore: ratioBefore[p.key], ratioAfter: r2,
+      governedBy: r2 > 1 ? "Still over allowable at the thickest stocked plate" : cur[p.key] === minPlate ? "minimum practical plate" : "stress margin " + Math.round(margin * 100) + " %" }; });
+    const nonPlate = [["Anchor bolt tension", b.checks.bolt], ["Concrete bearing", b.checks.concrete], ["Bolt shear", b.checks.shear], ["Bolt tension + shear interaction", b.checks.interaction]].filter((x) => x[1] !== "PASS");
+    const kind = start.guyed ? "guys" : "tower";
+    return { parts, margin, solves, trials, settled, tied: true, basePartsKgBefore: start.base.computedWeight, basePartsKgAfter: b.computedWeight, nonPlateIssues: nonPlate.map((x) => x[0] + " " + x[1]),
+      note: `Stack with its ${kind}: the base forces come from one full solve and do not change with the chair plates, so each trial re-runs the base design only (${trials} trials)` + (confirmed ? "; the result is confirmed by a second full solve with the base parts weight updated. " : ". ") +
+        (nonPlate.length ? "Not fixable by plate thickness: " + nonPlate.map((x) => x[0] + " (" + x[1] + ")").join(", ") + ". Change the bolt size, bolt count or PCD instead. " : "") + (settled ? "Plates snapped to stocked sizes at " + Math.round(margin * 100) + " % of allowable." : "The sizing did not fully settle; the parts interact through the chair height, so review the result.") + pinnedBaseNote(start) };
+  }
+  function pinnedBaseNote(r) {
+    return Math.max(0, ...r.base.perCombination.map((c) => c.M)) > 1e-6 ? "" : " The stack base is modelled as pinned, so the base carries no moment and these are the smallest practical sizes. A base detailed with a stiff chair and many bolts will attract moment: run the base as fixed (or the fixed / pinned envelope for a tower) before thinning it.";
+  }
+  function optimiseAnchorBoltsTied(input, options = {}) {
+    const margin = options.margin ?? 0.9, minSize = options.minSize ?? 24;
+    const sizes = (options.sizes ?? ANCHOR_BOLT_SIZES).filter((d) => d >= minSize);
+    const fz = frozenBase(input); let solves = 1; const rows = [];
+    for (const dia of sizes) {
+      let out;
+      try {
+        const x = { ...input, base: { ...input.base, foundationBoltDia: dia } };
+        const o = optimiseBaseChairTied(x, { margin, minPlate: options.minPlate, noConfirm: true }, fz);
+        const y = { ...x, base: { ...x.base, overrides: { ...(x.base.overrides ?? {}) } } };
+        o.parts.forEach((pt) => { y.base.overrides[pt.key] = pt.suggested; });
+        const b = fz.evalB(y);
+        y.assumptions = { ...y.assumptions, assumedBasePartsKg: b.computedWeight };
+        const ratios = { bolt: b.boltTensileStress / b.allowableBoltTensile, shear: b.boltShearStress / b.allowableBoltShear, interaction: b.boltInteraction / b.interactionLimit, concrete: b.concreteStressOuter / b.allowableConcrete };
+        const worst = Math.max(...Object.values(ratios)), checksOk = Object.values(b.checks).every((st) => st !== "CHECK");
+        out = { boltDia: dia, boltCount: b.geometry.boltCount, pcd: b.geometry.pcd, basePlateOd: b.geometry.basePlateOd, plates: o.parts.map((pt) => pt.suggested), embedment: b.embedmentProvided, weightKg: b.computedWeight, ratios, worst, ok: checksOk && worst <= margin, input: JSON.parse(JSON.stringify(y)) };
+      } catch (e) { out = { boltDia: dia, error: String(e && e.message || e), ok: false }; }
+      rows.push(out);
+    }
+    // lightest passing size, confirmed by a full solve; if the confirmation fails, the next lightest is tried
+    let best = null; const passing = rows.filter((r) => r.ok).sort((a, b) => a.weightKg - b.weightKg);
+    for (const cand of passing) {
+      const r = solve(cand.input); solves += 1; const b = r.base;
+      const ratios = { bolt: b.boltTensileStress / b.allowableBoltTensile, shear: b.boltShearStress / b.allowableBoltShear, interaction: b.boltInteraction / b.interactionLimit, concrete: b.concreteStressOuter / b.allowableConcrete };
+      const worst = Math.max(...Object.values(ratios));
+      Object.assign(cand, { ratios, worst, weightKg: b.computedWeight, embedment: b.embedmentProvided, confirmed: true, ok: Object.values(b.checks).every((st) => st !== "CHECK") && worst <= margin });
+      if (cand.ok) { best = cand; break; }
+    }
+    const kind = fz.r.guyed ? "guys" : "tower";
+    return { method: isLimitState(input) ? "LS" : "WS", margin, minSize, rows, best, tied: true, solves,
+      note: `Stack with its ${kind}: the base forces come from one full solve and do not change with the bolts, so each size re-runs the base design only; the chosen size is confirmed by a full solve. ` + (best ? "Lightest stocked anchor bolt size whose bolt tension, shear, interaction and concrete bearing are all within " + Math.round(margin * 100) + " % of the " + (isLimitState(input) ? "design strength" : "allowable") + ", with base plate, top plate and gussets re-sized for it. Smallest size tried: M" + minSize + " (a practical floor, an assumption, not a code clause)." : "No stocked bolt size passed at this margin; check the bolt count, PCD or concrete grade.") + pinnedBaseNote(fz.r) };
+  }
   /* Base chair sizing. For the base plate, top plate and gussets, find the thinnest stocked plate whose induced stress is within the margin of its
      allowable (default 90 %), using the forces already worked out for the foundation combinations. Bolts, concrete bearing and embedment are NOT
      cured by plate thickness; they are reported separately. It suggests; it never applies on its own. */
   function optimiseBaseChair(input, options = {}) {
-    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") return optimiseBaseChairTied(input, options);
     const margin = options.margin ?? 0.9;
     const minPlate = options.minPlate ?? 8;
     const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -8648,7 +8729,7 @@ ${fmt(e.pos.y)}\r
       input.design.method (WS: IS 800:1984 allowables; LS: IS 800:2007 design strengths on factored loads). */
   var ANCHOR_BOLT_SIZES = [20, 24, 27, 30, 33, 36, 39, 42, 45, 48, 52, 56, 64];
   function optimiseAnchorBolts(input, options = {}) {
-    if (input?.support?.type === "structural" || input?.support?.type === "guyed") throw new Error(STRUCT_OPT_MSG);
+    if (input?.support?.type === "structural" || input?.support?.type === "guyed") return optimiseAnchorBoltsTied(input, options);
     const margin = options.margin ?? 0.9;
     const minSize = options.minSize ?? 24;   // practical floor, an assumption (not a code clause): very small anchor bolts at a large count are impractical on a chimney base
     const sizes = (options.sizes ?? ANCHOR_BOLT_SIZES).filter((d) => d >= minSize);
