@@ -2122,6 +2122,14 @@ var Engine = (() => {
     seismicMethod: 1,
     coneLoadFactor: 1.5,
     lsBoltMomentFactor: 1,
+    // fatigue under vortex shedding (IS 800:2007 Section 13): 1 = checked; damping 0 = EN 1991-1-4 Table F.2 by lining;
+    // inspection "poor" | "good" and fail-safe give gamma_mft (Table 25); life in years (IS 875-3:2015 Table 1: 50 years, general structures)
+    fatigueOn: 1,
+    fatigueDelta: 0,
+    fatigueInspection: "poor",
+    fatigueFailSafe: false,
+    fatigueLife: 50,
+    fatigueBoltsPreloaded: false,
     shapeFactors: {
       shellPlain: 0.7,
       shellStraked: 1.2,
@@ -2269,6 +2277,7 @@ var Engine = (() => {
       strut: { n: 2, d: 20, grade: "4.6", t: 10 }, legSplice: { n: 4, d: 20, grade: "8.8" }, gussetFyMpa: 250, gussetFuMpa: 410, gussetFreeLength: 150
     },
     collar: { b: 150, t: 16, fyMpa: 250, fuMpa: 410, weld: 6 },          // tie collar: flat ring b (radial) x t (mm) welded round the stack
+    guide: { erectionTemp: 30, tolerance: 10, plateT: 12, friction: 0.3 },   // tie guides: degC at erection, mm each way, guide plate mm, steel-on-steel (assumptions)
     fyRolled: 2549,
     bracingSlenderness: "strict",  // "strict": Table 3 (i) 180 for any gravity compression; "windOnly": bracing at 250 under Table 3 (iii)                // kg/cm2 = 250 MPa: angles and channels to IS 2062 E250 (IS 800 Table 1)
     bracingSections: [],           // optional [{toEl, section}] bracing by height (overrides bracingSection below toEl)
@@ -2525,7 +2534,7 @@ var Engine = (() => {
     const t = input.support?.tower || {}, J = t.joints || {}, DJ = defaultTower.joints;
     const joints = { ...DJ, ...J }; for (const k of ["bracing", "horizontal", "grid", "strut", "legSplice"]) joints[k] = { ...DJ[k], ...(J[k] || {}) };
     return { ...defaultTower, ...t, duct: { ...defaultTower.duct, ...(t.duct || {}) }, legBolts: { ...defaultTower.legBolts, ...(t.legBolts || {}) }, effLengths: { ...(t.effLengths || {}) },
-      legPlate: { ...defaultTower.legPlate, ...(t.legPlate || {}) }, raft: { ...defaultTower.raft, ...(t.raft || {}) }, collar: { ...defaultTower.collar, ...(t.collar || {}) }, joints };
+      legPlate: { ...defaultTower.legPlate, ...(t.legPlate || {}) }, raft: { ...defaultTower.raft, ...(t.raft || {}) }, collar: { ...defaultTower.collar, ...(t.collar || {}) }, guide: { ...defaultTower.guide, ...(t.guide || {}) }, joints };
   }
   function isStructural(input) { return input.support?.type === "structural"; }
   /** Builds nodes and members. Plan: legs at (0,0), (W,0), (W,-W), (0,-W) in x / z; stack on the centre line (W/2, -W/2). y up, from stack base. */
@@ -3214,6 +3223,130 @@ var Engine = (() => {
     const worst = rows.reduce((b, r) => (!b || r.ratio > b.ratio ? r : b), null);
     return { rows, worst, status: worst ? (worst.ratio > 1 ? "CHECK" : worst.ratio > 0.9 ? "REVIEW" : "PASS") : "PASS", basis: "IS 800:2007 cl 10.3.3 (bolt shear), 10.3.4 (bearing, e = 1.5 d0, p = 2.5 d0), 10.3.6 (shear + tension); gusset by Whitmore width, cl 6.2 / 6.3.1 (tension), cl 7.1.2 curve c with K = 0.65 on the free length (compression); factored member forces" };
   }
+  /** Connection detailing (step 4): geometry of every bolted end connection of the tower, checked to IS 800:2007.
+   *  Bolt holes Table 19 (cl 10.2.1); pitch cl 10.2.2 / 10.2.3.2; edge and end distances cl 10.2.4.2 / 10.2.4.3; angle gauge from the toe
+   *  edge distance and the nut clearance at the heel; block shear of the member end cl 6.4.1; tube members by a knife plate slotted into the
+   *  tube (fillet welds cl 10.5.2.3 Table 21, 10.5.4.1, 10.5.7.1.1) with the net section of the slotted tube (cl 6.3.1); gusset to leg weld. */
+  var NUT_AF = { 12: 18, 16: 24, 20: 30, 22: 32, 24: 36, 27: 41, 30: 46, 36: 55 };   // IS 1364-1 hexagon nut width across flats (mm)
+  var CHANNEL_TW = { ISMC150: 5.4 };   // SP 6(1) web thickness (mm)
+  function twHoleDia(d) { return d + (d <= 14 ? 1 : d <= 24 ? 2 : 3); }   // IS 800:2007 Table 19, standard clearance
+  function twMinFillet(tThick, tThin) { const s = tThick <= 10 ? 3 : tThick <= 20 ? 5 : tThick <= 32 ? 6 : 8; return Math.min(s, tThin); }   // Table 21 and its Note 1
+  function towerConnectionDetails(input, T, tw) {
+    const J = T.joints, gm0 = 1.1, gm1 = 1.25, gmw = 1.25;   // Table 5: shop welds 1.25
+    const fug = J.gussetFuMpa, fyg = J.gussetFyMpa, fwd = Math.min(fug, 410) / (Math.sqrt(3) * gmw);   // cl 10.5.7.1.1, weld metal fu 410 MPa (E41 electrodes)
+    const fyRolled = (T.fyRolled || 2549) / KGCM2_PER_MPA, fyTube = T.fy / KGCM2_PER_MPA, fuRolled = 410, fuTube = 330;
+    const ceil5 = (x) => Math.ceil(x / 5 - 1e-9) * 5, floor5 = (x) => Math.floor(x / 5 + 1e-9) * 5;
+    const grpOf = (g) => g === "bracing" ? "bracing" : g === "horizontal" || g === "topPerimeter" ? "horizontal" : g === "strut" ? "strut" : g === "leg" ? null : "grid";
+    const yOf = new Map(tw.model.members.map((m) => { const ni = tw.model.nodes.find((q) => q.id === m.i), nj = tw.model.nodes.find((q) => q.id === m.j); return [m.id, Math.min(ni.y, nj.y)]; }));
+    const legAt = (y) => { const ls = T.legSections.find((s) => y < s.toEl - 1e-9) || T.legSections[T.legSections.length - 1]; return towerSection(ls.section); };
+    const rows = [];
+    const pairs = new Map();
+    for (const m of tw.memberRows) {
+      const key = grpOf(m.group); if (!key || !J[key]) continue;
+      const k2 = key + "|" + m.section, N = Math.max(m.nEnv.lsT, -m.nEnv.lsC);
+      const cur = pairs.get(k2); if (!cur || N > cur.N) pairs.set(k2, { key, m, N });
+    }
+    for (const { key, m } of pairs.values()) {
+      const c = J[key], sec = towerSection(m.section), d = c.d, d0 = twHoleDia(d), n = c.n, tg = c.t;
+      const Nt = m.nEnv.lsT * 9.80665, Nc = -m.nEnv.lsC * 9.80665, Nmax = Math.max(Nt, Nc);   // N, factored
+      const checks = [];
+      const chk = (what, value, limit, ok, clause, unit = "mm") => checks.push({ what, value, limit, ok, clause, unit });
+      const rolled = ["angle", "dangle", "channel"].includes(sec.type);
+      const tMem = sec.type === "channel" ? (CHANNEL_TW[m.section] || 5) : sec.t;
+      const tThin = rolled ? Math.min(tMem * (sec.type === "dangle" ? 2 : 1), tg) : tg;   // plies in contact at the bolts
+      // pitch, end and edge distances
+      const pMin = 2.5 * d, p = ceil5(Math.max(pMin, 3 * d)), pMax = Math.min(12 * tThin, 200);
+      const eMinSheared = 1.7 * d0, e = ceil5(eMinSheared);
+      if (n > 1) { chk("Pitch", p, pMin, p >= pMin - 1e-9, "cl 10.2.2 (>= 2.5 d)"); chk("Pitch, compression member", p, pMax, p <= pMax + 1e-9, "cl 10.2.3.2 (<= 12 t, 200 mm)"); }
+      chk("End distance (sheared or hand-cut end)", e, eMinSheared, true, "cl 10.2.4.2 (>= 1.7 d0)");
+      let g = null, gMin = null, gMax = null, edgeToe = null, bs = null;
+      if (sec.type === "angle" || sec.type === "dangle") {
+        const b = sec.b, t = sec.t;
+        gMin = t + (NUT_AF[d] || 1.5 * d) / 2;          // nut clears the other leg (assumption: no washer under the nut on that side)
+        gMax = b - 1.5 * d0;                           // rolled toe: cl 10.2.4.2, 1.5 d0
+        g = gMax >= gMin ? Math.max(gMin, Math.min(floor5(gMax), Math.round(0.55 * b))) : gMin;
+        edgeToe = b - g;
+        chk("Edge distance, rolled toe of the angle", edgeToe, 1.5 * d0, edgeToe >= 1.5 * d0 - 1e-9, "cl 10.2.4.2 (>= 1.5 d0)");
+        chk("Gauge: nut clear of the other leg", g, gMin, g >= gMin - 1e-9, "cl 10.1.3 (erection clearance; assumption t + s/2)");
+        chk("Edge distance, maximum", edgeToe, 12 * t * Math.sqrt(250 / fyRolled), edgeToe <= 12 * t * Math.sqrt(250 / fyRolled), "cl 10.2.4.3 (<= 12 t e)");
+        // block shear of the angle end (cl 6.4.1), single line of n bolts; double angles: both angles
+        const plies = sec.type === "dangle" ? 2 : 1, Lv = (n - 1) * p + e;
+        const Avg = plies * t * Lv, Avn = plies * t * (Lv - (n - 0.5) * d0), Atg = plies * t * edgeToe, Atn = plies * t * (edgeToe - 0.5 * d0);
+        const Tdb1 = Avg * fyRolled / (Math.sqrt(3) * gm0) + 0.9 * Atn * fuRolled / gm1, Tdb2 = 0.9 * Avn * fuRolled / (Math.sqrt(3) * gm1) + Atg * fyRolled / gm0;
+        bs = { Tdb: Math.min(Tdb1, Tdb2), N: Nt, ratio: Nt / Math.min(Tdb1, Tdb2) };
+        chk("Block shear of the angle end", Math.round(bs.Tdb / 1e3 * 10) / 10, Math.round(Nt / 1e3 * 10) / 10, bs.ratio <= 1, "cl 6.4.1", "kN");
+      }
+      // tube members: knife plate (thickness of the gusset) slotted into the tube and fillet welded, 4 welds
+      let knife = null;
+      if (sec.type === "pipe" || sec.type === "shs") {
+        const tt = sec.t, s = twMinFillet(Math.max(tt, tg), Math.min(tt, tg)), s2 = Math.max(s, Math.min(tt, 6));   // Table 21; practical up to the tube wall (<= 6)
+        const Lw = Math.max(Nmax / (4 * 0.7 * s2 * fwd), 4 * s2) + 2 * s2;   // cl 10.5.4.1: effective + 2 s, >= 4 s
+        const slot = ceil5(Math.max(Lw, sec.D)), An = (sec.A * 100) - 2 * tt * (tg + 2), U = Math.min(0.9, 1 - (sec.D / Math.PI) / slot);   // slot through both walls; shear lag of the slotted end (assumption: 1 - x/L, at most 0.9)
+        const Tdn = 0.9 * An * fuTube * Math.max(U, 0.5) / gm1;
+        knife = { t: tg, weld: s2, slot, Lw, An, U, Tdn, ratio: Nt / Tdn };
+        chk("Knife plate weld (4 fillets " + s2 + " mm), slot length", slot, Lw, true, "cl 10.5.7.1.1, 10.5.4.1; slot at least one tube diameter (assumption, for shear lag)");
+        chk("Slotted tube end, net section", Math.round(Tdn / 1e3 * 10) / 10, Math.round(Nt / 1e3 * 10) / 10, knife.ratio <= 1, "cl 6.3.1 with shear lag (assumption U = 1 - x/L)", "kN");
+        chk("Knife plate edge distance across", ceil5(1.5 * d0) * 2, ceil5(1.5 * d0) * 2, true, "cl 10.2.4.2");
+      }
+      // gusset plate on the leg and its weld (bracing and horizontals only; grids and struts frame into beams and the collar)
+      let gusset = null;
+      if (key === "bracing" || key === "horizontal") {
+        const leg = legAt(yOf.get(m.id) ?? 0);
+        const Lb = (n - 1) * p + 2 * e, bw = Math.max(3 * d0, 2 * (n - 1) * p * Math.tan(Math.PI / 6) + 2 * d0);
+        const Lg = ceil5(J.gussetFreeLength + Lb), Wg = ceil5(Math.max(bw + 2 * 1.7 * d0, 2 * 1.7 * d0 + (rolled ? 0 : sec.D)));
+        if (leg.type === "pipe" || leg.type === "shs") {
+          const s = Math.max(twMinFillet(Math.max(leg.t, tg), Math.min(leg.t, tg)), Math.min(6, leg.t));
+          const Lw = Math.max(Nmax / (2 * 0.7 * s * fwd), 4 * s) + 2 * s;   // two fillets, one each side of the gusset
+          gusset = { t: tg, L: Lg, W: Wg, legSection: leg.key, weld: s, weldLength: ceil5(Lw), Lw };
+          chk("Gusset to leg weld length (2 fillets " + s + " mm)", ceil5(Lw), Lw, ceil5(Lw) <= Lg + 1e-9 || ceil5(Lw) <= Wg + 1e-9, "cl 10.5.7.1.1; weld fits the gusset");
+        } else gusset = { t: tg, L: Lg, W: Wg, legSection: leg.key };
+      }
+      const ok = checks.every((x) => x.ok);
+      rows.push({ key, section: m.section, member: m.id, type: sec.type, n, d, d0, grade: c.grade, p, e, g, edgeToe, gMin, gMax, Nt: Nt / 1e3, Nc: Nc / 1e3, blockShear: bs, knife, gusset, checks, status: ok ? "PASS" : "CHECK" });
+    }
+    rows.sort((a, b) => ["bracing", "horizontal", "grid", "strut"].indexOf(a.key) - ["bracing", "horizontal", "grid", "strut"].indexOf(b.key));
+    const status = rows.some((r) => r.status === "CHECK") ? "CHECK" : "PASS";
+    return { rows, status, fwd, basis: "IS 800:2007 Table 19 (holes), cl 10.2.2 / 10.2.3.2 (pitch), 10.2.4.2 / 10.2.4.3 (edge and end distances), 6.4.1 (block shear), 6.3.1 (net section), 10.5.2.3 Table 21, 10.5.4.1, 10.5.7.1.1 (fillet welds, shop gamma_mw 1.25)" };
+  }
+  /** Tie guides (step 5): the struts hold the stack sideways but must let it grow upwards when hot. Detail assumed: two vertical guide
+   *  plates welded to the shell above the collar, one each side of the strut-end lug; a pin through the lug runs in a vertical slot in the
+   *  guide plates. Thermal growth from IS 800:2007 cl 2.2.4.1(e) (alpha = 12 x 10^-6 /degC), stack held vertically at its base. Pin in double
+   *  shear cl 10.3.3, bearing cl 10.3.4 (edge distance cl 10.2.4.2), guide-plate welds cl 10.5.7.1.1 / Table 21. */
+  function towerTieGuides(input, T, tw, segments) {
+    const G0 = T.guide || {}, J = T.joints, c = J.strut;
+    const Te = G0.erectionTemp ?? 30, tol = G0.tolerance ?? 10, tp = G0.plateT ?? 12, mu = G0.friction ?? 0.3;
+    const Ts = input.materials.shellDesignTemp ?? 250, dT = Math.max(0, Ts - Te), alpha = 12e-6;
+    const gmb = 1.25, fu = J.gussetFuMpa, fy = J.gussetFyMpa, fwd = Math.min(fu, 410) / (Math.sqrt(3) * 1.25);
+    const d = c.d, d0 = twHoleDia(d), fub = BOLT_FUB_MPA[c.grade] ?? 400, Anb = 0.78 * Math.PI * d * d / 4;
+    const e = Math.ceil(1.7 * d0 / 5 - 1e-9) * 5;   // edge distance from the slot to the plate edge, cl 10.2.4.2 (sheared or hand-cut)
+    const rows = [];
+    for (const cl of tw.collarLoads || []) {
+      const seg = segments.find((sg) => cl.level <= sg.elTop + 1e-9 && cl.level >= sg.elBottom - 1e-9) || segments[segments.length - 1];
+      let Pt = 0, Pc = 0, combo = "";
+      for (const r of cl.rows) for (const N of r.N) { if (N > Pt) { Pt = N; if (N >= Pc) combo = r.name; } if (-N > Pc) { Pc = -N; if (-N >= Pt) combo = r.name; } }
+      const P = Math.max(Pt, Pc) * 9.80665;   // N, factored, largest strut force at this tie
+      const dv = alpha * dT * cl.level * 1e3, dr = alpha * dT * seg.avgOd / 2;   // mm
+      const slot = Math.ceil((d0 + dv + 2 * tol) / 5 - 1e-9) * 5, W = d0 + 2 * e, Hp = slot + 2 * e;
+      const Vdsb = 2 * fub / Math.sqrt(3) * Anb / gmb;                                  // pin in double shear (threads in the shear planes)
+      const kb = Math.min(e / (3 * d0), fub / fu, 1);
+      const Vdpb = 2 * 2.5 * kb * d * tp * fu / gmb, Vdpl = 2.5 * kb * d * c.t * fu / gmb;   // two guide plates; the strut lug (gusset thickness)
+      const ts = seg.corrodedThickness, s = Math.max(twMinFillet(Math.max(tp, ts), Math.min(tp, ts)), 3);
+      const Lw = Hp - 2 * s, Vw = 2 * 0.7 * s * Lw * fwd;                                  // each plate: two fillets to the shell along its height, P / 2 per plate
+      const play = d0 - d;                                                               // radial play of the pin in its hole
+      const ratio = Math.max(P / Vdsb, P / Vdpb, P / Vdpl, (P / 2) / Vw);
+      const checks = [
+        { what: "Pin in double shear", value: Vdsb / 1e3, limit: P / 1e3, ok: P <= Vdsb, clause: "cl 10.3.3" },
+        { what: "Bearing on the two guide plates", value: Vdpb / 1e3, limit: P / 1e3, ok: P <= Vdpb, clause: "cl 10.3.4" },
+        { what: "Bearing on the strut lug", value: Vdpl / 1e3, limit: P / 1e3, ok: P <= Vdpl, clause: "cl 10.3.4" },
+        { what: "Guide plate welds (per plate)", value: Vw / 1e3, limit: P / 2e3, ok: P / 2 <= Vw, clause: "cl 10.5.7.1.1, Table 21" },
+        { what: "Radial play for the shell's radial growth", value: play, limit: dr, ok: play >= dr, clause: "IS 800 cl 2.2.4.1(e); hole clearance Table 19" }
+      ];
+      rows.push({ level: cl.level, dT, dv, dr, slot, W, Hp, tp, s, d, d0, grade: c.grade, tLug: c.t, P: P / 1e3, Pt: Pt * 9.80665 / 1e3, Pc: Pc * 9.80665 / 1e3, combo, friction: mu * P / 1e3, Vdsb, Vdpb, Vdpl, Vw, ratio, checks, status: checks.every((x) => x.ok) ? (ratio > 0.9 ? "REVIEW" : "PASS") : "CHECK" });
+    }
+    const w = rows.reduce((b, r) => (!b || r.ratio > b.ratio ? r : b), null);
+    return { rows, worst: w, status: rows.some((r) => r.status === "CHECK") ? "CHECK" : rows.some((r) => r.status === "REVIEW") ? "REVIEW" : "PASS", erectionTemp: Te, shellTemp: Ts, tolerance: tol, friction: mu,
+      basis: `Thermal growth of the stack from its base, alpha = 12 x 10^-6 /degC (IS 800:2007 cl 2.2.4.1(e)), shell ${Ts} degC against ${Te} degC at erection (assumption). Guide: two ${tp} mm plates welded to the shell above the collar, either side of the strut-end lug, with a vertical slot = hole + growth + 2 x ${tol} mm tolerance (assumption). Pin = the strut bolt (${c.n} x M${d} ${c.grade} joint; one pin per strut at the guide). Factored strut forces. Sliding friction ${mu} (steel on steel, assumption) gives a vertical drag on the strut, shown for information.` };
+  }
   /** Tie collar: flat ring round the stack loaded by the radial strut forces and held by tangential shear from the shell.
    *  Thin ring (Roark, ring supported by tangential shear): M(th) = PR[-3/(4pi) - 3/(4pi)(1 - cos th) + sin(th)/2 + (1 - cos th - th sin(th)/2)/pi], th from the load. */
   function towerCollars(input, T, tw, segments) {
@@ -3470,6 +3603,8 @@ var Engine = (() => {
     const ms6 = fa.modes(mass, 6);
     const mode = ms6[0];
     let modesAcross = screen(fa, ms6);
+    // frames kept for the vortex fatigue check (stack base as configured; "envelope" adds the pinned frame below)
+    const vortexSets = [{ base: towerConfig(input).stackBase === "pinned" ? "pinned" : "fixed", tw, fa, mass }];
     let refDeflectionCm;
     if (refStackForces) {
       const ref = { id: "REF", member: tw.stackMembers.map((sm) => ({ member: sm.id, type: "UNI", vec: [1, 0, 0], w: refStackForces[sm.segIndex - 1] || 0 })), nodal: [] };
@@ -3482,15 +3617,16 @@ var Engine = (() => {
       const casesP = towerLoadCases(inP, twP, loads, {}, 1).cases; faP.run(casesP.find((c3) => c3.id === "DL"));
       const FdP = faP.results.get("DL").applied; const massP = new Map(); faP.ids.forEach((id, k) => { const w = Math.abs(FdP[k * 6 + 1]); if (w) massP.set(id, w / 9.80665); });
       const msP = faP.modes(massP, 6), modeP = msP[0];
+      vortexSets.push({ base: "pinned", tw: twP, fa: faP, mass: massP });
       const stackSetP = new Set(twP.stackNodes);
       modesAcross = [...modesAcross.map((x) => ({ ...x, base: "fixed" })), ...msP.map((m) => { let a = 0, b = 0; for (let k = 0; k < m.phi.length; k++) { const dd = msP.dofOf(k); if (dd > 2 || dd === 1) continue; const e = msP.Md[k] * m.phi[k] * m.phi[k]; b += e; if (stackSetP.has(msP.nodeOf(k))) a += e; } return { frequency: m.frequency, period: m.period, stackShare: b > 0 ? a / b : 0, base: "pinned" }; })];
       if (modeP.frequency < mode.frequency) {
         let refP = refDeflectionCm;
         if (refStackForces) { faP.run({ id: "REF", member: twP.stackMembers.map((sm) => ({ member: sm.id, type: "UNI", vec: [1, 0, 0], w: refStackForces[sm.segIndex - 1] || 0 })), nodal: [] }); refP = Math.max(refDeflectionCm ?? 0, faP.disp("REF", twP.stackNodes[twP.stackNodes.length - 1])[0] * 100); }
-        return { ...modeP, refDeflectionCm: refP, governingBase: "pinned", modesAcross, ctx: { tw, fa } };
+        return { ...modeP, refDeflectionCm: refP, governingBase: "pinned", modesAcross, ctx: { tw, fa }, vortexSets };
       }
     }
-    return { ...mode, refDeflectionCm, modesAcross, ctx: { tw, fa } };
+    return { ...mode, refDeflectionCm, modesAcross, ctx: { tw, fa }, vortexSets };
   }
   // src/engine/validation.ts
   var f = (severity, id, title, detail, where, clause) => ({ id, severity, title, detail, where, clause });
@@ -3505,12 +3641,25 @@ var Engine = (() => {
       "Design method", "IS 800:2007 cl 10.3, 8.2, 7.1.2; IS 456:2000 cl 26.2.1.1, 34.4"));
     if (r.tower) {
       const tw = r.tower, T = tw.config, m = tw.method;
-      out.push(f("advice", "tower-detailing", "Confirm on the drawings", "Every check in the tool is now on a structurally supported basis. Still to confirm by hand on the drawings: leg pedestal reinforcement, connection detailing (edge distances, gusset shapes, weld lengths), and the guide detail at each tie (sliding clearance for the stack's thermal growth). Validated against one STAAD job (Ankleshwar); validate against a second before relying on it alone.", "Supporting structure"));
+      out.push(f("advice", "tower-detailing", "Confirm on the drawings", "Every check in the tool is on a structurally supported basis, and the bolted connections are now detailed (pitch, edge and end distances, gauge, gussets, knife plates, welds). Still to confirm on the drawings: the final gusset shapes and the guide arrangement (the tool sizes a pin-in-slot guide). Pedestals and the concrete footing are by the client from the support reactions. Analysis validated against two STAAD jobs (Ankleshwar, Chakan).", "Supporting structure"));
       const TD = r.towerDesign;
       if (TD) {
         const lp = TD.legPlates.worst;
         if (lp) out.push(f(lp.ratio > 1 ? "error" : "info", "tower-legplate", lp.ratio > 1 ? `Leg base plate fails: ratio ${round2(lp.ratio, 2)}` : `Leg base plates ${TD.legPlates.B} x ${TD.legPlates.B} x ${TD.legPlates.t} mm pass (ratio ${round2(lp.ratio, 2)})`, `Worst leg ${lp.leg + 1} in ${lp.combo}: bearing ${round2(lp.w, 1)} of ${round2(lp.bearAll, 1)} kg/cm2; plate needs ${round2(lp.tReq, 1)} mm (compression ${round2(lp.tsComp, 1)}, bolt pull ${round2(lp.tsUpl, 1)}); weld ${round2(lp.fw, 0)} of ${round2(lp.fwd, 0)} kg/cm2 for a ${TD.legPlates.weld} mm fillet.`, "Supporting structure", "IS 800:2007 cl 7.4.1, 7.4.3.1, 10.5.7.1.1"));
         const jw = TD.joints.worst;
+        const GT = TD.guides;
+        if (GT && GT.rows.length) {
+          const top = GT.rows.reduce((a, x) => (x.dv > a.dv ? x : a), GT.rows[0]);
+          out.push(f(GT.status === "CHECK" ? "error" : "advice", "tower-guides", GT.status === "CHECK" ? "Tie guide fails" : `Tie guides must let the stack slide ${round2(top.dv, 0)} mm at the top tie`,
+            `The stack grows ${GT.rows.map((x) => `${round2(x.dv, 0)} mm at ${x.level} m`).join(", ")} between ${GT.erectionTemp} \u00B0C and ${GT.shellTemp} \u00B0C. Each strut must slide vertically on the stack (the analysis releases it there): guide slot ${GT.rows.map((x) => x.slot).join(" / ")} mm long. A strut bolted solid to the collar would restrain this growth.` + (GT.status === "CHECK" ? " Failing: " + GT.rows.filter((x) => x.status === "CHECK").map((x) => `${x.level} m: ` + x.checks.filter((c) => !c.ok).map((c) => c.what).join(", ")).join("; ") + "." : ""), "Supporting structure", "IS 800:2007 cl 2.2.4.1(e), 10.3.3, 10.3.4, 10.5.7.1.1"));
+        }
+        const DT = TD.details;
+        if (DT) {
+          const badD = DT.rows.filter((x) => x.status === "CHECK");
+          out.push(f(badD.length ? "error" : "info", "tower-details", badD.length ? `Connection detailing fails: ${badD.map((x) => `${x.key} ${x.section}`).join(", ")}` : "Connection detailing passes",
+            badD.length ? badD.map((x) => `${x.key} ${x.section} with ${x.n} x M${x.d}: ` + x.checks.filter((c) => !c.ok).map((c) => `${c.what} ${c.value} ${c.unit} against ${round2(c.limit, 1)} ${c.unit} (${c.clause})`).join("; ")).join(". ") + ". Use a smaller bolt, a wider angle leg or a larger section; see Connection detailing on the Tower sheet."
+              : DT.rows.map((x) => `${x.key} ${x.section}: ${x.n} x M${x.d}, pitch ${x.p}, end ${x.e}` + (x.g ? `, gauge ${x.g}` : "") + (x.gusset ? `, gusset ${x.gusset.L} x ${x.gusset.W} x ${x.gusset.t}` : "")).join("; ") + ".", "Supporting structure", "IS 800:2007 cl 10.2, 6.4.1, 10.5"));
+        }
         if (jw) out.push(f(jw.ratio > 1 ? "error" : "info", "tower-joints", jw.ratio > 1 ? `Bolted joints fail: ${TD.joints.rows.filter((x) => x.ratio > 1).map((x) => `${x.key} ${round2(x.ratio, 2)}`).join(", ")}` : `Bolted joints pass (worst ${jw.key} ${round2(jw.ratio, 2)})`, TD.joints.rows.map((x) => `${x.key}: ${x.n} x M${x.d} ${x.grade}${x.t ? ` on ${x.t} mm gusset` : ""}, ratio ${round2(x.ratio, 2)}`).join("; ") + ".", "Supporting structure", "IS 800:2007 cl 10.3.3, 10.3.4, 10.3.6"));
         const cw = TD.collars.worst;
         if (cw) out.push(f(cw.ratio > 1 ? "error" : "info", "tower-collars", cw.ratio > 1 ? `Tie collar fails at ${round2(cw.level, 2)} m: ratio ${round2(cw.ratio, 2)}` : `Tie collars ${TD.collars.b} x ${TD.collars.t} mm pass (ratio ${round2(cw.ratio, 3)})`, `Largest strut force ${round2(cw.Pmax, 0)} kg; ring moment ${round2(cw.M, 1)} kg\u00B7m; ring-to-shell weld ${round2(cw.weld, 1)} of ${round2(cw.fwd, 0)} kg/cm2; shell shear ${round2(cw.shell, 1)} kg/cm2.`, "Supporting structure", "Roark thin ring; IS 800:2007 cl 9.3.1.3, 10.5.7.1.1"));
@@ -3777,6 +3926,22 @@ var Engine = (() => {
     } else if (i.strakesOverride) {
       out.push(f("advice", "strake-override", `Strake decision manually set to "${i.strakesOverride}"`, `The computed decision was "${r.across.computed}".`, "Unit weights & allowances"));
     }
+    const FT = r.fatigue;
+    if (FT && FT.on !== false) {
+      if (FT.error) out.push(f("error", "fatigue-error", "Fatigue check could not run", FT.error, "Fatigue", "IS 800:2007 Section 13"));
+      const bad = (FT.rows || []).filter((x) => x.status === "CHECK");
+      const exc = (FT.modes || []).filter((m) => m.excited && m.yF > 0);
+      const gov = exc.reduce((a, m) => (!a || m.yF > a.yF ? m : a), null);
+      if (bad.length) {
+        const w = FT.worst;
+        out.push(f("error", "fatigue", "Fatigue under vortex shedding fails", `${bad.length} detail${bad.length > 1 ? "s" : ""} exceed${bad.length > 1 ? "" : "s"} the IS 800 Section 13 fatigue strength. Worst: ${w.group}, ${w.location} (${w.detail}, category ${w.fn}): Miner sum ${round2(w.D, 2)}, largest stress range ${round2(w.maxRange, 1)} MPa. ` +
+          (gov ? `Governing response: ${gov.label}${r.tower ? " (" + gov.base + " base)" : ""} at ${round2(gov.frequency, 2)} Hz, vcrit ${round2(gov.vcrit, 1)} m/s, amplitude ${round2(gov.yF * 1e3, 1)} mm, ${gov.N.toExponential(1)} cycles in ${FT.life} years. ` : "") +
+          "Remedies: strakes over the antinode of that mode, a tie level near it (structurally supported), more damping, a thicker shell, or better details (preloaded bolts, ground butt welds, no long welded attachments there). See the Fatigue sheet.", "Fatigue", "IS 800:2007 cl 13.6(a)(3), 13.5; EN 1991-1-4 Annex E"));
+      } else if (exc.length) {
+        out.push(f("info", "fatigue-ok", "Fatigue under vortex shedding checked", `${exc.length} mode${exc.length > 1 ? "s" : ""} can lock in below 1.25 vm; the largest amplitude is ${round2(gov.yF * 1e3, 1)} mm (${gov.label}, ${round2(gov.frequency, 2)} Hz). Every detail checked is within IS 800 Section 13 (worst Miner sum ${round2(FT.worst?.D ?? 0, 3)}).`, "Fatigue", "IS 800:2007 Section 13"));
+      }
+      if ((FT.notes || []).length) out.push(f("warning", "fatigue-modes", "Fatigue: not every excitable mode was computed", FT.notes.join(" "), "Fatigue", "EN 1991-1-4 E.1.3"));
+    }
     const enabled = i.combinations.filter((c) => c.enabled);
     if (enabled.length === 0) out.push(f("error", "no-combos", "No load combination is enabled", "Every section will report zero utilisation.", "Load combinations"));
     if (!enabled.some((c) => c.foundation)) out.push(f("warning", "no-found-combo", "No combination feeds the foundation envelope", "The base design is being sized against zero moment.", "Load combinations"));
@@ -3877,6 +4042,309 @@ var Engine = (() => {
     };
   }
 
+  // src/engine/fatigue.ts
+  // Fatigue under vortex-induced (across-wind) oscillation of the stack.
+  //   Need:        IS 800:2007 cl 13.6(a)(3): members subjected to wind-induced oscillations of a large number of cycles.
+  //   Response:    IS 875 (Part 3):2015 cl 9.2.1 Note 1 sends the vortex response to "special publications"; EN 1991-1-4:2005 Annex E,
+  //                method 1 (E.1.5.2) is used as a whole: St = 0.18 (Table E.1), clat (Fig E.2, Table E.3), correlation length (Table E.4),
+  //                y_F,max (E.7) written for any mode shape with the generalised mass of the whole frame, cycles N (E.10).
+  //   Resistance:  IS 800:2007 Section 13: gamma_mft Table 25, detail categories Table 26, S-N curves cl 13.4, thickness factor cl 13.2.1,
+  //                exemptions cl 13.6(b), stress limit cl 13.5.2.2, Miner sum cl 13.5.2.4.
+  var FAT_ST = 0.18, FAT_RHO = 1.25, FAT_NU = 1.5e-5, FAT_EPS0 = 0.3, FAT_SEC_PER_YEAR = 3.2e7;
+  // EN 1991-1-4 Table F.2 logarithmic decrement of structural damping, steel stacks
+  var FAT_DAMPING = { unlined: 0.012, insulated: 0.020, twoLiners: 0.025, gunite: 0.030, brick: 0.070 };
+  function fatClat0(Re) {   // EN 1991-1-4 Fig E.2, circular cylinder (log-linear between the plotted points)
+    if (Re <= 3e5) return 0.7;
+    if (Re < 5e5) return 0.7 - 0.5 * Math.log10(Re / 3e5) / Math.log10(5e5 / 3e5);
+    if (Re <= 5e6) return 0.2;
+    if (Re < 1e7) return 0.2 + 0.1 * Math.log10(Re / 5e6) / Math.log10(2);
+    return 0.3;
+  }
+  function fatClatFactor(r) { return r <= 0.83 ? 1 : r < 1.25 ? 3 - 2.4 * r : 0; }   // EN 1991-1-4 Table E.3, r = vcrit / vm,Lj
+  function fatLjOverB(yb) { return yb < 0.1 ? 6 : yb <= 0.6 ? 4.8 + 12 * yb : 12; }   // EN 1991-1-4 Table E.4
+  function fatGamma(input) {   // IS 800:2007 Table 25
+    const a = input.assumptions || {};
+    const poor = (a.fatigueInspection ?? "poor") === "poor", failSafe = !!a.fatigueFailSafe;
+    return failSafe ? (poor ? 1.15 : 1.0) : (poor ? 1.35 : 1.25);
+  }
+  function fatDelta(input) {
+    const a = input.assumptions || {};
+    if (Number(a.fatigueDelta) > 0) return { delta: Number(a.fatigueDelta), source: "entered" };
+    const lined = (input.allowances?.liningDensity ?? 0) > 0 && (input.allowances?.liningThickness ?? 0) > 0;
+    return lined ? { delta: FAT_DAMPING.gunite, source: "EN 1991-1-4 Table F.2, steel stack with internal lining (gunite value, the lower of the lined values)" }
+      : { delta: FAT_DAMPING.unlined, source: "EN 1991-1-4 Table F.2, steel stack without liner" };
+  }
+  // characteristic hourly mean wind speed at height el above the stack base: IS 875-3:2015 cl 6.4 with k1 = 1.0 (50-year return, Table 1,
+  // the "characteristic" mean of EN 1991-1-4), k2 hourly (Table 2, z >= 10 m), k3 and k4 kept (k4 raises vm, which raises the cycle count)
+  function fatVm(input, el) {
+    const f2 = windFactors(input);
+    const z = Math.max(10, el + (input.geometry.baseElevation || 0));
+    return input.wind.basicWindSpeed * k2HourlyMean(z, input.wind.terrainCategory) * f2.k3 * f2.k4;
+  }
+  /** Vortex amplitude of one mode (EN 1991-1-4 E.1.5.2, general mode shape).
+   *  p.z (m, ascending, along the stack), p.phi (stack displacement in the mode, max |phi| = 1), p.f (Hz), p.Mgen (kg, whole structure with that
+   *  normalisation), p.delta, p.bAt(z) (m), p.vmAt(z) (m/s), p.straked(z), p.life (years). */
+  function fatModeAmplitude(p) {
+    const { z, phi, f } = p, n = z.length, ab = phi.map(Math.abs);
+    const z0 = z[0], z1 = z[n - 1];
+    const at = (zz) => { if (zz <= z0) return ab[0]; if (zz >= z1) return ab[n - 1]; let k = 0; while (k < n - 2 && z[k + 1] < zz) k++; const t = (zz - z[k]) / ((z[k + 1] - z[k]) || 1); return ab[k] + t * (ab[k + 1] - ab[k]); };
+    const NS = 600, dz = (z1 - z0) / NS, samples = [];
+    for (let k = 0; k < NS; k++) { const zz = z0 + (k + 0.5) * dz; samples.push({ z: zz, a: at(zz) }); }
+    const intAbs = samples.reduce((s, q) => s + q.a * dz, 0), intSq = samples.reduce((s, q) => s + q.a * q.a * dz, 0);
+    // antinodes: local maxima of |phi| of at least 0.3
+    const anti = [];
+    for (let k = 0; k < n; k++) {
+      const l = k > 0 ? ab[k - 1] : -1, r = k < n - 1 ? ab[k + 1] : -1;
+      if (ab[k] >= 0.3 && ab[k] >= l && ab[k] >= r && !anti.some((q) => Math.abs(q.z - z[k]) < 0.5)) anti.push({ z: z[k], a: ab[k] });
+    }
+    const rows = anti.map((q) => {
+      const b = p.bAt(q.z), vcrit = f * b / FAT_ST, vm = p.vmAt(q.z), Re = b * vcrit / FAT_NU;
+      const straked = p.straked(q.z), above = vcrit > 1.25 * vm;
+      const clat = straked || above ? 0 : fatClat0(Re) * fatClatFactor(vcrit / vm);
+      return { ...q, b, vcrit, vm, Re, clat, straked, above };
+    });
+    const exc = rows.filter((q) => q.clat > 0);
+    const base = { antinodes: rows, intAbs, intSq, K: intSq > 0 ? intAbs / (4 * Math.PI * intSq) : 0 };
+    if (!exc.length) {
+      const why = rows.length && rows.every((q) => q.straked) ? "antinode in the straked length" : rows.length && rows.every((q) => q.straked || q.above) ? "vcrit above 1.25 vm (EN 1991-1-4 E.1.3)" : "no antinode on the stack";
+      return { ...base, excited: false, reason: why, yF: 0, yb: 0, N: 0 };
+    }
+    const gov = exc.reduce((a, q) => q.a * q.clat > a.a * a.clat ? q : a, exc[0]);
+    const b = gov.b;
+    let yb = 0, LjB = 6, S = 0, Kw = 0, Lj = 0;
+    for (let it = 0; it < 30; it++) {
+      LjB = fatLjOverB(yb); Lj = LjB * b;
+      const wins = exc.map((q) => { let a0 = q.z - Lj / 2, a1 = q.z + Lj / 2; if (a0 < z0) { a1 += z0 - a0; a0 = z0; } if (a1 > z1) { a0 -= a1 - z1; a1 = z1; } return { a0: Math.max(z0, a0), a1, clat: q.clat }; });
+      let sClat = 0, sAbs = 0;
+      for (const q of samples) { let c = 0; for (const w of wins) if (q.z >= w.a0 && q.z <= w.a1) c = Math.max(c, w.clat); if (c > 0) { sClat += c * q.a * dz; sAbs += q.a * dz; } }
+      Kw = intAbs > 0 ? sAbs / intAbs : 0;
+      const cap = Kw > 0.6 ? 0.6 / Kw : 1;   // EN 1991-1-4 Table E.5: Kw <= 0.6
+      Kw = Math.min(Kw, 0.6); S = sClat * cap;
+      const ybNew = FAT_RHO * b * b * S / (8 * Math.PI * p.delta * FAT_ST * FAT_ST * p.Mgen);
+      if (Math.abs(ybNew - yb) < 1e-7) { yb = ybNew; break; }
+      yb = ybNew;
+    }
+    const me = intSq > 0 ? p.Mgen / intSq : 0, Sc = 2 * p.delta * me / (FAT_RHO * b * b);
+    const v0 = 0.2 * gov.vm, x = gov.vcrit / v0;
+    const N = 2 * FAT_SEC_PER_YEAR * p.life * f * FAT_EPS0 * x * x * Math.exp(-x * x);   // EN 1991-1-4 (E.10)
+    return { ...base, excited: true, gov, b, vcrit: gov.vcrit, vm: gov.vm, Re: gov.Re, clat: gov.clat, Lj, LjB, Kw, Sc, me, yb, yF: yb * b, v0, N };
+  }
+  // IS 800:2007 cl 13.4 / 13.5: design endurance for a constant range (MPa), detail category fn, thickness factor mu, gamma_mft
+  function fatEndurance(range, fn, mu, gamma, shear) {
+    const fd = mu * fn / gamma;
+    if (!(range > 0)) return Infinity;
+    if (shear) return range < 0.55 * fd ? Infinity : 5e6 * Math.pow(fd / range, 5);
+    if (range >= fd) return 5e6 * Math.pow(fd / range, 3);
+    if (range >= 0.55 * fd) return 5e6 * Math.pow(fd / range, 5);   // cl 13.5.2.4: ranges below 0.55 mu fn / gamma may be disregarded
+    return Infinity;
+  }
+  function fatRow(d, modes, gamma, fyMpa) {
+    // d: { group, location, el, detail, clause, fn, t, transverseWeld, shear, ranges: [MPa per mode], unclassified }
+    const mu = d.transverseWeld && d.t > 25 ? Math.pow(25 / d.t, 0.25) : 1;   // cl 13.2.1
+    const ranges = d.ranges.map((x) => Math.abs(x));
+    const maxRange = Math.max(0, ...ranges);
+    // Miner sum over the modes of one frame; with a stack-base envelope the fixed and pinned frames are alternatives, so the worse sum governs
+    const byBase = {}; const parts = ranges.map((rg, k) => { const NR = fatEndurance(rg, d.fn, mu, gamma, d.shear); const n = modes[k]?.N || 0; const di = isFinite(NR) ? n / NR : 0; const bk = modes[k]?.base || "-"; byBase[bk] = (byBase[bk] || 0) + di; return { range: rg, n, NR, D: di, base: bk }; });
+    const D = Math.max(0, ...Object.values(byBase));
+    const exemptLimit = (d.shear ? 67 : 27) * mu / gamma;   // cl 13.6(b)(1), (2)
+    const exempt = maxRange <= exemptLimit;
+    const limit = d.shear ? 1.5 * fyMpa / Math.sqrt(3) : 1.5 * fyMpa;   // cl 13.5.2.2
+    // The exemptions of cl 13.5.1 / 13.6(b) are not used to pass a detail: vortex shedding gives far more than 5 x 10^6 cycles and
+    // cl 13.5.2.3 / 13.4 then lower the strength along the slope-5 branch, which the exemptions would skip. They are reported only.
+    let ratio = D, status;
+    if (d.preloaded) { ratio = 0; status = "PASS"; }
+    else if (d.unclassified) { ratio = Math.max(D, maxRange / exemptLimit); status = ratio > 1 ? "CHECK" : ratio > 0.9 ? "REVIEW" : "PASS"; }
+    else if (maxRange > limit) { ratio = Math.max(D, maxRange / limit); status = "CHECK"; }
+    else status = ratio > 1 ? "CHECK" : ratio > 0.9 ? "REVIEW" : "PASS";
+    return { ...d, mu, gamma, fd5: mu * d.fn / gamma, maxRange, exemptLimit, exempt, parts, D, ratio, status };
+  }
+  /** Stack-shell detail categories (IS 800:2007 Table 26). */
+  function fatShellCats(tMm) {
+    return [
+      { detail: "Circumferential butt weld of the shell", clause: "Table 26(d)(ii), detail 44", fn: tMm >= 8 ? 66 : 52, transverseWeld: true }
+    ];
+  }
+  /** Fatigue of the stack and (structurally supported) the tower under vortex-induced oscillation. */
+  function vortexFatigue(input, ctx) {
+    const a = input.assumptions || {};
+    if (a.fatigueOn === 0 || a.fatigueOn === false) return { on: false, status: "PASS", rows: [], modes: [] };
+    const H = input.geometry.totalHeight;
+    const gamma = fatGamma(input), dmp = fatDelta(input);
+    const life = Number(a.fatigueLife) > 0 ? Number(a.fatigueLife) : 50;
+    const { segments, zones, across, flanges, base, structural } = ctx;
+    const segAt = (el) => segments.find((s) => el <= s.elTop + 1e-9 && el >= s.elBottom - 1e-9) || segments[segments.length - 1];
+    const bAt = (el) => segAt(el).avgOd / 1e3;
+    const strakeFrom = across.required ? H - (across.topThirdSegments || 0) : Infinity;
+    const straked = (el) => el >= strakeFrom - 1e-9;
+    const vmAt = (el) => fatVm(input, el);
+    const fyShell = (STEEL_GRADES[input.materials.shellGrade] || 2549) / KGCM2_PER_MPA;
+    const sets = [];   // { label, modes: [...], fields: (modeIndex) => { stations: [{el, M}], tower?: {...} } }
+    const KGM_TO_NMM = 9.80665e3, KGF_TO_N = 9.80665;
+    const shellZ = (s) => { const t = s.corrodedThickness / 1e3, D = (s.avgOd - s.corrodedThickness) / 1e3; return Math.PI * D * D * t / 4; };   // m3, mean diameter (as the frame)
+    const out = { on: true, gamma, delta: dmp.delta, deltaSource: dmp.source, life, St: FAT_ST, eps0: FAT_EPS0, modes: [], rows: [], notes: [] };
+    if (!structural) {
+      const nodes = ctx.nodes, fem = ctx.femModes;   // nodes[0] = top (el H), last = base
+      const els = nodes.map((nd) => nd.el);
+      const fMax = 1.25 * vmAt(H) * FAT_ST / Math.min(...segments.map((s) => s.avgOd / 1e3));
+      fem.modes.forEach((m, k) => {
+        const sh = m.shape.slice(0, nodes.length); const mx = Math.max(...sh.map(Math.abs)) || 1; const phi = sh.map((v) => v / mx);
+        const Mgen = nodes.reduce((s, nd, i) => s + nd.mass * phi[i] * phi[i], 0);   // kg (base node has phi = 0)
+        const zA = els.slice().reverse(), pA = phi.slice().reverse();
+        const amp = fatModeAmplitude({ z: zA, phi: pA, f: m.frequency, Mgen, delta: dmp.delta, bAt, vmAt, straked, life });
+        const w2 = (2 * Math.PI * m.frequency) ** 2;
+        const F = nodes.map((nd, i) => nd.mass * w2 * phi[i] * amp.yF / 9.80665);   // kgf, inertia force of the mode at amplitude
+        const Mz = els.map((e) => F.reduce((s, Fi, i) => s + (els[i] > e ? Fi * (els[i] - e) : 0), 0));   // kgf.m
+        out.modes.push({ label: `Mode ${k + 1}`, base: "fixed", frequency: m.frequency, Mgen, ...amp, stations: els.map((e, i) => ({ el: e, M: Math.abs(Mz[i]) })) });
+      });
+      if (fem.modes.length && fem.modes[fem.modes.length - 1].frequency < fMax) out.notes.push(`Only the first ${fem.modes.length} modes were computed; modes up to ${fMax.toFixed(1)} Hz could be excited below 1.25 vm.`);
+    } else {
+      for (const vs of ctx.vortexSets || []) {
+        const { tw, fa, mass, base: bl } = vs;
+        let ms = fa.modes(mass, 12);
+        const fMax0 = 1.25 * vmAt(H) * FAT_ST / bAt(H);
+        if (ms[ms.length - 1].frequency < fMax0) ms = fa.modes(mass, 24);   // more modes when the 12th is still within reach of the wind
+        const stackIdx = new Map(tw.stackNodes.map((id, i) => [id, i]));
+        const fMax = 1.25 * vmAt(H) * FAT_ST / bAt(H);
+        ms.forEach((m, k) => {
+          const u = tw.stackNodes.map(() => [0, 0, 0]);
+          for (let q = 0; q < m.phi.length; q++) { const d = ms.dofOf(q); if (d > 2) continue; const i = stackIdx.get(ms.nodeOf(q)); if (i !== void 0) u[i][d] = m.phi[q]; }
+          let im = 0, nm = 0; u.forEach((v, i) => { const h = Math.hypot(v[0], v[2]); if (h > nm) { nm = h; im = i; } });
+          if (!(nm > 0)) return;
+          const ex = u[im][0] / nm, ez = u[im][2] / nm, c = 1 / nm;
+          const phi = u.map((v) => (v[0] * ex + v[2] * ez) * c);
+          let Mgen = 0, Mstack = 0; const stackSet = new Set(tw.stackNodes);
+          for (let q = 0; q < m.phi.length; q++) if (ms.dofOf(q) <= 2 && ms.dofOf(q) !== 1) { const e = ms.Md[q] * (m.phi[q] * c) ** 2; Mgen += e; if (stackSet.has(ms.nodeOf(q))) Mstack += e; }
+          const stackShare = Mgen > 0 ? Mstack / Mgen : 0;   // horizontal kinetic energy carried by the stack
+          for (let q = 0; q < m.phi.length; q++) if (ms.dofOf(q) === 1) Mgen += ms.Md[q] * (m.phi[q] * c) ** 2;
+          Mgen *= 9.80665;   // kgf.s2/m -> kg
+          if (stackShare < 0.01) { out.modes.push({ label: `Mode ${k + 1}`, base: bl, frequency: m.frequency, Mgen, stackShare, excited: false, reason: "a tower mode: the stack carries under 1 % of the modal energy", yF: 0, yb: 0, N: 0, K: 0, stations: [], memberForces: [], legReac: [], stackBaseMoment: 0 }); return; }
+          const amp = fatModeAmplitude({ z: tw.stackEls, phi, f: m.frequency, Mgen, delta: dmp.delta, bAt, vmAt, straked, life });
+          const id = `VTX${bl}${k}`, w2 = (2 * Math.PI * m.frequency) ** 2, sc = c * amp.yF;
+          const nodal = []; const acc = new Map();
+          for (let q = 0; q < m.phi.length; q++) { const d = ms.dofOf(q); if (d > 2 || !ms.Md[q]) continue; const nd = ms.nodeOf(q); const F = acc.get(nd) || [0, 0, 0, 0, 0, 0]; F[d] += ms.Md[q] * w2 * m.phi[q] * sc; acc.set(nd, F); }
+          for (const [node, F] of acc) nodal.push({ node, F });
+          fa.run({ id, nodal, member: [] });
+          // self-check: the inertia load of an exact mode must give back the mode shape, i.e. y_F,max at the stack antinode
+          const uA = fa.disp(id, tw.stackNodes[im]); const selfCheck = amp.yF > 0 ? Math.hypot(uA[0], uA[2]) / amp.yF : 1;
+          const stations = [];
+          for (const sm of tw.stackMembers) { const e = fa.members.get(sm.id); for (const x of [0, e.L]) { const f3 = fa.station(id, sm.id, x); stations.push({ el: sm.y0 + x, M: Math.hypot(f3[4], f3[5]), seg: sm.segIndex }); } }
+          const res = fa.results.get(id);
+          const memberForces = tw.members.filter((mm) => mm.group !== "stack").map((mm) => { const e = fa.members.get(mm.id); const s0 = fa.station(id, mm.id, 0), s1 = fa.station(id, mm.id, e.L); return { id: mm.id, group: mm.group, section: mm.secKey, N: Math.max(Math.abs(s0[0]), Math.abs(s1[0])), M: Math.max(Math.hypot(s0[4], s0[5]), Math.hypot(s1[4], s1[5])), truss: !!mm.truss, y: (tw.nodes.get(mm.i)[1] + tw.nodes.get(mm.j)[1]) / 2 }; });
+          const legReac = tw.legBase.map((nd) => res.reactions.get(nd) || [0, 0, 0, 0, 0, 0]);
+          const stackBaseReac = res.reactions.get(tw.stackNodes[0]) || [0, 0, 0, 0, 0, 0];
+          out.modes.push({ label: `Mode ${k + 1}`, base: bl, frequency: m.frequency, Mgen, stackShare, selfCheck, ...amp, stations, memberForces, legReac, stackBaseMoment: Math.hypot(stackBaseReac[3], stackBaseReac[5]) });
+          fa.results.delete(id);
+        });
+        if (ms.length && ms[ms.length - 1].frequency < fMax) out.notes.push(`Stack base ${bl}: only the first ${ms.length} frame modes were computed; modes up to ${fMax.toFixed(1)} Hz could be excited below 1.25 vm.`);
+      }
+    }
+    const modes = out.modes;
+    // ---- stress ranges per detail (range = 2 x amplitude for reversing stresses; one-sided for bolts in tension) ----
+    const rows = [];
+    const mStationAt = (md, el) => {   // moment amplitude (kgf.m) at elevation el, largest of the stations within 1 mm, else interpolated
+      const st = md.stations; let best = null;
+      for (const s of st) if (Math.abs(s.el - el) < 1e-3) best = best == null ? s.M : Math.max(best, s.M);
+      if (best != null) return best;
+      const sorted = st.slice().sort((p, q) => p.el - q.el);
+      for (let i = 0; i < sorted.length - 1; i++) if (el >= sorted[i].el && el <= sorted[i + 1].el) { const t = (el - sorted[i].el) / ((sorted[i + 1].el - sorted[i].el) || 1); return sorted[i].M + t * (sorted[i + 1].M - sorted[i].M); }
+      return 0;
+    };
+    // 1. shell: every segment boundary (any course joint may sit there), each side's own section
+    const shellPts = [];
+    segments.forEach((s) => { shellPts.push({ el: s.elBottom, s }); shellPts.push({ el: s.elTop, s }); });
+    let shellWorst = null;
+    for (const pt of shellPts) {
+      const Z = shellZ(pt.s), t = pt.s.corrodedThickness;
+      for (const cat of fatShellCats(pt.s.thickness)) {
+        const ranges = modes.map((md) => 2 * mStationAt(md, pt.el) / Z / 1e6 * KGF_TO_N);
+        const r = fatRow({ group: "Stack shell", location: `El ${pt.el.toFixed(2)} m`, el: pt.el, t: pt.s.thickness, tCorroded: t, ...cat, ranges }, modes, gamma, fyShell);
+        if (!shellWorst || r.ratio > shellWorst.ratio || (r.ratio === shellWorst.ratio && r.maxRange > shellWorst.maxRange)) shellWorst = r;
+      }
+    }
+    if (shellWorst) rows.push(shellWorst);
+    // 2. welded attachments on the shell: platform brackets on the stack, tie collars
+    const att = [];
+    for (const p of input.geometry.platforms || []) if (p.el > 0 && p.el < H) att.push({ el: p.el, what: `Platform bracket at El ${p.el} m`, fn: 37, clause: "Table 26(b)(xvi), detail 32: longitudinal attachment longer than 100 mm" });
+    if (structural && ctx.tower) for (const tl of ctx.tower.geometry.ties || []) if (tl > 0 && tl < H) { const tc = ctx.tower.config?.collar?.t ?? 16; att.push({ el: tl, what: `Tie collar at El ${tl} m`, fn: tc > 12 ? 52 : 59, clause: `Table 26(b)(xviii), detail 35: transverse fillet weld round the shell, attachment ${tc > 12 ? "> 12" : "<= 12"} mm` }); }
+    for (const at0 of att) {
+      const s = segAt(at0.el), Z = shellZ(s);
+      const ranges = modes.map((md) => 2 * mStationAt(md, at0.el) / Z / 1e6 * KGF_TO_N);
+      rows.push(fatRow({ group: "Stack shell attachments", location: at0.what, el: at0.el, t: s.thickness, detail: at0.what.replace(/ at El.*/, "") + " welded to the shell", clause: at0.clause, fn: at0.fn, transverseWeld: true, ranges }, modes, gamma, fyShell));
+    }
+    // 3. bolted flange joints of the stack
+    for (const fl of flanges || []) {
+      const s = segAt(fl.el), Z = shellZ(s);
+      const Mr = modes.map((md) => mStationAt(md, fl.el));
+      rows.push(fatRow({ group: "Flange joints", location: `Flange at El ${fl.el.toFixed(2)} m`, el: fl.el, t: s.thickness, detail: "Flange-to-shell fillet weld (shell through an intermediate plate)", clause: "Table 26(d)(vii), detail 49", fn: s.thickness >= 8 ? 33 : 29, transverseWeld: true, ranges: Mr.map((M) => 2 * M / Z / 1e6 * KGF_TO_N) }, modes, gamma, fyShell));
+      // kgf per bolt: tension half-cycle less the minimum (corroded shell) weight above the joint, as in the static flange check; bolts not preloaded
+      const T = Mr.map((M) => Math.max(0, 4 * M / (fl.boltCount * fl.pcd / 1e3) - (fl.wDeadMin || 0) / fl.boltCount));
+      const pre = !!a.fatigueBoltsPreloaded;
+      rows.push(fatRow({ group: "Flange joints", location: `Flange bolts at El ${fl.el.toFixed(2)} m (${fl.boltCount} x M${fl.boltSize})`, el: fl.el, t: 0, preloaded: pre,
+        detail: pre ? "Preloaded bolts in tension: fatigue allowance not normally required (Table 26(c), note to detail 42); range shown for an untensioned bolt" : "Bolts in tension (not preloaded), tensile stress area less corrosion", clause: "Table 26(c)(ii), detail 42", fn: 27, ranges: T.map((x) => x * KGF_TO_N / fl.boltArea) }, modes, gamma, BOLT_FYB_MPA[input.materials.flangeBoltGrade] ?? 240));
+    }
+    // 4. stack base: gussets of the base chair on the shell, anchor bolts
+    const baseM = modes.map((md) => structural ? (md.stackBaseMoment || 0) : md.stations.reduce((b, st) => (st.el < b.el ? st : b), md.stations[0]).M);
+    if (baseM.some((x) => x > 0)) {
+      const s = segments[segments.length - 1], Z = shellZ(s), g = base.geometry;
+      rows.push(fatRow({ group: "Stack base", location: "Shell at the base chair gussets", el: 0, t: s.thickness, detail: "Gusset welded to the shell (longitudinal attachment, l > 100 mm)", clause: "Table 26(b)(xvi), detail 32", fn: 37, transverseWeld: true, ranges: baseM.map((M) => 2 * M / Z / 1e6 * KGF_TO_N) }, modes, gamma, fyShell));
+      const minorDia = g.boltDia - 0.9382 * threadPitch(g.boltDia) - input.materials.foundationBoltCA, As = Math.PI / 4 * minorDia * minorDia;
+      const wMin = 0.9 * (ctx.minDeadWeight || 0);   // 0.9 x minimum (corroded) dead weight of the stack, as for uplift
+      rows.push(fatRow({ group: "Stack base", location: `Anchor bolts (${g.boltCount} x M${g.boltDia}, PCD ${g.pcd} mm)`, el: 0, t: 0, detail: "Anchor bolts in tension (tension half-cycle less 0.9 x minimum dead weight), tensile stress area less corrosion", clause: "Table 26(c)(ii), detail 42", fn: 27, ranges: baseM.map((M) => Math.max(0, 4 * M / (g.boltCount * g.pcd / 1e3) - wMin / g.boltCount) * KGF_TO_N / As) }, modes, gamma, BOLT_FYB_MPA[input.materials.foundationBoltGrade] ?? 240));
+    }
+    // 5. tower (structurally supported)
+    if (structural && ctx.tower && modes.some((md) => md.memberForces && md.memberForces.length)) {
+      const T = ctx.tower.config, J = T.joints;
+      const fyTube = T.fy / KGCM2_PER_MPA, fyRolled = (T.fyRolled || 2549) / KGCM2_PER_MPA;
+      const byId = new Map(); modes.forEach((md, k) => (md.memberForces || []).forEach((mf) => { const e = byId.get(mf.id) || { ...mf, N: [], M: [] }; e.N[k] = mf.N; e.M[k] = mf.M; byId.set(mf.id, e); }));
+      const grpName = { leg: "Tower legs", bracing: "Tower bracing", horizontal: "Tower horizontals", topPerimeter: "Tower horizontals", grid: "Deck grid beams", topGrid: "Deck grid beams", tieFrame: "Tie frame", strut: "Tie struts" };
+      const worstBy = new Map();
+      for (const e of byId.values()) {
+        const sec = towerSection(e.section), rolled = ["angle", "dangle", "channel"].includes(sec.type);
+        const isLeg = e.group === "leg";
+        const fn = isLeg ? 37 : rolled ? 103 : 37;
+        const clause = isLeg ? "Table 26(b)(xvi), detail 32: gusset welded to the leg (l > 100 mm)" : rolled ? "Table 26(a)(ii), detail 4/5: bolted end, gross section" : "Table 26(b)(xvi), detail 32, by cl 13.3: gusset welded into the tube end";
+        const ranges = modes.map((_, k) => 2 * ((e.N[k] || 0) / sec.A + (e.truss ? 0 : (e.M[k] || 0) * 100 / sec.Ze)) / KGCM2_PER_MPA);
+        const r = fatRow({ group: grpName[e.group] || e.group, location: `Member ${e.id} (${e.section}) at El ${e.y.toFixed(1)} m`, el: e.y, t: sec.t || 0, detail: isLeg ? "Leg with welded gusset" : rolled ? "Bolted member" : "Tube with welded end gusset", clause, fn, transverseWeld: !rolled || isLeg, ranges }, modes, gamma, rolled ? fyRolled : fyTube);
+        const key = r.group; const w = worstBy.get(key); if (!w || r.ratio > w.ratio || (r.ratio === w.ratio && r.maxRange > w.maxRange)) worstBy.set(key, r);
+        // bolts in shear at the member ends
+        const jk = e.group === "bracing" ? "bracing" : e.group === "horizontal" || e.group === "topPerimeter" ? "horizontal" : e.group === "strut" ? "strut" : e.group === "leg" ? null : "grid";
+        if (jk && J[jk]) {
+          const c = J[jk], planes = sec.type === "dangle" ? 2 : 1, Anb = 0.78 * Math.PI * c.d * c.d / 4;
+          const tau = modes.map((_, k) => 2 * (e.N[k] || 0) * KGF_TO_N / (c.n * planes * Anb));
+          const hs = String(c.grade) === "8.8";
+          const rb = fatRow({ group: "Tower joint bolts", location: `${jk} joint, member ${e.id} (${c.n} x M${c.d} ${c.grade})`, el: e.y, t: 0, detail: hs ? "Bolts in shear (8.8)" : `Bolts in shear (${c.grade}): not classified in Table 26(c), held to the exemption limit`, clause: hs ? "Table 26(c)(i), detail 41" : "Table 26(c)(i) covers 8.8 bolts only; cl 13.6(b)(2) exemption", fn: 83, shear: true, unclassified: !hs, ranges: tau }, modes, gamma, BOLT_FYB_MPA[String(c.grade)] ?? 240);
+          const kb = "Tower joint bolts"; const wb = worstBy.get(kb); if (!wb || rb.ratio > wb.ratio || (rb.ratio === wb.ratio && rb.maxRange > wb.maxRange)) worstBy.set(kb, rb);
+        }
+      }
+      for (const r of worstBy.values()) rows.push(r);
+      // leg anchor bolts and leg splice bolts (tension half-cycle)
+      const lb = T.legBolts, CA = input.materials?.foundationBoltCA ?? 0;
+      const dEff = Math.max(1, lb.dia - 0.9382 * threadPitch(lb.dia) - CA), AsL = Math.PI / 4 * dEff * dEff;
+      // tension half-cycle less 0.9 x the smallest dead-load compression of a leg (bolts are not preloaded; compression goes through the grout)
+      const dlLegs = (ctx.tower.dlReactions?.legs || []).map((x) => Math.max(0, x[1])), relief = dlLegs.length ? 0.9 * Math.min(...dlLegs) / lb.count : 0;
+      const legT = modes.map((md) => Math.max(0, ...(md.legReac || []).map((x) => Math.abs(x[1]) / lb.count + (lb.pcd > 0 ? 4 * Math.hypot(x[3], x[5]) / (lb.count * lb.pcd) : 0) - relief)));
+      rows.push(fatRow({ group: "Tower base", location: `Leg anchor bolts (${lb.count} x M${lb.dia} ${lb.grade} per leg)`, el: 0, t: 0, detail: "Anchor bolts in tension, tensile stress area less corrosion", clause: "Table 26(c)(ii), detail 42", fn: 27, ranges: legT.map((x) => x * KGF_TO_N / AsL) }, modes, gamma, BOLT_FYB_MPA[String(lb.grade)] ?? 240));
+      const ls = J.legSplice;
+      if (ls) {
+        const legN = modes.map((_, k) => Math.max(0, ...[...byId.values()].filter((e) => e.group === "leg").map((e) => e.N[k] || 0)));
+        const dS = ls.d - 0.9382 * threadPitch(ls.d), AsS = Math.PI / 4 * dS * dS;
+        const pre = !!a.fatigueBoltsPreloaded;
+        rows.push(fatRow({ group: "Tower legs", location: `Leg splice bolts (${ls.n} x M${ls.d} ${ls.grade})`, el: 0, t: 0, preloaded: pre,
+          detail: pre ? "Preloaded bolts in tension: fatigue allowance not normally required (Table 26(c), note to detail 42); range shown for an untensioned bolt" : "Bolts in tension (not preloaded), tensile stress area", clause: "Table 26(c)(ii), detail 42", fn: 27, ranges: legN.map((N) => N / ls.n * KGF_TO_N / AsS) }, modes, gamma, BOLT_FYB_MPA[String(ls.grade)] ?? 240));
+      }
+    }
+    out.rows = rows;
+    const worst = rows.reduce((b, r) => (!b || r.ratio > b.ratio ? r : b), null);
+    out.worst = worst;
+    out.status = rows.reduce((s, r) => worst2(s, r.status), "PASS");
+    out.excitedModes = modes.filter((m) => m.excited).length;
+    // strip the bulky per-mode fields from the result
+    out.modes = modes.map(({ stations, memberForces, legReac, ...m }) => m);
+    out.basis = "Need: IS 800:2007 cl 13.6(a)(3). Response: IS 875-3:2015 cl 9.2.1 Note 1 refers to special publications; EN 1991-1-4:2005 Annex E method 1 (St 0.18, clat Fig E.2 / Table E.3, Lj Table E.4, y_F,max (E.7) with the generalised mass of the frame, cycles (E.10), v0 = 0.2 vm). Resistance: IS 800:2007 Section 13 (Table 25, Table 26, cl 13.2.1, 13.4, 13.5.2.2, 13.5.2.3, 13.5.2.4). The exemptions of cl 13.5.1 and 13.6(b) are reported but not used to pass a detail: vortex shedding gives far more than 5 x 10^6 cycles, where cl 13.4 lowers the strength along the slope-5 branch.";
+    return out;
+  }
+  var worst2 = (a, b) => a === "CHECK" || b === "CHECK" ? "CHECK" : a === "REVIEW" || b === "REVIEW" ? "REVIEW" : "PASS";
+
   // src/engine/solve.ts
   var worst = (a, b) => a === "CHECK" || b === "CHECK" ? "CHECK" : a === "REVIEW" || b === "REVIEW" ? "REVIEW" : "PASS";
   function solve(input0) {
@@ -3913,12 +4381,12 @@ var Engine = (() => {
       frequency1 = { ...frequency1, f1: m1.frequency, period: m1.period };
     }
     const structural = isStructural(input);
-    let towerRefDeflCm, towerCtx, towerModesAcross;
+    let towerRefDeflCm, towerCtx, towerModesAcross, towerVortexSets;
     if (structural) {
       // Structurally supported: the first frequency comes from the stack + tower frame model, not the free cantilever.
       const tm = towerModal(input, segments, preLoads, E_ACTIVE, lateralForces(input, zones, segments, segments.map(() => 101.9716), {}));
       frequency1 = { ...frequency1, f1: tm.frequency, period: tm.period };
-      towerRefDeflCm = tm.refDeflectionCm; towerCtx = tm.ctx; towerModesAcross = tm.modesAcross;
+      towerRefDeflCm = tm.refDeflectionCm; towerCtx = tm.ctx; towerModesAcross = tm.modesAcross; towerVortexSets = tm.vortexSets;
     }
     let across = acrossWind(input, zones, segments, preLoads, frequency1.f1, structural ? towerRefDeflCm : void 0);
     if (structural && towerModesAcross) {
@@ -4148,10 +4616,16 @@ var Engine = (() => {
         legPlates: towerLegPlates(input, tower.config, tower),
         joints: towerJoints(tower.config, tower),
         collars: towerCollars(input, tower.config, tower, segments),
+        details: towerConnectionDetails(input, tower.config, tower),
+        guides: towerTieGuides(input, tower.config, tower, segments),
         raft: towerRaftDesign(input, tower.config, tower, base.geometry.basePlateOd, base.embedmentProvided)
       };
     }
     const flanges = flangeDesign(input, zones, loads, fields);
+    // fatigue under vortex-induced oscillation (IS 800:2007 cl 13.6(a)(3))
+    let fatigue;
+    try { fatigue = vortexFatigue(input, { segments, zones, across, flanges, base, structural, nodes, femModes, vortexSets: towerVortexSets, tower, minDeadWeight: grandTotalMin }); }
+    catch (e) { fatigue = { on: true, status: "CHECK", rows: [], modes: [], error: String(e && e.message || e) }; }
     const stabilityStatus = stability.reduce((a, r) => worst(a, r.status), "PASS");
     const flangeStatus = flanges.reduce((a, r) => worst(a, r.status), "PASS");
     const baseStatus = Object.values(base.checks).reduce((a, s) => worst(a, s), "PASS");
@@ -4164,11 +4638,11 @@ var Engine = (() => {
     const globalStabilityStatus = worst(globalStability.overturningStatus, globalStability.slidingStatus);
     const band = (x) => x > 1 ? "CHECK" : x > 0.9 ? "REVIEW" : "PASS";
     const towerStatus = tower ? [band(Math.max(...tower.memberRows.map((r3) => r3.design.ratio))), tower.slenderFails.length ? "CHECK" : "PASS", band(tower.bolts.worst?.ratio ?? 0)].reduce(worst, "PASS") : "PASS";
-    const towerDesignStatus = towerDesign ? [towerDesign.legPlates.status, towerDesign.joints.status, towerDesign.collars.status, towerDesign.raft.status].reduce(worst, "PASS") : "PASS";
+    const towerDesignStatus = towerDesign ? [towerDesign.legPlates.status, towerDesign.joints.status, towerDesign.collars.status, towerDesign.raft.status, towerDesign.details.status, towerDesign.guides.status].reduce(worst, "PASS") : "PASS";
     // structurally supported: the raft replaces the stack-alone pad and the stack-alone overturning check
     const overall = (towerDesign
-      ? [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, ovalling.status, liftingLugs.status, clause911.status, towerStatus, towerDesignStatus]
-      : [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, globalStabilityStatus, footing.status, padFooting.specified ? padFooting.status : "PASS", ovalling.status, liftingLugs.status, clause911.status, towerStatus]).reduce(worst, "PASS");
+      ? [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, ovalling.status, liftingLugs.status, clause911.status, towerStatus, towerDesignStatus, fatigue.status]
+      : [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, globalStabilityStatus, footing.status, padFooting.specified ? padFooting.status : "PASS", ovalling.status, liftingLugs.status, clause911.status, towerStatus, fatigue.status]).reduce(worst, "PASS");
     const governingName = input.combinations.find((c) => c.id === governingCombo)?.name ?? governingCombo;
     const governingCase = `${governingCombo} \u2014 ${governingName}`;
     const result = {
@@ -4286,11 +4760,12 @@ var Engine = (() => {
           clause911: clause911.status,
           tower: towerStatus,
           towerDesign: towerDesignStatus,
-          legPlates: towerDesign?.legPlates.status, joints: towerDesign?.joints.status, collars: towerDesign?.collars.status, raft: towerDesign?.raft.status
+          legPlates: towerDesign?.legPlates.status, joints: towerDesign?.joints.status, collars: towerDesign?.collars.status, raft: towerDesign?.raft.status, details: towerDesign?.details.status, guides: towerDesign?.guides.status,
+          fatigue: fatigue.status
         }
       },
       support: { type: structural ? "structural" : "self" },
-      tower, towerDesign
+      tower, towerDesign, fatigue
     };
     return { ...result, findings: validate(result) };
   }
@@ -4327,9 +4802,12 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "3.1.1";
-  var ENGINE_DATE = "2026-11-04";
+  var ENGINE_VERSION = "3.4.0";
+  var ENGINE_DATE = "2026-11-07";
   var ENGINE_CHANGELOG = [
+    { version: "3.4.0", change: "Structurally supported: tie guides sized for the stack's thermal growth (IS 800 cl 2.2.4.1(e), alpha 12 x 10^-6 /degC from the stack base): slot length, guide plates, pin shear and bearing (cl 10.3.3, 10.3.4), plate welds (cl 10.5.7.1.1), radial play; friction drag shown. New 'Foundation loads (for the client)' sheet on the Base / Footing tabs: loads on the foundation per support (legs and stack base, or the stack base for a self-supported stack), working and factored, envelope and every combination, with the anchor bolts and base plates to cast in." },
+    { version: "3.3.0", change: "Structurally supported: connection detailing of every bolted tower joint (one row per joint type and section): hole size (IS 800 Table 19), pitch (cl 10.2.2, 10.2.3.2), end and edge distances (cl 10.2.4.2, 10.2.4.3), angle gauge (toe edge and nut clearance), block shear of angle ends (cl 6.4.1), knife plates for tube members with their welds and the slotted-end net section (cl 6.3.1, 10.5), minimum gusset size and the gusset-to-leg weld (Table 21, cl 10.5.4.1, 10.5.7.1.1). Counts in the tower design status." },
+    { version: "3.2.0", change: "New fatigue check under vortex shedding (IS 800:2007 cl 13.6(a)(3), Section 13). Every mode the wind can lock into below 1.25 vm gets its amplitude and cycle count from EN 1991-1-4 Annex E method 1 (IS 875-3 cl 9.2.1 Note 1 refers vortex response to special publications), written for the actual mode shape and the generalised mass of the stack or of the stack + tower frame. Stress ranges come from the inertia load of each mode; shell butt welds, platform brackets, tie collars, flange welds and bolts, the base chair and anchor bolts, and (structurally supported) every tower member, joint bolt, leg anchor and splice bolt are checked against IS 800 Table 26 categories with a Miner sum. Counts in the overall status. New inputs on the Wind tab; new Fatigue sheet." },
     { version: "2.3.0", change: "Load combinations now follow IS 6533-2 cl 6.5 (a) to (d), each tagged with its clause: DL + WL and DL + EQ without imposed load added (C10, C11, C12); C5 removed (a wind stress increase that cl 7.10 does not allow); C6 0.9 DL + 1.5 WL kept but off, as it has no IS 6533 basis. Foundation is designed for every foundation combination, the way STAAD support reactions feed a foundation design: anchor bolts, chair, concrete and RC pad are checked per combination and the governing one reported, with new per-combination tables. Combinations without imposed load use the minimum (corroded) dead weight. Overturning and sliding now use IS 456 cl 20.1 / 20.2 (only dead load restoring, FOS 1.4/0.9 = 1.56) instead of an un-cited 1.5 that counted the imposed load as restoring. Old design files are upgraded on opening, with a note." },
     { version: "2.2.2", change: "Topography factor k3 is now an input (IS 875-3 cl 6.3.3, 1.0 to 1.36 from Annex C) and is applied to both the 3-second gust and hourly-mean speeds; it was fixed at 1.0. New error when the conical zone lengths do not add up to the flare height (the analysis and the fabrication zones described different shells). Flange thickness optimiser no longer throws. Deflection between 90 % and 100 % of the limit is now reported as near the limit, not as exceeding it." },
     { version: "2.2.1", change: "Auto-sized anchor bolt embedment is now the larger of bond length (IS 456:2000 cl 26.2.1) and concrete cone breakout depth (ACI 318 Ch 17, used because IS has no cone provision). Embedment and cone checks now count in the base and overall status. Previously only bond sized the embedment and the cone result was information-only, so a design could show PASS while failing its own cone check (Kandla 11 m x 400: 261 mm auto against 322 mm needed)." },
@@ -5691,6 +6169,7 @@ var Engine = (() => {
         ["Deflection \u2014 serviceability", r.summary.status.deflection],
         ["Foundation", r.summary.status.base],
         ["Flange joints", r.summary.status.flange],
+        ["Fatigue under vortex shedding \u2014 IS 800 Section 13", r.fatigue?.on === false ? "Not checked" : r.summary.status.fatigue ?? "PASS"],
         ["FINAL STATUS", r.summary.status.overall]
       ],
       status: [
@@ -5701,8 +6180,92 @@ var Engine = (() => {
         r.summary.status.deflection,
         r.summary.status.base,
         r.summary.status.flange,
+        r.fatigue?.on === false ? "PASS" : r.summary.status.fatigue ?? "PASS",
         r.summary.status.overall
       ]
+    };
+    // ---- foundation loads handed to the client (pedestals and footing are by the client) ----
+    const fdnTables = (() => {
+      const fF = (v, d = 0) => system === "SI" ? n(v * G / 1e3, Math.max(d, 2)) : n(v, d), uF = system === "SI" ? "kN" : "kg";
+      const fM = (v, d = 0) => system === "SI" ? n(v * G / 1e3, Math.max(d, 2)) : n(v, d), uM = system === "SI" ? "kN\u00B7m" : "kg\u00B7m";
+      const out = [];
+      const B = r.base, bg = B.geometry;
+      if (r.tower) {
+        const tw = r.tower, T = tw.config;
+        // loads ON the foundation: reaction reversed for the horizontal forces and moments; FY + = downward (compression), \u2212 = uplift
+        const onF = (x) => ({ V: x[1], Hx: -x[0], Hz: -x[2], Mx: -x[3], Mz: -x[5] });
+        const sup = (rows) => [...[0, 1, 2, 3].map((L) => ({ name: "Leg " + (L + 1), get: (row) => row.legs[L] })), { name: "Stack base", get: (row) => row.stack }].map((s) => {
+          let comp = null, upl = null, sh = null, mo = null;
+          for (const row of rows) { const f = onF(s.get(row)); const H = Math.hypot(f.Hx, f.Hz), M = Math.hypot(f.Mx, f.Mz);
+            if (!comp || f.V > comp.v) comp = { v: f.V, c: row.name, H }; if (!upl || f.V < upl.v) upl = { v: f.V, c: row.name, H }; if (!sh || H > sh.v) sh = { v: H, c: row.name, V: f.V }; if (!mo || M > mo.v) mo = { v: M, c: row.name }; }
+          return [s.name, `${fF(comp.v)} (${comp.c})`, upl.v < 0 ? `${fF(-upl.v)} (${upl.c})` : "none", `${fF(sh.v)} (${sh.c}), with V ${fF(sh.V)}`, mo.v > 1e-6 ? `${fM(mo.v)} (${mo.c})` : "0 (pinned)"];
+        });
+        const legPos = ["(0, 0)", `(${n(T.baseWidth, 3)}, 0)`, `(${n(T.baseWidth, 3)}, ${n(T.baseWidth, 3)})`, `(0, ${n(T.baseWidth, 3)})`];
+        out.push({ title: "Support positions and axes", note: "Plan coordinates in m from leg 1, x along face 1, z across. Y is vertical. Loads below are the loads ON the foundation: V positive = downward (compression), negative = uplift; horizontal forces and moments are the support reactions reversed.", columns: ["Support", "Plan position x, z (m)", "Support condition"],
+          rows: [...legPos.map((p, L) => ["Leg " + (L + 1), p, T.legSupport]), ["Stack base", `(${n(T.baseWidth / 2, 3)}, ${n(T.baseWidth / 2, 3)})`, T.stackBase === "envelope" ? "fixed and pinned (envelope)" : T.stackBase]] });
+        const WSn = "Working (unfactored) loads: for soil pressure, overturning and sliding (IS 456 cl 20). Includes wind on every one of the 8 directions, face and corner.", LSn = "Factored loads (IS 800 Table 4 / IS 875-5 combinations): for the RC design of the pedestals, footing and anchorage (IS 456 limit state).";
+        for (const [lab, rows, note] of [["working (unfactored)", tw.wsReactions, WSn], ["factored", tw.lsReactions, LSn]]) {
+          out.push({ title: `Design loads per support \u2014 ${lab}`, note, columns: ["Support", `Largest compression V (${uF})`, `Largest uplift (${uF})`, `Largest horizontal shear H (${uF})`, `Largest moment (${uM})`], rows: sup(rows) });
+          out.push({ title: `All combinations \u2014 ${lab} (${uF}, ${uM})`, note: "One row per combination and support. V + down; Hx, Hz and Mx, Mz as loads on the foundation.", columns: ["Combination", "Support", "V", "Hx", "Hz", "Mx", "Mz"],
+            rows: rows.flatMap((row) => [...row.legs.map((x, L) => ["Leg " + (L + 1), x]), ["Stack base", row.stack]].map(([s, x]) => { const f = onF(x); return [row.name, s, fF(f.V), fF(f.Hx), fF(f.Hz), fM(f.Mx), fM(f.Mz)]; })) });
+        }
+        const lb = tw.bolts, lp = r.towerDesign?.legPlates;
+        out.push({ title: "Anchor bolts and base plates to be cast in", note: "Bolts and plates are designed by Veda; the client designs the pedestal round them. Keep at least the edge distance shown from each bolt to the pedestal face, and the projection above the concrete for grout, plate, washer and nuts.", columns: ["Item", "Leg anchors (each leg)", "Stack base anchors"], rows: [
+          ["Bolts", `${lb.count} x M${lb.dia}, grade ${lb.grade}`, `${bg.boltCount} x M${bg.boltDia}, grade ${r.input.materials.foundationBoltGrade}`],
+          ["Layout", `PCD ${n(lb.pcd * 1e3, 0)} mm, square round the leg`, `PCD ${n(bg.pcd, 0)} mm`],
+          ["Base plate", lp ? `${lp.B} x ${lp.B} x ${lp.t} mm` : "\u2014", `ring OD ${n(bg.basePlateOd, 0)} / ID ${n(bg.basePlateId, 0)}, ${n(bg.basePlateThickness, 0)} mm`],
+          ["Embedment (below top of concrete)", r.towerDesign?.raft?.embed ? `${n(r.towerDesign.raft.embed, 0)} mm` : "by the client for the uplift above (IS 456 cl 26.2.1)",
+            [...tw.wsReactions, ...tw.lsReactions].some((x) => x.stack[1] < 0) ? `${n(B.embedmentProvided, 0)} mm (IS 456 cl 26.2.1 / cone)` : "no uplift at the stack base in any combination: locating anchorage only, length by the client"],
+          ["Corrosion allowance on bolts", `${n(r.input.materials.foundationBoltCA ?? 0, 1)} mm`, `${n(r.input.materials.foundationBoltCA ?? 0, 1)} mm`],
+          ["Edge distance, bolt to pedestal face", "by the client's anchorage design (concrete breakout governs; IS 456 has no provision)", "by the client's anchorage design"]
+        ] });
+      } else {
+        const fs = r.summary.foundationSets || [];
+        out.push({ title: "Design loads at the stack base \u2014 working (unfactored)", note: "Loads ON the foundation at the underside of the base plate: W downward, M overturning, V horizontal shear. W with imposed load uses the as-built dead weight; without it, the minimum (corroded) weight for uplift. For soil pressure, overturning and sliding (IS 456 cl 20).", columns: ["Combination", "Clause", `W (${uF})`, `Minimum dead W (${uF})`, `M (${uM})`, `V (${uF})`],
+          rows: fs.map((s) => [s.id + " \u2014 " + s.name, s.clause || "", fF(s.W), fF(s.Wdead), fM(s.M), fF(s.V)]) });
+        if (r.designMethod === "LS") out.push({ title: "Design loads at the stack base \u2014 factored", note: "For the RC design of the pedestal, footing and anchorage (IS 456 limit state).", columns: ["Combination", `W (${uF})`, `M (${uM})`, `V (${uF})`], rows: (B.perCombination || []).map((x) => [x.id + " \u2014 " + x.name, fF(x.W), fM(x.M), fF(x.V)]) });
+        out.push({ title: "Anchor bolts and base plate to be cast in", note: "Bolts and plates are designed by Veda; the client designs the pedestal round them.", columns: ["Item", "Value"], rows: [
+          ["Bolts", `${bg.boltCount} x M${bg.boltDia}, grade ${r.input.materials.foundationBoltGrade}, PCD ${n(bg.pcd, 0)} mm`],
+          ["Base plate", `ring OD ${n(bg.basePlateOd, 0)} / ID ${n(bg.basePlateId, 0)}, ${n(bg.basePlateThickness, 0)} mm`],
+          ["Embedment / total bolt length", `${n(B.embedmentProvided, 0)} mm / ${n(B.foundationBoltTotalLength ?? 0, 0)} mm`],
+          ["Corrosion allowance on bolts", `${n(r.input.materials.foundationBoltCA ?? 0, 1)} mm`],
+          ["Edge distance, bolt to pedestal face", "by the client's anchorage design (concrete breakout governs; IS 456 has no provision)"]
+        ] });
+      }
+      return out;
+    })();
+    // ---- fatigue under vortex shedding ----
+    const FT = r.fatigue || { on: false, rows: [], modes: [] };
+    const fatBasisTable = {
+      title: "Fatigue under vortex shedding \u2014 basis",
+      note: FT.on === false ? "Fatigue check switched off in Assumptions." : (FT.basis || "") + (FT.error ? " ERROR: " + FT.error : ""),
+      columns: ["Quantity", "Value", "Source"],
+      rows: FT.on === false ? [] : [
+        ["Structural damping, logarithmic decrement \u03b4s", n(FT.delta, 3), FT.deltaSource],
+        ["Partial safety factor for fatigue strength \u03b3mft", n(FT.gamma, 2), `IS 800:2007 Table 25: ${(r.input.assumptions.fatigueFailSafe ? "fail-safe" : "non-fail-safe")}, inspection and access ${(r.input.assumptions.fatigueInspection ?? "poor")}`],
+        ["Partial safety factor for loads \u03b3mf", "1.00", "IS 800:2007 cl 13.2.3.1"],
+        ["Fatigue life", n(FT.life, 0) + " years", "IS 875-3:2015 Table 1 (general structures, 50 years) unless entered"],
+        ["Strouhal number St (circular)", n(FT.St, 2), "EN 1991-1-4 Table E.1"],
+        ["Air density / kinematic viscosity", "1.25 kg/m\u00b3 / 15 \u00d7 10\u207b\u2076 m\u00b2/s", "EN 1991-1-4 E.1.5.2.2, E.1.3.4"],
+        ["Bandwidth factor \u03b50", n(FT.eps0, 1), "EN 1991-1-4 E.1.5.2.6 (recommended 0.3)"],
+        ["Wind speed for vm and v0 = 0.2 vm", "Vb \u00b7 k2 (hourly, Table 2) \u00b7 k3 \u00b7 k4 at the antinode, k1 = 1.0", "IS 875-3:2015 cl 6.4; 50-year characteristic mean as EN 1991-1-4 E.1.5.2.6"],
+        ["Strakes", r.across.required ? `fitted from El ${n(r.input.geometry.totalHeight - r.across.topThirdSegments, 1)} m: a mode whose antinode lies there is taken as suppressed` : "none", "IS 6533-2 Annex A"],
+        ["Flange and leg-splice bolts", r.input.assumptions.fatigueBoltsPreloaded ? "preloaded (tensioned)" : "not preloaded: tension half-cycle less the minimum dead weight", "IS 800:2007 Table 26(c), note to detail 42"],
+        ...(FT.notes || []).map((x) => ["Note", x, ""])
+      ]
+    };
+    const fatModeTable = {
+      title: "Vortex response of each mode (EN 1991-1-4 Annex E, method 1)",
+      note: "y_F,max/b = (1/St\u00b2)(1/Sc) K Kw clat, written for the actual mode shape: the generalised mass is that of the whole " + (r.tower ? "stack + tower frame" : "stack") + " with the stack's largest displacement taken as 1, so Sc uses me = Mgen / \u222b\u03a6\u00b2 over the stack. Kw is capped at 0.6. Cycles N = 2 T f \u03b50 (vcrit/v0)\u00b2 exp(\u2212(vcrit/v0)\u00b2). A mode is not excited when vcrit > 1.25 vm (E.1.3), when its antinode is in the straked length, or when the stack carries under 1 % of its energy.",
+      columns: ["Mode", "f (Hz)", "Excited", "vcrit (m/s)", "vm (m/s)", "Re", "clat", "Sc", "K", "Kw", "Lj/b", "y_F,max (mm)", "y/b", "Cycles N"],
+      rows: (FT.modes || []).map((m) => [m.label + (r.tower ? " (" + m.base + ")" : ""), n(m.frequency, 3), m.excited ? "yes" : "no \u2014 " + (m.reason || ""), m.excited ? n(m.vcrit, 2) : "\u2014", m.excited ? n(m.vm, 1) : "\u2014", m.excited ? m.Re.toExponential(2) : "\u2014", m.excited ? n(m.clat, 3) : "\u2014", m.excited ? n(m.Sc, 1) : "\u2014", n(m.K || 0, 3), m.excited ? n(m.Kw, 3) : "\u2014", m.excited ? n(m.LjB, 2) : "\u2014", m.excited ? n(m.yF * 1e3, 2) : "0", m.excited ? n(m.yb, 4) : "0", m.excited ? m.N.toExponential(2) : "0"])
+    };
+    const fatDetailTable = {
+      title: "Fatigue of details (IS 800:2007 Section 13)",
+      note: "Stress range = twice the amplitude stress of each mode (reversing), or the tension half-cycle for bolts. Design strength fd = \u03bcr ffn / \u03b3mft with ffn the detail category (Table 26) and \u03bcr = (25/t)^0.25 for transverse welds in plates over 25 mm (cl 13.2.1). Endurance from cl 13.4: slope 3 up to 5 \u00d7 10\u2076 cycles, slope 5 beyond; ranges below 0.55 fd ignored (cl 13.5.2.4). D is the Miner sum over the excited modes (worse stack-base frame where both are analysed) and must not exceed 1.0. The exemptions of cl 13.5.1 / 13.6(b) are shown but not used to pass a detail: vortex shedding gives far more than 5 \u00d7 10\u2076 cycles. For each shell, tower group and bolt type only the governing location is listed.",
+      columns: ["Part", "Location", "Detail", "Clause", "Category ffn (MPa)", "\u03bcr", "fd at 5\u00d710\u2076 (MPa)", "Largest range (MPa)", "Within cl 13.6(b) limit", "Miner D", "Status"],
+      rows: (FT.rows || []).map((x) => [x.group, x.location, x.detail, x.clause, n(x.fn, 0), n(x.mu, 3), n(x.fd5, 1), n(x.maxRange, 2), x.exempt ? "yes" : "no", x.preloaded ? "\u2014" : x.D < 1e-3 ? x.D.toExponential(1) : n(x.D, 3), x.status]),
+      status: (FT.rows || []).map((x) => x.status)
     };
     const globalStabilityTable = {
       title: "Overturning & sliding \u2014 global stability at base",
@@ -5861,7 +6424,13 @@ var Engine = (() => {
           ["Plate required / provided", `${n(w0.tReq, 1)} / ${lp.t} mm`, lp.status],
           ["Leg-to-plate fillet weld", `${lp.weld} mm: ${fS(w0.fw)} ${uS}`, `${fS(w0.fwd)} (cl 10.5.7.1.1)`]
         ], status: [null, null, null, null, null, null, lp.status, null] });
+        if (TD.details) step3.push({ title: "Connection detailing (IS 800:2007 cl 10.2, 6.4, 10.5)", note: TD.details.basis + ". One row per joint type and section, for its most heavily loaded member (factored forces). Gauge: from the back of the angle, chosen so the rolled toe keeps 1.5 d0 and the nut clears the other leg (t + nut width / 2, an assumption). Tube members: a knife plate of the gusset thickness slotted into the tube, 4 fillet welds; slot at least one tube diameter. Gusset size is the minimum for the bolt group and the free length used in its buckling check; final shape on the drawing.",
+          columns: ["Joint", "Section", "Bolts (hole)", "Pitch / end / gauge / toe edge (mm)", "Nt / Nc (kN)", "Block shear or slotted-end Tdn (kN)", "Gusset L x W x t (mm), weld to leg", "Failing checks", "Status"],
+          rows: TD.details.rows.map((x) => [x.key, x.section, `${x.n} x M${x.d} ${x.grade} (${x.d0})`, `${x.p} / ${x.e} / ${x.g ?? "\u2014"} / ${x.edgeToe ?? "\u2014"}`, `${n(x.Nt, 1)} / ${n(x.Nc, 1)}`, x.blockShear ? n(x.blockShear.Tdb / 1e3, 1) : x.knife ? `${n(x.knife.Tdn / 1e3, 1)} (knife ${x.knife.t} mm, slot ${x.knife.slot}, weld ${x.knife.weld})` : "\u2014", x.gusset ? `${x.gusset.L} x ${x.gusset.W} x ${x.gusset.t}` + (x.gusset.weld ? `, ${x.gusset.weld} mm fillet ${x.gusset.weldLength} long each side on ${x.gusset.legSection}` : "") : "\u2014", x.checks.filter((c) => !c.ok).map((c) => `${c.what}: ${c.value} vs ${round2(c.limit, 1)} ${c.unit}`).join("; ") || "none", x.status]),
+          status: TD.details.rows.map((x) => x.status) });
         step3.push({ title: "Bolted joints (IS 800:2007 cl 10.3)", note: TD.joints.basis, columns: ["Joint", "Bolts", "Gusset (mm)", "Critical member", "Nt / Nc (" + uF + ")", "Bolt capacity (" + uF + ")", "Gusset Tdg / Pdg (" + uF + ")", "Ratio"], rows: TD.joints.rows.map((x) => [x.key, `${x.n} x M${x.d} ${x.grade}`, x.t ?? "flange splice", x.member ? `${x.group} ${x.member} (${x.section})` : "legs", `${fF(x.Nt)} / ${fF(x.Nc)}`, x.perBolt ? fF(x.perBolt) : `Tdb ${fF(x.Tdb)}, Vdsb ${fF(x.Vdsb)}`, x.Tdg ? `${fF(x.Tdg)} / ${fF(x.Pdg)}` : "\u2014", n(x.ratio, 3)]), status: TD.joints.rows.map((x) => x.ratio > 1 ? "CHECK" : x.ratio > 0.9 ? "REVIEW" : "PASS") });
+        if (TD.guides) step3.push({ title: "Tie guides (sliding for the stack's thermal growth)", note: TD.guides.basis, columns: ["Tie level (m)", "\u0394T (\u00B0C)", "Vertical growth (mm)", "Radial growth (mm)", "Slot length (mm)", "Guide plates W x H x t (mm), weld", "Pin", "Strut force, factored (kN)", "Friction drag (kN)", "Ratio", "Status"],
+          rows: TD.guides.rows.map((x) => [n(x.level, 2), n(x.dT, 0), n(x.dv, 1), n(x.dr, 2), x.slot, `2 No. ${x.W} x ${x.Hp} x ${x.tp}, ${x.s} mm fillets`, `M${x.d} ${x.grade} in ${x.d0} hole`, `${n(x.P, 2)} (${x.combo})`, n(x.friction, 2), n(x.ratio, 3), x.status]), status: TD.guides.rows.map((x) => x.status) });
         step3.push({ title: "Tie collars round the stack", note: TD.collars.basis, columns: ["Tie level (m)", "Ring b x t (mm)", "Shell OD / t (mm)", "Largest strut force (" + uF + ")", "Ring M (" + uM + ") / N (" + uF + ")", "Ring ratio", "Weld (" + uS + ")", "Shell shear (" + uS + ")", "Ratio"], rows: TD.collars.rows.map((x) => [n(x.level, 2), `${TD.collars.b} x ${TD.collars.t}`, `${n(x.ODmm, 0)} / ${n(x.tShell, 1)}`, fF(x.Pmax), `${fM(x.M, 1)} / ${fF(x.N)}`, n(x.ratioRing, 3), `${fS(x.weld, 1)} of ${fS(x.fwd)}`, `${fS(x.shell, 1)} of ${fS(x.shellAll)}`, n(x.ratio, 3)]), status: TD.collars.rows.map((x) => x.ratio > 1 ? "CHECK" : x.ratio > 0.9 ? "REVIEW" : "PASS") });
         const rf = TD.raft;
         step3.push({ title: "Raft under the tower and stack (IS 456:2000)", note: rf.basis, columns: ["Quantity", "Value", "Limit / note"], rows: [
@@ -5887,7 +6456,7 @@ var Engine = (() => {
       const TD = r.towerDesign;
       const keep = statusTable.rows.map((row, k) => [row, statusTable.status[k]]).filter(([row]) => !/^(Overturning|Concrete footing)/.test(row[0]));
       statusTable.rows = keep.map((x) => x[0]); statusTable.status = keep.map((x) => x[1]);
-      if (TD) [["Raft under tower and stack (IS 456)", TD.raft.status], ["Leg base plates (IS 800 cl 7.4)", TD.legPlates.status], ["Bolted joints (IS 800 cl 10.3)", TD.joints.status], ["Tie collars", TD.collars.status]].forEach((x) => { statusTable.rows.splice(statusTable.rows.length - 1, 0, x); statusTable.status.splice(statusTable.status.length - 1, 0, x[1]); });
+      if (TD) [["Raft under tower and stack (IS 456)", TD.raft.status], ["Leg base plates (IS 800 cl 7.4)", TD.legPlates.status], ["Bolted joints (IS 800 cl 10.3)", TD.joints.status], ["Connection detailing (IS 800 cl 10.2, 6.4, 10.5)", TD.details ? TD.details.status : "PASS"], ["Tie guides (thermal sliding)", TD.guides ? TD.guides.status : "PASS"], ["Tie collars", TD.collars.status]].forEach((x) => { statusTable.rows.splice(statusTable.rows.length - 1, 0, x); statusTable.status.splice(statusTable.status.length - 1, 0, x[1]); });
       statusTable.rows.splice(statusTable.rows.length - 1, 0, ["Supporting tower \u2014 IS 800:2007 members, slenderness, leg bolts", twSt]);
       statusTable.status.splice(statusTable.status.length - 1, 0, twSt);
       statusTable.rows[statusTable.rows.length - 1] = ["FINAL STATUS (independent check required before issue)", statusTable.rows[statusTable.rows.length - 1][1]];
@@ -5902,6 +6471,8 @@ var Engine = (() => {
       { id: "stability", title: "Stability", tables: [stabilityBasis, stabilityTable, stabilityDiagnosisTable, globalStabilityTable, clause911Table, ovallingTable, ...(r.ovalling.anyNeeded ? [ringDesignTable] : []), padTable, padComboTable] },
       { id: "foundation", title: "Foundation", tables: [foundationComboTable, baseGeom, baseCalc, baseIteration, basePartD, baseChecks] },
       { id: "flanges", title: "Flanges", tables: [flangeTable] },
+      { id: "fatigue", title: "Fatigue", tables: [fatBasisTable, fatModeTable, fatDetailTable] },
+      { id: "fdnloads", title: "Foundation loads (for the client)", tables: fdnTables },
       { id: "cases", title: "Load cases", tables: [caseTable, comboTable, reactionTable, memberStressTable, memberForcesTable] },
       { id: "fabrication", title: "Fabrication", tables: [devTable, bomTable, recTable, boltTable, weldTable, liftingLugTable] },
       { id: "summary", title: "Summary", tables: [summaryTable, statusTable, findingsTable] }

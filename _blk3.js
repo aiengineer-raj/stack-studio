@@ -565,11 +565,11 @@
   var TABS = [
     { id: 'project', label: 'Project', icon: '\u2699', groups: ['project'], section: 'summary' },
     { id: 'geometry', label: 'Geometry', icon: '\u25A5', groups: ['geometry'], section: 'geometry' },
-    { id: 'tower', label: 'Tower', icon: '\u25B3', groups: ['tower'], section: 'tower', structuralOnly: true },
+    { id: 'tower', label: 'Tower', icon: '\u25B3', groups: ['tower'], section: 'tower', structuralOnly: true, subtabs: true },
     { id: 'platforms', label: 'Platforms', icon: '\u2550', groups: ['platforms'], section: 'geometry' },
     { id: 'zones', label: 'Shell zones', icon: '\u2630', groups: ['zones'], section: 'stability' },
     { id: 'loads', label: 'Loads', icon: '\u25A4', groups: ['allowances', 'dynamics'], section: 'geometry' },
-    { id: 'wind', label: 'Wind', icon: '\u224B', groups: ['wind'], section: 'wind' },
+    { id: 'wind', label: 'Wind', icon: '\u224B', groups: ['wind', 'fatigue'], section: 'wind' },
     { id: 'seismic', label: 'Seismic', icon: '\u223F', groups: ['seismic'], section: 'seismic' },
     { id: 'materials', label: 'Materials', icon: '\u25C6', groups: ['materials'], section: 'stability' },
     { id: 'base', label: 'Base', icon: '\u259F', groups: ['base'], section: 'foundation' },
@@ -610,6 +610,14 @@
     var term = STATE.search.trim().toLowerCase();
     var host = $('#inputs');
     var shown = 0;
+    // sub-tabs (Tower): a search looks through every sub-tab; clearing it returns to the chosen one
+    var subStrip = host.querySelector('.wbpagetabs');
+    var subGroups = [].slice.call(host.querySelectorAll('details.group'));
+    if (subStrip && subStrip.children.length === subGroups.length && subGroups.length > 1 && currentTab().subtabs) {
+      var k0 = (STATE.subtab && STATE.subtab[currentTab().id]) || 0;
+      subGroups.forEach(function (g, j) { g.style.display = term || j === k0 ? '' : 'none'; });
+      subStrip.style.opacity = term ? '0.45' : '';
+    }
     host.querySelectorAll('.field').forEach(function (f) {
       var label = f.querySelector('label');
       var text = (label ? label.textContent : '').toLowerCase();
@@ -797,7 +805,7 @@
     /* numeric field bound to a path */
     function N(body, label, path, unit, step, opts) {
       opts = opts || {};
-      body.appendChild(field(label, unit, numberInput(getPath(i, path) != null ? getPath(i, path) : 0, step || 1, function (v) {
+      body.appendChild(field(label, unit, numberInput(getPath(i, path) != null ? getPath(i, path) : (opts.dflt != null ? opts.dflt : 0), step || 1, function (v) {
         recompute(function (d) { setPath(d, path, v); if (opts.also) opts.also(d); });
       }), { hint: opts.hint, assumption: opts.assumption }));
     }
@@ -902,7 +910,9 @@
       N(b, 'Staircase to EL', 'geometry.staircaseToEl', 'm', 0.5);
     }
 
-    if (i.support && i.support.type === 'structural' && (b = addGroup('tower', '2b · Supporting tower'))) {
+    if (i.support && i.support.type === 'structural' && (b = addGroup('tower', 'Geometry'))) {
+      // the Tower inputs are split into sub-tabs: each SUB() starts a new group, shown one at a time by the page strip
+      var SUB = function (title) { var gr = group(title, true); host.appendChild(gr); return gr._body; };
       if (!i.support.tower) i.support.tower = JSON.parse(JSON.stringify(Engine.defaultTower));
       var tw0 = i.support.tower;
       // show the engine defaults for nested inputs a saved design does not carry yet
@@ -945,6 +955,7 @@
         body.appendChild(add);
         if (zs.length > (key === 'legSections' ? 1 : 0)) { var del = el('button', 'pill', 'Remove the top zone'); del.style.cssText = 'cursor:pointer;background:none;color:var(--fg);margin:2px 0 8px'; del.onclick = function () { recompute(function (d) { var L = d.support.tower[key]; L.pop(); if (L.length) L[L.length - 1].toEl = 999; }); }; body.appendChild(del); }
       }
+      b = SUB('Sections');
       ZONES(b, 'Legs', 'legSections', 'legSections');
       S(b, 'Horizontals', 'support.tower.horizontalSection', SEC);
       S(b, 'Bracing members' + ((tw0.bracingSections || []).length ? ' (above the zones below)' : ''), 'support.tower.bracingSection', SEC);
@@ -955,6 +966,7 @@
       S(b, 'Top platform grid beams', 'support.tower.topGridSection', SEC);
       S(b, 'Tie frame beams', 'support.tower.tieFrameSection', SEC);
       S(b, 'Stack struts', 'support.tower.strutSection', SEC);
+      b = SUB('Supports & access');
       S(b, 'Leg supports', 'support.tower.legSupport', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
       S(b, 'Stack base', 'support.tower.stackBase', [{ v: 'envelope', t: 'Both: design for the worse of fixed and pinned' }, { v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }], { hint: 'Fixed: a normal base chair with anchor bolts on a pitch circle. Pinned: a seat that carries weight and shear only. Both doubles the analysis time.' });
       S(b, 'Second-order (P-delta)', 'support.tower.secondOrder', [{ v: true, t: 'Included (IS 800 cl 4.4.3.1(b))' }, { v: false, t: 'First-order only' }]);
@@ -967,7 +979,7 @@
         S(b, 'Entry diagonal section', 'support.tower.entryBracingSection', SEC);
         N(b, 'Minimum headroom above a deck', 'support.tower.headroomMin', 'm', 0.1, { hint: 'Assumption (no IS clause): 2.1 m is common plant practice.' });
       }
-      b.appendChild(el('p', 'hint', 'Loads'));
+      b = SUB('Loads');
       N(b, 'Self-weight factor (connections)', 'support.tower.selfWeightFactor', null, 0.05);
       N(b, 'Grating dead load', 'support.tower.gratingDead', 'kg/m²', 5);
       N(b, 'Imposed load, top deck when platforms are on the stack', 'support.tower.gratingLive', 'kg/m²', 25, { hint: 'Decks entered on the Platforms tab take the service or landing load from the Unit weights tab instead.' });
@@ -979,6 +991,7 @@
       N(b, 'Duct load Fx', 'support.tower.duct.Fx', 'kg', 10);
       N(b, 'Duct load Fy (+ up)', 'support.tower.duct.Fy', 'kg', 10);
       N(b, 'Duct load Fz', 'support.tower.duct.Fz', 'kg', 10);
+      b = SUB('Design & seismic');
       b.appendChild(el('p', 'hint', 'Member design (IS 800:2007, method from Project)'));
       N(b, 'Yield stress fy of tower tubes', 'support.tower.fy', 'kg/cm²', 10, { hint: 'IS 1239 gives no yield strength. Default 2141 kg/cm² = 210 MPa (IS 1161 YSt 210). Use more only with mill certificates or tubes bought to IS 1161.' });
       N(b, 'Modulus E', 'support.tower.E', 'kg/cm²', 1000);
@@ -1008,6 +1021,7 @@
         ap.onclick = function () { recompute(function (d) { Object.assign(d.support.tower, JSON.parse(JSON.stringify(ts.proposal))); }); STATE.towerSuggestion = null; };
         box.appendChild(el('br')); box.appendChild(ap); b.appendChild(box);
       }
+      b = SUB('Base & anchors');
       b.appendChild(el('p', 'hint', 'Leg anchor bolts'));
       N(b, 'Bolts per leg', 'support.tower.legBolts.count', 'nos', 1);
       N(b, 'Bolt diameter', 'support.tower.legBolts.dia', 'mm', 1);
@@ -1022,6 +1036,7 @@
       N(b, 'Raft thickness (0 = automatic)', 'support.tower.raft.D', 'mm', 50);
       N(b, 'Minimum overhang beyond the legs', 'support.tower.raft.overhang', 'm', 0.05);
       N(b, 'Leg pedestal side', 'support.tower.raft.legPedestal', 'm', 0.05);
+      b = SUB('Connections & ties');
       b.appendChild(el('p', 'hint', 'Bolted joints (IS 800 cl 10.3): bolts in single shear on a gusset'));
       [['bracing', 'Bracing ends'], ['horizontal', 'Horizontals'], ['grid', 'Deck and tie-frame beams'], ['strut', 'Strut to tie frame']].forEach(function (g2) {
         N(b, g2[1] + ': bolts', 'support.tower.joints.' + g2[0] + '.n', 'nos', 1);
@@ -1037,6 +1052,11 @@
       N(b, 'Ring radial width b', 'support.tower.collar.b', 'mm', 10);
       N(b, 'Ring thickness t', 'support.tower.collar.t', 'mm', 2);
       N(b, 'Ring-to-shell fillet weld', 'support.tower.collar.weld', 'mm', 1);
+      b.appendChild(el('p', 'hint', 'Tie guides: the stack slides up through each tie as it heats. Two guide plates above the collar, a pin through the strut-end lug in a vertical slot. Growth = 12 × 10⁻⁶ /°C (IS 800 cl 2.2.4.1(e)) × (shell design temperature − erection temperature) × height of the tie.'));
+      N(b, 'Erection temperature', 'support.tower.guide.erectionTemp', '°C', 5, { dflt: 30, assumption: true, hint: 'Steel temperature when the pins are set in the slots. Assumption: 30 °C.' });
+      N(b, 'Slot tolerance, each end', 'support.tower.guide.tolerance', 'mm', 5, { dflt: 10, assumption: true, hint: 'Extra slot length above and below the thermal travel for erection tolerance. Assumption: 10 mm.' });
+      N(b, 'Guide plate thickness', 'support.tower.guide.plateT', 'mm', 2, { dflt: 12 });
+      N(b, 'Sliding friction coefficient', 'support.tower.guide.friction', null, 0.05, { dflt: 0.3, assumption: true, hint: 'Steel on steel, for the vertical drag on the strut (information only). Assumption: 0.3.' });
     }
 
     if ((b = addGroup('wind', '3 · Site & wind data (IS 875-3)'))) {
@@ -1098,6 +1118,17 @@
       N(b, 'Structural damping β', 'dynamics.dampingBeta', null, 0.005, {
         hint: '0.02 typical for a welded steel stack — IS 875-3 Table 36.'
       });
+    }
+
+    if ((b = addGroup('fatigue', 'Fatigue under vortex shedding'))) {
+      var FTr = result.fatigue || {};
+      b.appendChild(el('p', 'hint', 'IS 800:2007 cl 13.6(a)(3) asks for a fatigue check where wind makes a member oscillate through many cycles. The tool takes the vortex response of every mode the wind can lock into from EN 1991-1-4 Annex E (IS 875-3 cl 9.2 refers this to special publications) and checks the shell welds, flanges, base, attachments' + (i.support && i.support.type === 'structural' ? ', tower members and bolts' : ' and bolts') + ' to IS 800 Section 13. Results are on the Fatigue sheet below.' + (FTr.on === false ? '' : ' Now: ' + (FTr.status || '—') + (FTr.worst ? ', worst ' + FTr.worst.group.toLowerCase() + ' (Miner sum ' + (FTr.worst.D < 0.001 ? FTr.worst.D.toExponential(1) : FTr.worst.D.toFixed(2)) + ')' : '') + '.')));
+      B(b, 'Check fatigue', 'assumptions.fatigueOn', { hint: 'Switch off only where a specialist vortex study replaces this check.' });
+      N(b, 'Structural damping δs (log decrement, 0 = EN 1991-1-4 Table F.2)', 'assumptions.fatigueDelta', null, 0.001, { assumption: true, hint: 'Damping of the stack for vortex response, not the β used for gust. 0 takes EN 1991-1-4 Table F.2: 0.012 for a welded steel stack without lining, 0.030 with an internal lining (now ' + (FTr.delta != null ? FTr.delta : '—') + '). Enter a higher value only from measurements or a damper.' });
+      S(b, 'Inspection and access to the details', 'assumptions.fatigueInspection', [{ v: 'poor', t: 'Poor (details at height, painted or insulated)' }, { v: 'good', t: 'Good (periodic inspection, easy access)' }], { hint: 'IS 800:2007 Table 25 with the consequence below gives γmft (now ' + (FTr.gamma != null ? FTr.gamma.toFixed(2) : '—') + ').' });
+      B(b, 'Fail-safe (another load path if one detail cracks)', 'assumptions.fatigueFailSafe', { hint: 'IS 800:2007 cl 13.2.3.3. Off (non-fail-safe) suits a stack shell, its flanges and its anchor bolts: one crack can bring the stack down.' });
+      N(b, 'Fatigue life', 'assumptions.fatigueLife', 'years', 5, { assumption: true, hint: '50 years: IS 875-3:2015 Table 1, all general buildings and structures. The number of vortex cycles grows in proportion.' });
+      B(b, 'Flange and leg-splice bolts preloaded (tensioned)', 'assumptions.fatigueBoltsPreloaded', { hint: 'IS 800:2007 Table 26(c), note to detail 42: with tensioned bolts a fatigue allowance is not normally required. Turn on only if the drawings specify tightening (IS 4000) and it is inspected.' });
     }
 
     if ((b = addGroup('allowances', '7 · Unit weights & allowances'))) {
@@ -1640,7 +1671,7 @@
 
   function isStructUI(inp) { return !!(inp && inp.support && inp.support.type === 'structural'); }
   var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
-  var PRELIM_TEXT = 'INDEPENDENT CHECK REQUIRED BEFORE ISSUE. Structurally supported design: every check is on the tower basis, but the tool has been validated against one STAAD job only (Ankleshwar). Check the design in STAAD or with a checking engineer, and confirm pedestal reinforcement, connection detailing and the tie guides on the drawings.';
+  var PRELIM_TEXT = 'INDEPENDENT CHECK REQUIRED BEFORE ISSUE. Structurally supported design: every check is on the tower basis, and the analysis has been validated against two STAAD jobs (Ankleshwar, Chakan). Base plates, joints, collars, guides and the raft have not yet been compared with an independent design: have the first jobs checked in STAAD or by a checking engineer. Pedestals and footing are by the client from the Foundation loads sheet.';
   function prelimBanner() { return '<div class="prelim-banner" style="padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(255,170,0,.12);color:#e0a000;font:600 11.5px/1.45 var(--body,inherit)">' + PRELIM_TEXT + '</div>'; }
   function renderResults() {
     if (is3d()) { render3dPanel(); return; }
@@ -2091,13 +2122,13 @@
 
   /** Map a nav tab to the sheet sections shown beneath the 3D view. */
   var SHEETS_FOR = {
-    tower: ['tower'],
+    tower: ['tower', 'fatigue'],
     geometry: ['geometry', 'loads'],
     cases: ['cases'],
-    wind: ['wind'],
+    wind: ['wind', 'fatigue'],
     seismic: ['seismic'],
     stability: ['stability'],
-    foundation: ['foundation'],
+    foundation: ['foundation', 'fdnloads'],
     flanges: ['flanges'],
     fabrication: ['fabrication'],
     summary: ['summary', 'cases', 'loads']
@@ -2393,8 +2424,25 @@
       var strip = el('div', 'wbpagetabs');
       var titles = [];
       host.querySelectorAll('details.group > summary').forEach(function (sm) { titles.push(sm.textContent.replace(/^[0-9a-z]+ \u00B7 /, '')); });
-      strip.innerHTML = '<span class="wbpt on">' + t.label + '</span>' + titles.filter(function (x) { return x !== t.label; }).map(function (x) { return '<span class="wbpt">' + x + '</span>'; }).join('');
-      host.insertBefore(strip, host.firstChild);
+      var searching = STATE.search && STATE.search.trim();
+      if (t.subtabs && titles.length > 1 && !searching) {
+        // clickable sub-tabs: one input group at a time, the choice kept per tab
+        STATE.subtab = STATE.subtab || {};
+        var groupsEl = [].slice.call(host.querySelectorAll('details.group'));
+        var sel = Math.min(STATE.subtab[t.id] || 0, groupsEl.length - 1);
+        var show = function (k) {
+          STATE.subtab[t.id] = k;
+          groupsEl.forEach(function (g, j) { g.style.display = j === k ? '' : 'none'; });
+          [].slice.call(strip.children).forEach(function (sp, j) { sp.className = 'wbpt' + (j === k ? ' on' : ''); });
+          host.scrollTop = 0;
+        };
+        titles.forEach(function (x, k) { var sp = el('span', 'wbpt', x); sp.style.cursor = 'pointer'; sp.title = 'Show the ' + x + ' inputs'; sp.onclick = function () { show(k); }; strip.appendChild(sp); });
+        host.insertBefore(strip, host.firstChild);
+        show(sel);
+      } else {
+        strip.innerHTML = '<span class="wbpt on">' + t.label + '</span>' + titles.filter(function (x) { return x !== t.label; }).map(function (x) { return '<span class="wbpt">' + x + '</span>'; }).join('');
+        host.insertBefore(strip, host.firstChild);
+      }
     }
     var r = result, segs = r && r.segments ? r.segments.length : 0;
     var stEl = document.getElementById('wbstatus');
