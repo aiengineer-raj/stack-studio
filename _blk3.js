@@ -3054,6 +3054,9 @@
         return matCache[hex];
       };
       var up3 = new THREE.Vector3(0, 1, 0);
+      var tv3 = towerView(), lpMax = 1e-9, glowCache = {}, twChild0 = modelGroup.children.length;
+      var glowMat = function (hex) { if (!glowCache[hex]) glowCache[hex] = new THREE.MeshStandardMaterial({ color: hex, metalness: 0.1, roughness: 0.6, emissive: hex, emissiveIntensity: 0.55 }); return glowCache[hex]; };
+      if (tv3 === 'loadpath') twr.model.members.forEach(function (m) { if (m.group !== 'stack') lpMax = Math.max(lpMax, Math.abs(lpForce(twr, m.id))); });
       twr.model.members.forEach(function (m) {
         if (m.group === 'stack') return;
         var a = tn[m.i], b = tn[m.j]; if (!a || !b) return;
@@ -3062,8 +3065,12 @@
         var hex = STATE.showChecks || STATE.colourBy === 'util' ? (u > 1 ? 0xd64545 : u > 0.9 ? 0xe0a020 : u > 0.6 ? 0x3f8f5f : 0x5b8fd1) : (m.group === 'strut' ? 0x6f7a88 : 0x8f9bab);
         var sk = String(m.section || ''), shs = /^SHS/.test(sk), ang = /ISA/.test(sk);
         var rad = Math.max(secD(m.section) / 2, 0.012) * (shs ? Math.SQRT2 : ang ? 0.75 : 1);
-        var geo = new THREE.CylinderGeometry(rad, rad, len, shs ? 4 : ang ? 3 : (m.group === 'leg' ? 12 : 8), 1, false);
-        var mesh = new THREE.Mesh(geo, towerMat(hex));
+        var nSide = shs ? 4 : ang ? 3 : (m.group === 'leg' ? 12 : 8), matT = null;
+        if (tv3 === 'loadpath') { var Nf = lpForce(twr, m.id), rel = Math.abs(Nf) / lpMax; rad = 0.012 + 0.085 * Math.sqrt(rel); nSide = 8;
+          matT = glowMat(rel < 0.01 ? 0x6b7480 : Nf < 0 ? 0xe0453a : 0x3a8ae0); if (STATE.lpSel === m.id) matT = glowMat(0xffd400); }
+        else if (tv3 === 'build') matT = STATE.buildSel === m.id ? glowMat(0xffd400) : m.custom ? glowMat(0x35c46a) : m.edited ? glowMat(0xb08cf0) : u > 1 ? glowMat(0xd64545) : null;
+        var geo = new THREE.CylinderGeometry(rad, rad, len, nSide, 1, false);
+        var mesh = new THREE.Mesh(geo, matT || towerMat(hex));
         mesh.position.copy(a).add(b).multiplyScalar(0.5);
         mesh.quaternion.setFromUnitVectors(up3, new THREE.Vector3().subVectors(b, a).normalize());
         mesh.castShadow = true;
@@ -3178,6 +3185,16 @@
         var rm = new THREE.Mesh(new THREE.ExtrudeGeometry(ring, { depth: colC.t / 1000, bevelEnabled: false, curveSegments: 48 }), new THREE.MeshStandardMaterial({ color: 0x7d8794, metalness: 0.6, roughness: 0.45 }));
         rm.rotation.x = Math.PI / 2; rm.position.y = ty + colC.t / 2000; rm.userData = { kind: 'ground', tower: true }; modelGroup.add(rm);
       });
+      if (tv3) {
+        // bare frame in the load path and build views: decks, railings, ladders and collars are hidden
+        for (var qi = modelGroup.children.length - 1; qi >= twChild0; qi--) { var ch = modelGroup.children[qi]; if (ch.userData && ch.userData.member != null) continue; modelGroup.remove(ch); if (ch.geometry) ch.geometry.dispose(); }
+        if (tv3 === 'build') {
+          var usedN = {}; twr.model.members.forEach(function (m) { if (m.group !== 'stack') { usedN[m.i] = 1; usedN[m.j] = 1; } });
+          var nGeo = new THREE.SphereGeometry(0.075, 10, 8), nMat = new THREE.MeshBasicMaterial({ color: 0xdfe6ee }), pMat = new THREE.MeshBasicMaterial({ color: 0xff8a1f });
+          Object.keys(usedN).forEach(function (id) { var p3 = tn[id]; if (!p3) return; var picked = String(STATE.buildPick) === String(id);
+            var sp = new THREE.Mesh(nGeo, picked ? pMat : nMat); sp.position.copy(p3); if (picked) sp.scale.setScalar(1.9); sp.userData = { kind: 'ground', twNode: Number(id) }; modelGroup.add(sp); });
+        }
+      }
     }
 
     /* platforms — grey deck, safety-yellow edge band, posts, top rail and mid-rail,
@@ -3710,6 +3727,7 @@
       // A genuine click (no drag) on a segment: smoothly zoom toward it,
       // not an instant cut -- the deliberate "select and focus" gesture,
       // distinct from the existing hover highlight which stays instant.
+      if (!moved && towerView() && towerClick()) return;
       if (!moved && is3d() && STATE.focus != null && !BEND.uOn.value) {
         STATE.probeSeg = STATE.focus; applyView3(); render3dPanel(); update3dChrome();
         return;
@@ -4008,7 +4026,9 @@
   }
 
   function setView3(v) {
-    STATE.view3 = v;
+    var wasTower = STATE.view3 === 'loadpath' || STATE.view3 === 'build', isTower = v === 'loadpath' || v === 'build';
+    STATE.view3 = v; STATE.buildPick = null; STATE.buildMsg = null;
+    if (wasTower || isTower) rebuildModel();
     STATE.showDeflection = false; STATE.lineModel = false;
     ['t-deflect', 't-line'].forEach(function (id) { var b = $('#' + id); if (b) b.setAttribute('aria-pressed', 'false'); });
     if (v === 'deflected' && (STATE.colourBy === 'material' || STATE.colourBy === 'status')) { setColourBy('util'); }
@@ -4025,6 +4045,8 @@
     var d = { model: ({ material: 'Material view', util: 'Utilisation view', status: 'Pass / review / check view', zone: 'Shell zones view' })[STATE.colourBy],
       deflected: 'Deflected shape (3 s wind, × ' + STATE.deflectionScale + ')',
       modes: 'Mode ' + STATE.modeIndex + ' · ' + result.fem.modes[STATE.modeIndex - 1].frequency.toFixed(3) + ' Hz',
+      loadpath: 'Tower load path \u00B7 ' + ((result.tower ? lpCases(result.tower).filter(function (c) { return c[0] === (STATE.lpCase || 'DL'); })[0] : null) || ['', 'Dead load'])[1] + ' \u00B7 red compression, blue tension',
+      build: 'Build tower \u00B7 click a member to change it, two joints to add one',
       probe: 'Section probe · ' + fmtEl(result.segments[probeIndex()].elBottom) }[STATE.view3];
     return base + ' · ' + d;
   }
@@ -4034,7 +4056,7 @@
     if (!stage || stage.dataset.chrome) return;
     stage.dataset.chrome = '1';
     var tabs = el('div', 'v3chrome'); tabs.id = 'v3tabs';
-    [['model', 'Model'], ['deflected', 'Deflected shape'], ['modes', 'Mode shapes'], ['probe', 'Section probe']].forEach(function (p) {
+    [['model', 'Model'], ['deflected', 'Deflected shape'], ['modes', 'Mode shapes'], ['probe', 'Section probe'], ['loadpath', 'Tower load path'], ['build', 'Build tower']].forEach(function (p) {
       var b = el('button', null, p[1]); b.type = 'button'; b.dataset.v = p[0];
       b.onclick = function () { setView3(p[0]); };
       tabs.appendChild(b);
@@ -4071,7 +4093,8 @@
     ensure3dChrome();
     if (!result || !is3d()) return;
     var t = document.getElementById('v3tabs');
-    if (t) [].forEach.call(t.children, function (b) { b.setAttribute('aria-pressed', b.dataset.v === STATE.view3 ? 'true' : 'false'); });
+    if ((STATE.view3 === 'loadpath' || STATE.view3 === 'build') && !result.tower) STATE.view3 = 'model';
+    if (t) [].forEach.call(t.children, function (b) { b.setAttribute('aria-pressed', b.dataset.v === STATE.view3 ? 'true' : 'false'); if (b.dataset.v === 'loadpath' || b.dataset.v === 'build') b.style.display = result.tower ? '' : 'none'; });
     var bar = document.getElementById('v3bar');
     if (bar) [].forEach.call(bar.querySelectorAll('[data-view]'), function (b) { b.setAttribute('aria-pressed', b.dataset.view === STATE.viewPreset ? 'true' : 'false'); });
     var ob = document.getElementById('v3orbit'); if (ob) ob.setAttribute('aria-pressed', STATE.orbit ? 'true' : 'false');
@@ -4090,6 +4113,138 @@
     }
   }
 
+  /* ── Tower in 3D: load path and member-by-member builder ─────────────────
+     Load path: every tower member coloured by its axial force in the chosen load case (red compression, blue tension),
+     drawn thicker the more it carries. Build: click a member to resize or remove it, click two joints to add one.
+     Every edit is a full re-solve; an edit the frame cannot carry is not applied. */
+  function towerView() { return is3d() && result && result.tower && (STATE.view3 === 'loadpath' || STATE.view3 === 'build') ? STATE.view3 : null; }
+  function lpCases(tw) {
+    var ids = tw.axial ? tw.axial.cases : [], out = [['DL', 'Dead load'], ['DLLL', 'Dead + imposed']];
+    ids.forEach(function (id) { var m = /^S(\d+)$/.exec(id); if (m) out.push(['W:' + id, 'Dead + imposed + wind ' + m[1] + '°']); });
+    ids.forEach(function (id) { var m = /^S(\d+)$/.exec(id); if (m) out.push(['WO:' + id, 'Wind ' + m[1] + '° alone']); });
+    if (ids.indexOf('EX') >= 0) { out.push(['WO:EX', 'Seismic X alone (always positive: SRSS)']); out.push(['WO:EZ', 'Seismic Z alone (always positive: SRSS)']); }
+    return out;
+  }
+  function lpForce(tw, mid) {
+    var ax = tw.axial; if (!ax) return 0;
+    var N = ax.N[mid] || [], g = function (id) { var k = ax.cases.indexOf(id); return k < 0 ? 0 : (N[k] || 0); }, c = STATE.lpCase || 'DL';
+    if (c === 'DL') return g('DL'); if (c === 'DLLL') return g('DL') + g('LL');
+    if (c.indexOf('W:') === 0) return g('DL') + g('LL') + g(c.slice(2));
+    if (c.indexOf('WO:') === 0) return g(c.slice(3));
+    return g(c);
+  }
+  function towerNodeMap(tw) { var o = {}; tw.model.nodes.forEach(function (n) { o[n.id] = [n.x, n.y, n.z]; }); return o; }
+  function towerMemberKey(tw, m, nd) { nd = nd || towerNodeMap(tw); return Engine.towerEdgeKey(nd[m.i], nd[m.j]); }
+  function towerEditsNow() { var e = (STATE.input.support.tower || {}).edits || {}; return { remove: (e.remove || []).slice(), sections: Object.assign({}, e.sections || {}), add: (e.add || []).map(function (x) { return { a: x.a.slice(), b: x.b.slice(), section: x.section, kind: x.kind }; }) }; }
+  function towerEdit(fn, okMsg) {
+    var prev = towerEditsNow(), next = towerEditsNow(); fn(next);
+    var before = result;
+    recompute(function (d) { d.support.tower = d.support.tower || {}; d.support.tower.edits = next; });
+    if (result === before) {   // the solve threw: the frame cannot carry that change
+      STATE.input.support.tower.edits = prev; STATE.buildMsg = { bad: true, text: 'Not applied: the tower cannot be solved with that change (it becomes unstable). The model is unchanged.' };
+    } else { STATE.editStack = (STATE.editStack || []).concat([prev]); STATE.buildMsg = { bad: false, text: okMsg }; }
+    STATE.buildSel = null; STATE.buildPick = null;
+    rebuildModel(); render3dPanel(); update3dChrome();
+  }
+  function towerClick() {
+    var v = towerView(); if (!v) return false;
+    raycaster.setFromCamera(pointer, camera);
+    var hits = raycaster.intersectObjects(modelGroup.children, false), first = null, nodeHit = null, memHit = null;
+    for (var i = 0; i < hits.length; i++) { var u = hits[i].object.userData || {}; if (u.twNode == null && u.member == null) continue; if (!first) first = hits[i];
+      if (u.twNode != null && !nodeHit && hits[i].distance <= first.distance + 0.3) nodeHit = hits[i];
+      if (u.member != null && !memHit) memHit = hits[i]; if (hits[i].distance > first.distance + 0.3) break; }
+    var tw = result.tower, nd = towerNodeMap(tw);
+    if (v === 'build' && nodeHit) {
+      var id = nodeHit.object.userData.twNode;
+      if (STATE.buildPick == null || STATE.buildPick === id) { STATE.buildPick = STATE.buildPick === id ? null : id; STATE.buildSel = null; STATE.buildMsg = null; }
+      else {
+        var a = nd[STATE.buildPick], b = nd[id], sec = STATE.buildSection || defaultBuildSection(tw), kind = STATE.buildKind || 'bracing';
+        if (tw.model.members.some(function (m) { return (m.i === STATE.buildPick && m.j === id) || (m.i === id && m.j === STATE.buildPick); })) { STATE.buildMsg = { bad: true, text: 'There is already a member between those two joints.' }; STATE.buildPick = null; }
+        else { towerEdit(function (e) { e.add.push({ a: a, b: b, section: sec, kind: kind }); }, 'Added a ' + (kind === 'bracing' ? 'bracing member' : 'horizontal beam') + ' ' + sec + ', ' + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]).toFixed(2) + ' m long.'); return true; }
+      }
+    } else if (memHit) {
+      var mid = memHit.object.userData.member;
+      if (v === 'build') { STATE.buildSel = STATE.buildSel === mid ? null : mid; STATE.buildPick = null; STATE.buildMsg = null; }
+      else STATE.lpSel = STATE.lpSel === mid ? null : mid;
+    } else return false;
+    rebuildModel(); render3dPanel(); return true;
+  }
+  function defaultBuildSection(tw) { var c = tw.config; return (c.bracingSections && c.bracingSections.length ? c.bracingSections[c.bracingSections.length - 1].section : c.bracingSection) || '50M'; }
+  function towerPanelHtml() {
+    var v = towerView(); if (!v) return '';
+    var tw = result.tower, nd = towerNodeMap(tw), kg = function (x) { return (x < 0 ? '−' : '') + Math.round(Math.abs(x)).toLocaleString('en-IN') + ' kg'; };
+    var mem = tw.model.members.filter(function (m) { return m.group !== 'stack'; });
+    var len = function (m) { var a = nd[m.i], b = nd[m.j]; return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); };
+    var rowOf = {}; tw.memberRows.forEach(function (x) { rowOf[x.id] = x; });
+    var GN = { leg: 'Leg', bracing: 'Bracing', horizontal: 'Horizontal', topPerimeter: 'Top perimeter', topGrid: 'Top grid', deckGrid: 'Deck beam', tieFrame: 'Tie frame', strut: 'Tie strut' };
+    var opt = function (list, cur) { return list.map(function (o) { return '<option value="' + o[0] + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join(''); };
+    var secs = Engine.towerSectionList().map(function (x) { return [x.key, x.label]; });
+    var h = '';
+    if (v === 'loadpath') {
+      var cases = lpCases(tw); if (!cases.some(function (c) { return c[0] === STATE.lpCase; })) STATE.lpCase = 'DL';
+      var F = mem.map(function (m) { return { m: m, N: lpForce(tw, m.id) }; });
+      var comp = F.slice().sort(function (a, b) { return a.N - b.N; }).slice(0, 4), tens = F.slice().sort(function (a, b) { return b.N - a.N; }).slice(0, 4).filter(function (x) { return x.N > 1; });
+      var legsB = F.filter(function (x) { return x.m.group === 'leg' && Math.min(nd[x.m.i][1], nd[x.m.j][1]) < 1e-6; }).sort(function (a, b) { return a.m.legIndex - b.m.legIndex; });
+      var struts = F.filter(function (x) { return x.m.group === 'strut'; });
+      var line = function (x) { return '<span>' + (GN[x.m.group] || x.m.group) + ' ' + x.m.section + ' at ' + ((nd[x.m.i][1] + nd[x.m.j][1]) / 2).toFixed(1) + ' m</span><b style="color:' + (x.N < 0 ? '#e0605a' : '#5b9bea') + '">' + kg(x.N) + '</b>'; };
+      h += '<div class="p3"><div class="p3h">Load path — force in every tower member</div><div class="p3b">' +
+        '<div class="kv"><label>Load case</label><select id="lp-case">' + opt(cases, STATE.lpCase) + '</select></div>' +
+        '<div class="note"><b style="color:#e0605a">Red = compression</b>, <b style="color:#5b9bea">blue = tension</b>, grey = almost no force. A thicker member carries more. Click a member for its force in every case.</div>' +
+        '<div class="kv2"><span><b>Legs at the base</b></span><b></b>' + legsB.map(function (x) { return '<span>Leg ' + (x.m.legIndex + 1) + ' ' + x.m.section + '</span><b style="color:' + (x.N < 0 ? '#e0605a' : '#5b9bea') + '">' + kg(x.N) + '</b>'; }).join('') +
+        '<span><b>Largest compression</b></span><b></b>' + comp.map(line).join('') + (tens.length ? '<span><b>Largest tension</b></span><b></b>' + tens.map(line).join('') : '') +
+        (struts.length ? '<span><b>Tie struts (stack to tower)</b></span><b>' + kg(Math.max.apply(null, struts.map(function (x) { return Math.abs(x.N); }))) + ' max</b>' : '') + '</div>';
+      if (STATE.lpSel != null && rowOf[STATE.lpSel]) {
+        var ms = mem.filter(function (m) { return m.id === STATE.lpSel; })[0], rw = rowOf[STATE.lpSel], ax = tw.axial;
+        if (ms) h += '<div class="sp"></div><div class="kv2"><span><b>Selected: ' + (GN[ms.group] || ms.group) + ' ' + ms.section + '</b></span><b>' + len(ms).toFixed(2) + ' m</b>' +
+          ax.cases.filter(function (c) { return c !== 'T'; }).map(function (c, k2) { var val = ax.N[ms.id][ax.cases.indexOf(c)]; return '<span>' + c.replace(/^S(\d+)$/, 'Wind $1°').replace('DL', 'Dead load').replace('LL', 'Imposed').replace('EX', 'Seismic X').replace('EZ', 'Seismic Z') + '</span><b style="color:' + (val < 0 ? '#e0605a' : '#5b9bea') + '">' + kg(val) + '</b>'; }).join('') +
+          '<span>Design ratio (worst combination)</span><b>' + rw.design.ratio.toFixed(2) + '</b></div>';
+      }
+      h += '<div class="note">Unfactored primary load cases, added together for the combined cases. The design combinations with their factors are on the Tower sheet. Wind direction in degrees from +X.</div></div></div>';
+    }
+    if (v === 'build') {
+      var ed = towerEditsNow(), nEd = ed.remove.length + Object.keys(ed.sections).length + ed.add.length;
+      if (!STATE.buildSection) STATE.buildSection = defaultBuildSection(tw);
+      h += '<div class="p3"><div class="p3h">Build tower — member by member</div><div class="p3b">' +
+        (STATE.buildMsg ? '<div class="note" style="color:' + (STATE.buildMsg.bad ? '#e0605a' : '#4fbf7a') + '"><b>' + STATE.buildMsg.text + '</b></div>' : '') +
+        '<div class="note">The tower is generated from the Tower tab. Here you change it one member at a time. Every change is a full analysis and takes a few seconds; the checks, drawings, weights and STAAD file all follow.</div>';
+      var sel = STATE.buildSel != null ? mem.filter(function (m) { return m.id === STATE.buildSel; })[0] : null;
+      if (sel) { var rs = rowOf[sel.id];
+        h += '<div class="kv2"><span><b>Selected member</b></span><b>' + (GN[sel.group] || sel.group) + (sel.custom ? ' (added by you)' : sel.edited ? ' (resized by you)' : '') + '</b>' +
+          '<span>Section / length</span><b>' + sel.section + ' / ' + len(sel).toFixed(2) + ' m</b>' +
+          (rs ? '<span>Design ratio</span><b>' + rs.design.ratio.toFixed(2) + (rs.design.ratio > 1 ? ' fails' : '') + '</b><span>Largest tension / compression</span><b>' + kg(Math.max(rs.nEnv.wsT, rs.nEnv.lsT / 1.5)) + ' / ' + kg(Math.min(rs.nEnv.wsC, rs.nEnv.lsC / 1.5)) + '</b>' : '') + '</div>' +
+          '<div class="kv"><label>New section</label><select id="bt-sec">' + opt(secs, sel.section) + '</select></div>' +
+          '<div class="step"><button type="button" id="bt-apply">Change section</button><button type="button" id="bt-remove">Remove member</button></div>' +
+          (sel.group === 'leg' ? '<div class="note">This is a leg. Removing a leg piece normally makes the tower unstable; the change is refused if it cannot be solved.</div>' : '');
+      } else h += '<div class="note"><b>To change or remove a member:</b> click it in the model.</div>';
+      h += '<div class="sp"></div><div class="note"><b>To add a member:</b> choose its type and section, then click joint A and joint B in the model (the small spheres).</div>' +
+        '<div class="kv"><label>Type</label><select id="bt-kind">' + opt([['bracing', 'Bracing (pin-ended, axial force only)'], ['horizontal', 'Horizontal or beam (rigid ends)']], STATE.buildKind || 'bracing') + '</select>' +
+        '<label>Section</label><select id="bt-newsec">' + opt(secs, STATE.buildSection) + '</select></div>' +
+        (STATE.buildPick != null && nd[STATE.buildPick] ? '<div class="note" style="color:#e8a33d"><b>Joint A picked at EL ' + nd[STATE.buildPick][1].toFixed(2) + ' m. Now click joint B.</b> <button type="button" id="bt-cancel">Cancel</button></div>' : '') +
+        '<div class="sp"></div><div class="kv2"><span>Your edits</span><b>' + ed.remove.length + ' removed, ' + Object.keys(ed.sections).length + ' resized, ' + ed.add.length + ' added</b></div>' +
+        '<div class="step"><button type="button" id="bt-undo"' + ((STATE.editStack || []).length ? '' : ' disabled') + '>Undo last edit</button><button type="button" id="bt-clear"' + (nEd ? '' : ' disabled') + '>Clear all edits</button></div>' +
+        (tw.editLog && tw.editLog.unmatched && tw.editLog.unmatched.length ? '<div class="note" style="color:#e8a33d">' + tw.editLog.unmatched.length + ' edit(s) no longer fit: the tower geometry was changed after they were made. Clear the edits or redo them.</div>' : '') +
+        '<div class="note">Colours: <b style="color:#ffd400">yellow</b> selected, <b style="color:#35c46a">green</b> added by you, <b style="color:#b08cf0">violet</b> resized by you, <b style="color:#e0605a">red</b> ratio over 1.0. Wind on an added member is counted when both its ends are on one face.</div></div></div>';
+    }
+    return h;
+  }
+  function bindTowerPanel(host) {
+    var q = function (id) { return host.querySelector('#' + id); }, on = function (id, ev, fn) { var e = q(id); if (e) e[ev] = fn; };
+    on('lp-case', 'onchange', function () { STATE.lpCase = this.value; rebuildModel(); render3dPanel(); update3dChrome(); });
+    on('bt-kind', 'onchange', function () { STATE.buildKind = this.value; });
+    on('bt-newsec', 'onchange', function () { STATE.buildSection = this.value; });
+    on('bt-cancel', 'onclick', function () { STATE.buildPick = null; rebuildModel(); render3dPanel(); });
+    var tw = result.tower; if (!tw) return;
+    var selM = STATE.buildSel != null ? tw.model.members.filter(function (m) { return m.id === STATE.buildSel; })[0] : null;
+    on('bt-apply', 'onclick', function () { if (!selM) return; var sk = q('bt-sec').value; if (sk === selM.section) return; var key = towerMemberKey(tw, selM);
+      towerEdit(function (e) { var ad = e.add.filter(function (x) { return Engine.towerEdgeKey(x.a, x.b) === key; })[0]; if (ad) ad.section = sk; else e.sections[key] = sk; }, 'Section changed from ' + selM.section + ' to ' + sk + '.'); });
+    on('bt-remove', 'onclick', function () { if (!selM) return; var key = towerMemberKey(tw, selM);
+      towerEdit(function (e) { var n0 = e.add.length; e.add = e.add.filter(function (x) { return Engine.towerEdgeKey(x.a, x.b) !== key; }); if (e.add.length === n0) e.remove.push(key); delete e.sections[key]; }, 'Member ' + selM.section + ' removed.'); });
+    on('bt-undo', 'onclick', function () { var st = STATE.editStack || []; if (!st.length) return; var prev = st.pop();
+      recompute(function (d) { d.support.tower.edits = prev; }); STATE.buildSel = null; STATE.buildPick = null; STATE.buildMsg = { bad: false, text: 'Last edit undone.' }; rebuildModel(); render3dPanel(); });
+    on('bt-clear', 'onclick', function () { STATE.editStack = (STATE.editStack || []).concat([towerEditsNow()]);
+      recompute(function (d) { d.support.tower.edits = null; }); STATE.buildSel = null; STATE.buildPick = null; STATE.buildMsg = { bad: false, text: 'All edits cleared: the tower is as generated from the Tower tab.' }; rebuildModel(); render3dPanel(); });
+  }
+
   /* Right-hand panel of the 3D tab */
   function render3dPanel() {
     var host = $('#results');
@@ -4101,7 +4256,7 @@
     var pi = probeIndex(), row = r.stability[pi], sg = r.segments[pi], zn = r.zones[row.zoneIndex - 1] || {};
     var leeward = row.directStress + row.bendingStress, windward = row.directStress - row.bendingStress;
     var od = (row.meanDia + row.corrodedThickness) * 10;
-    var h = '';
+    var h = towerPanelHtml();
     h += '<div class="p3"><div class="p3h">Show</div><div class="p3b cols2">' +
       chk('shell', 'Shell') + chk('flanges', 'Flanges + bolts') + chk('platforms', 'Platforms') + chk('ladder', 'Ladder + cage') +
       chk('strakes', 'Helical strakes') + chk('chair', 'Base chair') + chk('anchors', 'Anchor bolts') + chk('footing', 'RC footing') +
@@ -4139,6 +4294,7 @@
       '<span>Footing</span><b>' + (r.towerDesign ? 'raft ' + r.towerDesign.raft.L.toFixed(1) + ' × ' + r.towerDesign.raft.L.toFixed(1) + ' × ' + (r.towerDesign.raft.Dmm / 1000).toFixed(2) + ' m' : pf.L.toFixed(1) + ' × ' + pf.L.toFixed(1) + ' × ' + pf.D.toFixed(1) + ' m') + '</b>' +
       '<span>Overall status</span><b class="u-' + r.summary.status.overall + '">' + r.summary.status.overall + '</b></div></div>';
     host.innerHTML = h;
+    bindTowerPanel(host);
     [].forEach.call(host.querySelectorAll('[data-layer]'), function (c) {
       c.onchange = function () { STATE.layers[c.dataset.layer] = c.checked; if (c.dataset.layer === 'cut') applyCut(); };
     });

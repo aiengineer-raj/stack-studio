@@ -143,6 +143,7 @@ var Engine = (() => {
     staadFile: () => staadFile,
     towerSectionList: () => towerSectionList,
     towerSection: () => towerSection,
+    towerEdgeKey: () => towerEdgeKey,
     buildTower: () => buildTower,
     frameAnalyse: () => frameAnalyse,
     defaultTower: () => defaultTower,
@@ -2287,6 +2288,7 @@ var Engine = (() => {
       strut: { n: 2, d: 20, grade: "4.6", t: 10 }, legSplice: { n: 4, d: 20, grade: "8.8" }, gussetFyMpa: 250, gussetFuMpa: 410, gussetFreeLength: 150
     },
     collar: { b: 150, t: 16, fyMpa: 250, fuMpa: 410, weld: 6 },          // tie collar: flat ring b (radial) x t (mm) welded round the stack
+    edits: null,                   // member-by-member changes from the 3D builder: { remove, sections, add }
     legs: 4,                       // 4 = square tower, 3 = equilateral triangular tower (IS 875-3 Tables 33, 35)
     topWidth: 0,                   // m, width at the top of a tapered tower (0 or the base width = straight tower)
     taperTopEl: 0,                 // m, elevation where the taper ends (0 = the tower top); straight above it
@@ -2560,6 +2562,35 @@ var Engine = (() => {
   }
   function isStructural(input) { return input.support?.type === "structural"; }
   function towerIsTri(T) { return Number(T && T.legs) === 3; }
+  /** Key of a member by its end coordinates (mm), independent of member numbering. */
+  function towerEdgeKey(a, b) { const f = (p) => p.map((v) => Math.round(v * 1e3)).join(","); const ka = f(a), kb = f(b); return ka < kb ? ka + "|" + kb : kb + "|" + ka; }
+  /** Member-by-member edits made in the 3D builder, applied on top of the generated tower:
+   *  remove: [key], sections: { key: section }, add: [{ a: [x, y, z], b: [x, y, z], section, kind: "bracing" | "horizontal" }].
+   *  Added members join existing joints. Bracing is pin-ended (axial only); a horizontal is a beam. Stack members cannot be edited.
+   *  Returns what could not be placed (the geometry was changed after the edit was made). */
+  function applyTowerEdits(T, nodes, members, addMember) {
+    const ed = T.edits, out = { removed: 0, resized: 0, added: 0, unmatched: [] };
+    if (!ed) return out;
+    const kOf = (m) => towerEdgeKey(nodes.get(m.i), nodes.get(m.j));
+    const byPos = new Map(); for (const [id, p] of nodes) byPos.set(p.map((v) => Math.round(v * 1e3)).join(","), id);
+    const rm = new Set(ed.remove || []), hitR = new Set();
+    for (let q = members.length - 1; q >= 0; q--) { const m = members[q]; if (m.group === "stack") continue; const k = kOf(m); if (rm.has(k)) { members.splice(q, 1); hitR.add(k); out.removed++; } }
+    for (const k of rm) if (!hitR.has(k)) out.unmatched.push("remove " + k);
+    const sx = ed.sections || {}, hitS = new Set();
+    for (const m of members) { if (m.group === "stack") continue; const k = kOf(m), sk = sx[k]; if (!sk) continue; const sec = towerSection(sk);
+      Object.assign(m, { secKey: sk, sec, A: sec.A / 1e4, Iz: sec.Iz / 1e8, Iy: sec.Iy / 1e8, J: sec.J / 1e8, massPerM: sec.massPerM, edited: true }); hitS.add(k); out.resized++; }
+    for (const k of Object.keys(sx)) if (!hitS.has(k) && !rm.has(k)) out.unmatched.push("section " + k);
+    const facesAt = new Map(); for (const m of members) if (m.face !== null && m.face !== void 0) for (const id of [m.i, m.j]) (facesAt.get(id) || facesAt.set(id, new Set()).get(id)).add(m.face);
+    for (const ad of ed.add || []) {
+      const i = byPos.get(ad.a.map((v) => Math.round(v * 1e3)).join(",")), j = byPos.get(ad.b.map((v) => Math.round(v * 1e3)).join(","));
+      if (!i || !j || i === j) { out.unmatched.push("add " + towerEdgeKey(ad.a, ad.b)); continue; }
+      if (members.some((m) => (m.i === i && m.j === j) || (m.i === j && m.j === i))) continue;   // already there
+      const fi = facesAt.get(i), fj = facesAt.get(j); let face = null; if (fi && fj) for (const f3 of fi) if (fj.has(f3)) { face = f3; break; }
+      const kind = ad.kind === "horizontal" ? "horizontal" : "bracing", ya = nodes.get(i)[1], yb = nodes.get(j)[1];
+      addMember(i, j, kind, ad.section, { ...(kind === "bracing" ? { truss: true } : {}), face, level: Math.abs(ya - yb) < 1e-6 ? ya : void 0, custom: true }); out.added++;
+    }
+    return out;
+  }
   /** Three-leg tower: an equilateral triangle of side w(y) (c/c of legs) centred on the stack at (c, -c), c = base width / 2.
    *  Face 0 (legs 1-2) is the front, parallel to x at z = -(c - inradius); leg 3 is the apex at the back. Faces 1 (legs 2-3) and
    *  2 (legs 3-1) are the inclined sides. The tie frame is the same square of half-size a round the stack: its four lines run from
@@ -2660,11 +2691,12 @@ var Engine = (() => {
     const supports = new Map(); const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
     supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    const editLog = applyTowerEdits(T, nodes, members, addMember);
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
     const lo = (y) => c - wAt(y) / 2, hi = (y) => c + wAt(y) / 2;
     return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights: [], hatches: [], railGaps: [],
-      tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern, tri: true, nLegs: 3, inside, legXZ, pfAt, paAt,
+      tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern, tri: true, nLegs: 3, inside, legXZ, pfAt, paAt, editLog,
       ladderMoved: p0 !== "stack" && p0 !== "outside" };
   }
 
@@ -2850,10 +2882,11 @@ var Engine = (() => {
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
     supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
     // orphan check
+    const editLog = applyTowerEdits(T, nodes, members, addMember);
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
     return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights, hatches, railGaps,
-      tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern };
+      editLog, tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern };
   }
 
   /** Access geometry checks: steel in each ladder flight's path, headroom above every deck, ground-entry opening. */
@@ -3056,7 +3089,7 @@ var Engine = (() => {
   // biaxial factor on the resultant moment of non-circular sections: sqrt(2) on elastic stress (WS), 1.12 on the
   // linear interaction (LS) for square sections at 45 degrees; angles use sqrt(2) in both
   function twMfac(s, LS) { return s.type === "pipe" ? 1 : s.type === "shs" ? (LS ? 1.12 : Math.SQRT2) : s.type === "channel" ? 1 : Math.SQRT2; }
-  function twNetArea(s) { const d0 = 1.8; return s.type === "angle" ? s.A - d0 * s.t / 10 : s.type === "dangle" ? s.A - 2 * d0 * s.t / 10 : s.A; }   // one 18 mm hole per angle (M16), cm2
+  function twNetArea(s, d0 = 1.8) { return s.type === "angle" ? s.A - d0 * s.t / 10 : s.type === "dangle" ? s.A - 2 * d0 * s.t / 10 : s.A; }   // one 18 mm hole per angle (M16), cm2
   /** f: {P (+tension), M (resultant, kg cm), V (kg)} */
   function memberCheckWS(s, f3, o) {
     const { fy, E, KL, cls, inc = 1, Cm = 1 } = o;
@@ -3070,7 +3103,7 @@ var Engine = (() => {
       out.fc = fc; out.fac = fac; out.stability = fc / fac + K * Cm * fb / fab; out.strength = fc / (0.6 * fy * inc) + fb / fab;
       out.ratio = Math.max(out.stability, out.strength, shear); out.clause = out.ratio === out.stability ? "11.5.2(a)" : out.ratio === out.strength ? "11.5.2(b)" : "11.4.2";
     } else {
-      const ft = f3.P / twNetArea(s), fat = 0.6 * fy * inc; out.ft = ft; out.fat = fat; out.tension = ft / fat + fb / fab;
+      const ft = f3.P / twNetArea(s, o.d0), fat = 0.6 * fy * inc; out.ft = ft; out.fat = fat; out.tension = ft / fat + fb / fab;
       out.ratio = Math.max(out.tension, shear); out.clause = out.ratio === out.tension ? "11.5.3" : "11.4.2";
     }
     if (klass === "slender") { out.ratio = Math.max(out.ratio, 1.0001); out.clause = "Table 2 (slender)"; }
@@ -3083,7 +3116,7 @@ var Engine = (() => {
     const Md = hollow ? Math.min((klass === "plastic" || klass === "compact" ? 1 : s.Ze / s.Zp) * s.Zp * fy / gm0, 1.2 * s.Ze * fy / gm0) : s.Ze * fy / gm0;
     const fu = 410 * 10.19716;
     const Av = s.Av ?? s.A / 2, Vd = Av * fy / (Math.sqrt(3) * gm0);
-    const Nd = s.type === "angle" || s.type === "dangle" ? Math.min(s.A * fy / gm0, 0.7 * twNetArea(s) * fu / 1.25) : s.A * fy / gm0;   // cl 6.2, 6.3.3 (alpha 0.7, two bolts)
+    const Nd = s.type === "angle" || s.type === "dangle" ? Math.min(s.A * fy / gm0, 0.7 * twNetArea(s, o.d0) * fu / 1.25) : s.A * fy / gm0;   // cl 6.2, 6.3.3 (alpha 0.7, two bolts)
     const n = Math.abs(f3.P) / Nd;
     const M = twMfac(s, true) * Math.abs(f3.M);
     const Mnd = pipe ? Math.min(1.04 * Md * (1 - Math.min(n, 1) ** 1.7), Md) : Md * Math.max(0, 1 - n);
@@ -3220,13 +3253,16 @@ var Engine = (() => {
       const nEnv = { wsT: 0, wsC: 0, lsT: 0, lsC: 0, lsV: 0, lsTcombo: null, lsCcombo: null };
       const fyM = twFyFor(m.sec, T);
       const bk = twBuckleFor(m.sec, KL, fyM, E, T, 1.1);
+      // net area of angles: one hole of the joint's own bolt (IS 800 Table 19 clearance), not a fixed M16
+      const jb = T.joints[m.group === "bracing" ? "bracing" : m.group === "horizontal" || m.group === "topPerimeter" ? "horizontal" : m.group === "strut" ? "strut" : "grid"];
+      const d0m = jb && jb.d ? twHoleDia(jb.d) / 10 : 1.8;
       for (let k = 0; k <= NS; k++) {
         const x = L * k / NS; const s0 = st(m.id, x);
         const comb = (f3) => { const r = [0, 0, 0, 0, 0, 0]; for (const [kk, v] of Object.entries(f3)) { const a = s0[kk]; if (a) for (let d = 0; d < 6; d++) r[d] += v * a[d]; } return r; };
         const forces = (r) => ({ P: r[0], M: Math.hypot(r[4], r[5]) * 100, V: Math.hypot(r[1], r[2]) });
         const g = comb({ DL: 1, LL: 1 }); if (g[0] < -1e-6) compDLLL = true;
-        for (const cb of combos.ws) { const f3 = forces(comb(cb.f)); const inc = cb.hasLL ? T.windIncrease : 1; const r = memberCheckWS(m.sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, inc, b: bk }); if (!ws || r.ratio > ws.ratio) ws = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; nEnv.wsT = Math.max(nEnv.wsT, f3.P); nEnv.wsC = Math.min(nEnv.wsC, f3.P); }
-        for (const cb of combos.ls) { const f3 = forces(comb(cb.f)); const r = memberCheckLS(m.sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, b: bk }); if (!ls || r.ratio > ls.ratio) ls = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; if (f3.P > nEnv.lsT) { nEnv.lsT = f3.P; nEnv.lsTcombo = cb.name; } if (f3.P < nEnv.lsC) { nEnv.lsC = f3.P; nEnv.lsCcombo = cb.name; } nEnv.lsV = Math.max(nEnv.lsV, f3.V); }
+        for (const cb of combos.ws) { const f3 = forces(comb(cb.f)); const inc = cb.hasLL ? T.windIncrease : 1; const r = memberCheckWS(m.sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, inc, b: bk, d0: d0m }); if (!ws || r.ratio > ws.ratio) ws = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; nEnv.wsT = Math.max(nEnv.wsT, f3.P); nEnv.wsC = Math.min(nEnv.wsC, f3.P); }
+        for (const cb of combos.ls) { const f3 = forces(comb(cb.f)); const r = memberCheckLS(m.sec, f3, { fy: fyM, E, KL, cls: T.bucklingClass, b: bk, d0: d0m }); if (!ls || r.ratio > ls.ratio) ls = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; if (f3.P > nEnv.lsT) { nEnv.lsT = f3.P; nEnv.lsTcombo = cb.name; } if (f3.P < nEnv.lsC) { nEnv.lsC = f3.P; nEnv.lsCcombo = cb.name; } nEnv.lsV = Math.max(nEnv.lsV, f3.V); }
       }
       const KLr = KL / m.sec.r;
       // IS 800 Table 3: 180 for members in compression under dead and imposed load (i); 250 where the compression comes only
@@ -3278,7 +3314,10 @@ var Engine = (() => {
       config: T, method: LS ? "LS" : "WS", nodes: tw.nodes.size, members: tw.members.length, dof: fa.dofCount, ms: Date.now() - t0,
       geometry: { tri: !!tw.tri, nLegs: tw.legBase.length, legPlan: tw.legBase.map((id) => [tw.nodes.get(id)[0], tw.nodes.get(id)[2]]), legPlanAt: tw.allLevels.map((y) => ({ y, legs: tw.levelNodes.get(y).legs.map((id) => [tw.nodes.get(id)[0], tw.nodes.get(id)[2]]) })), W: tw.W, Wtop: tw.Wtop, tapered: tw.tapered, taperTopEl: tw.taperTopEl, widths: tw.allLevels.map((y) => ({ y, w: tw.wAt(y) })), panelPattern: tw.panelPattern, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a, decks: tw.decks, deckInfo: (tw.deckInfo || []).map((d) => ({ ...d, live: d.type === "Service" ? (input.allowances?.liveLoadService ?? T.gratingLive) : d.type === "Landing" ? (input.allowances?.liveLoadLanding ?? T.gratingLive) : T.gratingLive })), hatches: tw.hatches, flights: tw.flights, ladderPos: tw.ladderPos, railGaps: tw.railGaps },
       access: towerAccessChecks(tw),
-      model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack", face: m.face ?? null, legIndex: m.legIndex ?? null, panel: m.panel ?? null })) },
+      model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack", face: m.face ?? null, legIndex: m.legIndex ?? null, panel: m.panel ?? null, custom: !!m.custom, edited: !!m.edited })) },
+      editLog: tw.editLog || null,
+      // axial force at mid-length of every member in each primary load case (kg, tension positive), for the load path view
+      axial: { cases: primary.filter((p) => p !== "T" || true), N: Object.fromEntries(tw.members.map((m) => { const nA = tw.nodes.get(m.i), nB = tw.nodes.get(m.j); const Lm = Math.hypot(nB[0] - nA[0], nB[1] - nA[1], nB[2] - nA[2]); const s0 = st(m.id, Lm / 2); return [m.id, primary.map((p) => +(s0[p]?.[0] ?? 0).toFixed(1))]; })) },
       zones, gratingArea: shares.reduce((s, x) => s + x.area, 0),
       wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
       memberRows, worstWS: worst("ws"), worstLS: worst("ls"), slenderFails: memberRows.filter((r) => !r.slOk),
@@ -4180,6 +4219,12 @@ var Engine = (() => {
         if (st.belowTop < 3 - 1e-9) out.push(f("advice", "guyed-top", `Guys at ${round2(st.level, 2)} m are ${round2(st.belowTop, 2)} m below the outlet`, "A distance of at least 3 m below the outlet is recommended, to keep the ropes out of the flue gas.", "Guys", "IS 6533 (Part 2):1989 cl 10.11.1"));
         if (st.Thot > 1.5 * st.T0) out.push(f("advice", "guyed-hot", `Guys at ${round2(st.level, 2)} m tighten from ${round2(st.T0, 0)} to ${round2(st.Thot, 0)} kg when the stack is hot`, `The shell grows ${round2(12e-6 * gy.dTshell * st.level * 1e3, 0)} mm at this level between ${Gc.erectionTemp} \u00B0C and the design temperature, and stretches the ropes. The hot cases are included in the rope and shell checks. Set the erection tension with the stack cold; do not re-tension with the stack hot.`, "Guys", "IS 6533 (Part 2):1989 cl 7.13.1"));
       }
+    }
+    if (r.tower && r.tower.editLog && (r.tower.editLog.removed || r.tower.editLog.resized || r.tower.editLog.added || r.tower.editLog.unmatched.length)) {
+      const eg = r.tower.editLog;
+      out.push(f(eg.unmatched.length ? "warning" : "info", "tower-edits", `Tower edited member by member: ${eg.removed} removed, ${eg.resized} resized, ${eg.added} added`,
+        "These changes were made in the 3D builder on top of the tower generated from the Tower tab. The analysis, member checks, joints, weights, drawings and STAAD file use the edited tower. Wind on an added member is counted when both its ends lie on one face." +
+        (eg.unmatched.length ? ` ${eg.unmatched.length} edit(s) could not be placed because the tower geometry was changed afterwards; clear the edits or redo them in the 3D builder.` : ""), "Supporting structure", "3D builder"));
     }
     if (r.tower) {
       const tw = r.tower, T = tw.config, m = tw.method;
@@ -5386,9 +5431,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.4.0";
+  var ENGINE_VERSION = "4.5.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.5.0", change: "Tower in 3D. Load path view: every tower member coloured by its axial force in the chosen load case (red compression, blue tension), thicker the more it carries, with leg forces at the base and the largest members listed. Build tower view: click a member to change its section or remove it, click two joints to add a bracing member or a beam; every edit is a full re-solve and an edit the frame cannot carry is refused; undo and clear. The edits are stored with the design and flow into the checks, weights, GA drawing and STAAD file. Audit fix: the net area of angle members now deducts the hole of the joint's own bolt (IS 800 Table 19) instead of a fixed M16 hole." },
     { version: "4.4.0", change: "Tower optimiser upgraded. Each member group now keeps its present shape (IS 1239 tube, SHS to IS 4923, single angle, double angle) and is sized within that shape; sizing everything as tubes remains an option. Bracing zones by height and the tie struts are now sized as their own groups. The prediction uses the same strength and buckling basis as the solve, and a group still failing after a solve is stepped up one size so the loop cannot stall. The result lists every group with its present and suggested section and names any check that newly fails. Channels are not resized: the section list holds one channel size." },
     { version: "4.3.0", change: "Guy system optimiser for guyed stacks. Tries the present layout and one, two and three sets (top set 3 m below the outlet, IS 6533-2 cl 10.11.1; anchors at the present slope), each at the present erection tension percentage and at 30 % (cl 11.6 ceiling), and finds by bisection the smallest stocked rope (8 to 40 mm) that passes the rope checks and the deflection limit without making any other passing check fail. Every trial is a full solve. Suggests the lightest total rope (fewer anchors within 5 %); never applies on its own." },
     { version: "4.2.0", change: "Base chair and anchor bolt optimisers now work for tower-supported and guyed stacks. The base forces come from one full solve of the stack with its tower or guys and do not depend on the chair plates or bolts, so each trial re-runs the base design only; the suggestion is confirmed by a second full solve with the base parts weight updated. A pinned stack base is flagged, since it leaves the base with no moment. Guyed stack: the vertical pull of the guys is now added to the compression on the base chair and concrete (not counted against uplift). Self-supported optimisers unchanged." },
