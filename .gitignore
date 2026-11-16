@@ -1,0 +1,9 @@
+node_modules/
+out/
+*.png
+*.pdf
+*.docx
+*.pre*
+*.pre*.js
+dbg.html
+.DS_Store

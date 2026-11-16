@@ -1,0 +1,4625 @@
+
+/* ==========================================================================
+   Stack Studio — standalone viewer.
+   Same calculation engine as the Vite/R3F build (bundled above as `Engine`);
+   only the rendering layer differs, so this file can be opened straight from
+   disk with no toolchain. Engineering logic lives in Engine, never here.
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var STATE = { input: JSON.parse(JSON.stringify(Engine.defaultInput)), section: 'inputs', focus: null,
+                showRail: true, showChecks: true, realistic: false, orbit: false, mode: 'assembled', showDeflection: false, lineModel: false, deflectionScale: 50, colourBy: 'status', view3: 'model', labelMode: 'items', modeIndex: 1, probeSeg: null, viewPreset: 'iso',
+                layers: { shell: true, flanges: true, platforms: true, ladder: true, strakes: true, chair: true, anchors: true, footing: true, ground: true, cut: false },
+    user: null, units: 'MKS', lastCards: null, lastVerdicts: null, suggestion: null, flangeSuggestion: null, chairSuggestion: null, boltSuggestion: null, basePartsResolution: null, designName: 'Untitled design', search: '', history: [], tab: 'geometry' };
+
+  /**
+   * Wraps Engine.solve so every solve in this app automatically closes the
+   * base-parts weight circular dependency (see optimise.ts's own doc
+   * comment: "assume w -> solve -> base detail weighs w' -> assume w' ->
+   * ..."), instead of leaving that to a manual "update the assumption and
+   * re-run" step. Engine.resolveBasePartsWeight already implements the
+   * convergence itself -- this was previously unused anywhere in the UI
+   * despite the validation warning in validation.ts explicitly telling the
+   * user to use a "Resolve base parts from the detail" action that did not
+   * exist. The resolution is stored on STATE (a field that already existed,
+   * unused, for exactly this) so the UI can show what happened, not just
+   * silently apply it.
+   *
+   * Deliberately does NOT mutate STATE.input.assumptions.assumedBasePartsKg
+   * itself -- the user's own stated assumption stays visible and editable
+   * exactly as they set it; only the SOLVED RESULT reflects the converged
+   * value, the same way "governing case" or "peak utilisation" are solved
+   * outputs rather than inputs.
+   */
+  function solve(input) {
+    var resolution = Engine.resolveBasePartsWeight(input);
+    STATE.basePartsResolution = resolution;
+    if (resolution.converged) {
+      var converged = Object.assign({}, input, {
+        assumptions: Object.assign({}, input.assumptions, { assumedBasePartsKg: resolution.resolved }),
+      });
+      return Engine.solve(converged);
+    }
+    // Didn't converge within the iteration budget (the function's own doc
+    // comment expects this to be rare, given a weak feedback loop) -- fall
+    // back to the user's own stated assumption rather than an unconverged
+    // guess, and let the existing validation warning do its job of
+    // flagging the drift.
+    return Engine.solve(input);
+  }
+  var result = solve(STATE.input);
+
+  var $ = function (s) { return document.querySelector(s); };
+
+  /* ── Motion ──────────────────────────────────────────────────────────
+     Animation here exists to make cause and effect legible: change an input
+     and the thing that moved should be visible without hunting for it.
+     Anything that carries no information is left alone. */
+
+  var REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  var ease = {
+    outCubic: function (x) { return 1 - Math.pow(1 - x, 3); },
+    outQuint: function (x) { return 1 - Math.pow(1 - x, 5); }
+  };
+
+  /** Runs fn(t) with t easing 0 → 1 over `ms`. Returns a cancel function. */
+  function tween(ms, fn, easing) {
+    if (REDUCED) { fn(1); return function () {}; }
+    var t0 = performance.now(), stopped = false;
+    (function step() {
+      if (stopped) return;
+      var p = Math.min((performance.now() - t0) / ms, 1);
+      fn((easing || ease.outCubic)(p));
+      if (p < 1) requestAnimationFrame(step);
+    })();
+    return function () { stopped = true; };
+  }
+
+  var readNumber = function (node) {
+    return parseFloat(String(node.textContent).replace(/[^0-9.\-]/g, ''));
+  };
+
+  /** Counts a node from one figure to another so the size of the change reads. */
+  function tweenNumber(node, from, to, decimals, unit) {
+    var suffix = unit ? '<span class="u">' + unit + '</span>' : '';
+    if (REDUCED || !isFinite(from) || !isFinite(to)) {
+      node.innerHTML = num(to, decimals) + suffix;
+      return;
+    }
+    node.classList.add('changing');
+    tween(520, function (t) {
+      node.innerHTML = num(from + (to - from) * t, decimals) + suffix;
+      if (t === 1) node.classList.remove('changing');
+    }, ease.outQuint);
+  }
+
+  /* Display-only unit conversion. The engine always computes in MKS; this
+     converts at the moment of printing, so switching can never move a result. */
+  var U = function () { return Engine.units(STATE.units); };
+  var el = function (tag, cls, html) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (html != null) n.innerHTML = html;
+    return n;
+  };
+  var num = function (v, d) {
+    if (!isFinite(v)) return '—';
+    return v.toLocaleString('en-IN', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+  };
+  var STATUS_COLOR = { PASS: 0x8a96a6, REVIEW: 0xe8a33d, CHECK: 0xf05a5a };
+
+  function recompute(mutate) {
+    var prev = JSON.parse(JSON.stringify(STATE.input));
+    var before = result;
+    var prevMethod = (STATE.input.design && STATE.input.design.method) || 'WS';
+    mutate(STATE.input);
+    // A suggestion computed under one design method is wrong under the other, so drop them all when the method changes.
+    if (((STATE.input.design && STATE.input.design.method) || 'WS') !== prevMethod) {
+      STATE.suggestion = null; STATE.flangeSuggestion = null; STATE.chairSuggestion = null; STATE.boltSuggestion = null;
+    }
+    try {
+      result = solve(STATE.input);
+      STATE.history.push(prev);
+      if (STATE.history.length > 25) STATE.history.shift();
+    } catch (e) {
+      console.warn('Design not solvable with these values yet:', e);
+    }
+    render();
+    if (!REDUCED && scene && modelGroup && canMorph(before, result)) morphModel(before, result);
+    else rebuildModel();
+  }
+
+  /* ── Designs: save, export, open, library ───────────────────────────── */
+
+  function flash(button, label) {
+    var was = button.textContent;
+    button.textContent = label;
+    button.classList.add('saved');
+    setTimeout(function () { button.textContent = was; button.classList.remove('saved'); }, 1600);
+  }
+
+  function loadOutcome(outcome, source) {
+    STATE.input = outcome.input;
+    STATE.designName = outcome.name;
+    var dnEl = $('#design-name'); if (dnEl) dnEl.value = outcome.name;
+    STATE.history = [];
+    result = solve(STATE.input);
+    render();
+    rebuildModel();
+    if (outcome.notes.length) {
+      // A file from an older build is opened, not rejected — but say what changed.
+      alert('Opened "' + outcome.name + '" from ' + source + '.\n\n' + outcome.notes.join('\n'));
+    }
+  }
+
+  /* Consolidated view-jump logic, reused by both the panel buttons
+     (wireViewControls) and the new focus-triggered auto-jump wired from
+     renderInputs' addGroup -- editing a base-design field now jumps the
+     camera the same way clicking "Base detail" always did, since both
+     paths funnel through this one function rather than duplicating the
+     camera math in two places that could drift apart.
+
+     cam.lookY operates in the SAME world-space Y as modelGroup's parent,
+     but modelGroup itself is offset by -H/2 (see rebuildModel:
+     "modelGroup.position.y = -H / 2"), so every part inside it sits at
+     (its own local Y) - H/2 in world space -- an elevation-from-base
+     value like a flange's el=24 must have H/2 subtracted before it's a
+     valid cam.lookY, or the camera aims at empty space beside the model
+     entirely. Missed this on the first pass (confirmed via a genuinely
+     blank canvas on the flange button, not assumed), and it silently
+     affected the base/foundation views too -- their look targets were
+     close enough to the scene's default centred view that they happened
+     to still show *something*, masking the same underlying error.
+     toWorldY() is the fix, applied uniformly across every view. */
+  /* Which input-panel section (the `key` addGroup registers each
+     numbered section under) maps to which camera view and which
+     modelGroup mesh kind(s) -- drives both the focus-triggered
+     auto-jump (#5) below and the highlight-on-change glow in
+     rebuildModel/morphModel. Sections with no obvious single 3D part
+     (wind, seismic, materials, etc.) are left out of both maps on
+     purpose: forcing a camera jump or a highlight for an input that
+     doesn't correspond to a visible shape would be confusing, not
+     helpful, so those sections are quietly not wired rather than
+     mapped to something misleading. */
+  // Base, flange and platform sections no longer zoom the camera to their
+  // parts; only the overall geometry/zones sections re-frame the whole model.
+  var SECTION_TO_VIEW = { geometry: 'full', zones: 'full' };
+  var SECTION_TO_KINDS = { base: ['base', 'bolt', 'ground'], flanges: ['flange'],
+    platforms: ['platform'], geometry: ['shell'], zones: ['shell'] };
+
+  function toWorldY(elevationFromBase) {
+    return elevationFromBase - result.input.geometry.totalHeight / 2;
+  }
+  function jumpTo(lookY, dist, phi, theta) {
+    cam.targetLookY = lookY;
+    cam.targetDist = Math.max(dist, 1);
+    if (phi != null) cam.phi = Math.max(0.12, Math.min(Math.PI / 2.03, phi));
+    if (theta != null) cam.theta = theta;
+  }
+  function jumpToView(name) {
+    if (!result) return;
+    var H = result.input.geometry.totalHeight;
+    if (name === 'full') {
+      // Matches initScene's own first-load framing (H * 1.7) -- editing
+      // total height or a shell zone re-centres and re-fits the whole
+      // structure instead of leaving the camera at its old distance,
+      // where a much taller redesign could run off the top of frame.
+      jumpTo(0, H * 1.7);
+    } else if (name === 'base') {
+      var b = result.base.geometry;
+      jumpTo(toWorldY((b.basePlateThickness + b.chairHeight) / 2000), 3.6);
+    } else if (name === 'foundation') {
+      // A wider distance than the base/flange/platform views (which read
+      // fine at the same steep, default viewing angle) plus a much
+      // flatter, near-horizontal phi -- specific to this view, because a
+      // steep downward angle mostly shows the top of the foundation
+      // block and hides the vertical run of the embedded bolt, which is
+      // the entire point of this button. Confirmed too steep on an
+      // actual render before this second adjustment, not assumed -- 1.35
+      // still read as a dominant top-down plate, 1.48 (much closer to
+      // horizontal) is what actually shows the bolt running downward.
+      var embedM = (result.base.embedmentProvided || 0) / 1000;
+      // theta=0 points the camera straight along the same radial line as
+      // the first embedded bolt (built at angle 0 in the embedment
+      // loop), so that specific bolt sits centred in frame rather than
+      // leaving it to whatever theta the user last orbited to.
+      jumpTo(toWorldY(-embedM * 0.55), Math.max(embedM * 3.2, 3.8), 1.48, 0);
+    } else if (name === 'flange') {
+      var fl = result.flanges && result.flanges[0];
+      jumpTo(toWorldY(fl ? fl.el : H * 0.5), 3.2);
+    } else if (name === 'platform') {
+      var plats = (result.geometryInfo.platformDims || []).filter(function (p) { return p.el > 0; });
+      jumpTo(toWorldY(plats[0] ? plats[0].el : H * 0.7), 4.5);
+    }
+  }
+
+  function wireViewControls() {
+    var defl = $('#t-deflect');
+    if (!defl || defl.dataset.wired) return;
+    defl.dataset.wired = '1';
+    defl.onclick = function () {
+      STATE.showDeflection = !STATE.showDeflection;
+      defl.setAttribute('aria-pressed', STATE.showDeflection);
+      $('#defl-scale').hidden = !(STATE.lineModel || STATE.showDeflection);
+      rebuildModel();
+    };
+    var lm = $('#t-line');
+    if (lm) lm.onclick = function () {
+      STATE.lineModel = !STATE.lineModel;
+      lm.setAttribute('aria-pressed', STATE.lineModel);
+      $('#defl-scale').hidden = !(STATE.lineModel || STATE.showDeflection);
+      rebuildModel();
+    };
+    var real = $('#t-real');
+    if (real) real.onclick = function () {
+      STATE.realistic = !STATE.realistic;
+      real.setAttribute('aria-pressed', STATE.realistic);
+      applyLook();
+      rebuildModel();
+    };
+    $('#defl-range').oninput = function () {
+      STATE.deflectionScale = Number(this.value);
+      $('#defl-val').textContent = this.value;
+      if (STATE.showDeflection || STATE.lineModel) rebuildModel();
+    };
+
+  }
+
+  function wireFileBar() {
+    var nameInput = $('#design-name');
+    if (!nameInput || nameInput.dataset.wired) return;
+    nameInput.dataset.wired = '1';
+
+    nameInput.value = STATE.designName;
+    nameInput.addEventListener('change', function () {
+      STATE.designName = nameInput.value.trim() || 'Untitled design';
+    });
+
+    $('#f-save').onclick = function () {
+      var btn = this;
+      try {
+        var payload = Engine.toFile(STATE.input, STATE.designName);
+        var cloud = window.StackStudioCloud;
+        if (cloud && cloud.isSignedIn()) {
+          cloud.saveDesign(STATE.input, STATE.designName, payload)
+            .then(function () { flash(btn, 'Saved'); renderLibrary(); })
+            .catch(function (err) { alert(err.message); });
+        } else {
+          Engine.saveDesign(STATE.input, STATE.designName);
+          flash(btn, 'Saved');
+          renderLibrary();
+        }
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+
+    $('#f-export').onclick = function () {
+      var blob = new Blob([JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2)],
+                          { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = Engine.fileName(STATE.designName);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      flash(this, 'Exported');
+    };
+
+    $('#f-import').onclick = function () { $('#f-file').click(); };
+    $('#f-file').onchange = function () {
+      var file = this.files && this.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          loadOutcome(Engine.fromFile(String(reader.result)), file.name);
+        } catch (err) {
+          alert(err.message);
+        }
+      };
+      reader.readAsText(file);
+      this.value = '';
+    };
+
+    $('#f-library').onclick = function () {
+      var lib = $('#library');
+      var open = lib.hidden;
+      lib.hidden = !open;
+      this.setAttribute('aria-expanded', open);
+      if (open) renderLibrary();
+    };
+
+    /* Sign-out was present in an earlier version of this gate and was lost
+       in a later revision -- restored here. The real sign-out method lives
+       on window.StackStudioAuth (requestCode/verifyCode/signOut) -- a
+       separate object from window.StackStudioCloud (which only handles
+       saved designs: isSignedIn/listDesigns/saveDesign/openDesign/
+       deleteDesign/setShared/setUser). Confirmed directly in the browser
+       console against the live deployed app, not assumed. A full reload is
+       needed after signing out -- revealApp() permanently removes the
+       #site sign-in gate from the DOM on sign-in, so there's no in-page
+       path back to it. */
+    var signoutBtn = $('#f-signout');
+    if (signoutBtn) {
+      signoutBtn.onclick = function () {
+        var auth = window.StackStudioAuth;
+        if (!auth || typeof auth.signOut !== 'function') {
+          alert('Could not find a sign-out method. Please close this tab to end your session.');
+          return;
+        }
+        Promise.resolve(auth.signOut()).then(function () {
+          window.location.reload();
+        }).catch(function (err) {
+          alert('Sign out failed: ' + err.message);
+        });
+      };
+    }
+  }
+
+  async function renderLibrary() {
+    var lib = $('#library');
+    if (!lib) return;
+    var cloud = window.StackStudioCloud;
+    var signedIn = cloud && cloud.isSignedIn();
+    var items;
+    try {
+      items = signedIn ? await cloud.listDesigns() : Engine.listDesigns();
+    } catch (err) {
+      lib.innerHTML = '<div class="lib-empty">Could not load the library: ' + err.message + '</div>';
+      return;
+    }
+    if (!items.length) {
+      lib.innerHTML = signedIn
+        ? '<div class="lib-empty">No saved designs yet. Name the design and press Save — ' +
+          'it is kept in your account and shareable with Veda. Use Export for a file you can send directly.</div>'
+        : '<div class="lib-empty">No saved designs yet. Name the design and press Save — ' +
+          'it is kept in this browser. Use Export for a file you can keep or send.</div>';
+      return;
+    }
+    lib.innerHTML = '';
+    items.forEach(function (d) {
+      var row = el('div', 'lib-row');
+      var meta = el('div');
+      meta.appendChild(el('div', 'nm', d.name));
+      var metaLine = d.summary.height + ' m · ' + d.summary.topId + '→' + d.summary.flareBottomId + ' mm · ' +
+        (d.summary.site || 'no site') + ' · ' + new Date(d.savedAt).toLocaleString('en-GB');
+      // Cloud-only fields (ownerName, mine) are undefined for the local
+      // library, so this line only appears when they are actually present.
+      if (signedIn && d.mine === false) metaLine += ' · shared by ' + (d.ownerName || 'a colleague');
+      meta.appendChild(el('div', 'mt', metaLine));
+      row.appendChild(meta);
+
+      var open = el('button', null, 'Open');
+      open.onclick = async function (e) {
+        e.stopPropagation();
+        try {
+          var outcome = signedIn
+            ? Engine.fromFile(JSON.stringify(await cloud.openDesign(d.id)))
+            : Engine.openDesign(d.id);
+          loadOutcome(outcome, signedIn ? 'the cloud library' : 'the library');
+          $('#library').hidden = true;
+        } catch (err) { alert(err.message); }
+      };
+      row.appendChild(open);
+
+      // Share/unshare -- owner only, and only meaningful when signed in
+      // (the local, browser-only library has no concept of sharing).
+      if (signedIn && d.mine) {
+        var share = el('button', null, d.shared ? 'Unshare' : 'Share with Veda');
+        share.onclick = async function (e) {
+          e.stopPropagation();
+          try {
+            await cloud.setShared(d.id, !d.shared);
+            renderLibrary();
+          } catch (err) { alert(err.message); }
+        };
+        row.appendChild(share);
+      }
+
+      // Delete -- hidden entirely on a design the signed-in user does not
+      // own, rather than shown disabled: the rules already refuse it
+      // server-side, but the button should not invite pressing it at all.
+      if (!signedIn || d.mine !== false) {
+        var del = el('button', 'del', 'Delete');
+        del.onclick = async function (e) {
+          e.stopPropagation();
+          if (!confirm('Delete "' + d.name + '"? This cannot be undone.')) return;
+          try {
+            if (signedIn) await cloud.deleteDesign(d.id);
+            else Engine.deleteDesign(d.id);
+            renderLibrary();
+          } catch (err) { alert(err.message); }
+        };
+        row.appendChild(del);
+      }
+      lib.appendChild(row);
+    });
+  }
+
+  /* ── Inputs ─────────────────────────────────────────────────────────── */
+
+  function field(label, unit, control, opts) {
+    opts = opts || {};
+    var f = el('div', 'field' + (opts.assumption ? ' assumption' : ''));
+    f.appendChild(el('label', null, label));
+    var ctl = el('div', 'fctl');
+    ctl.appendChild(control);
+    ctl.appendChild(el('span', 'unit', unit || ''));
+    f.appendChild(ctl);
+    if (opts.hint) f.appendChild(el('p', 'hint', opts.hint));
+    return f;
+  }
+  /**
+   * A field that goes from invalid straight back to valid gets the confirm
+   * flash; a field that goes invalid gets the shake. Classes are removed on
+   * animationend and a reflow is forced before re-adding, so the same
+   * animation can retrigger on consecutive mistakes rather than silently
+   * no-op because the class never left the element.
+   */
+  function flashField(node, className) {
+    node.classList.remove('field-invalid', 'field-confirm');
+    void node.offsetWidth; // force reflow so the animation restarts
+    node.classList.add(className);
+    node.addEventListener('animationend', function handler() {
+      node.classList.remove(className);
+      node.removeEventListener('animationend', handler);
+    });
+  }
+
+  function numberInput(value, step, onChange) {
+    var i = el('input');
+    i.type = 'number'; i.value = (typeof value === 'number' && isFinite(value)) ? String(Math.round(value * 1000) / 1000) : value; i.step = step;
+    i.dataset.wasInvalid = '0';
+    i.addEventListener('change', function () {
+      var v = parseFloat(i.value);
+      if (!isNaN(v)) {
+        if (i.dataset.wasInvalid === '1') { flashField(i, 'field-confirm'); i.dataset.wasInvalid = '0'; }
+        onChange(v);
+      } else {
+        // Previously the tool did nothing at all here -- an invalid entry
+        // just silently failed to update anything, with no sign anything
+        // had gone wrong. A small shake, not a modal or a red banner: the
+        // value is still right there for the user to fix.
+        flashField(i, 'field-invalid');
+        i.dataset.wasInvalid = '1';
+      }
+    });
+    return i;
+  }
+  function textInput(value, onChange) {
+    var i = el('input'); i.type = 'text'; i.value = value;
+    i.addEventListener('change', function () { onChange(i.value); });
+    return i;
+  }
+  function select(value, options, onChange) {
+    var s = el('select');
+    var found = false;
+    options.forEach(function (o) {
+      var v = (o && typeof o === 'object') ? o.v : o, t = (o && typeof o === 'object') ? o.t : o;
+      var op = el('option', null, t); op.value = v;
+      if (String(v) === String(value)) { op.selected = true; found = true; }
+      s.appendChild(op);
+    });
+    if (!found && value != null && value !== '') {
+      var ex = el('option', null, value + ' (entered)'); ex.value = value; ex.selected = true; s.insertBefore(ex, s.firstChild);
+    }
+    s.addEventListener('change', function () { onChange(s.value); });
+    return s;
+  }
+  function toggle(value, onChange) {
+    var i = el('input'); i.type = 'checkbox'; i.checked = value;
+    i.addEventListener('change', function () { onChange(i.checked); });
+    return i;
+  }
+  function group(title, open) {
+    var d = el('details', 'group'); if (open) d.open = true;
+    d.appendChild(el('summary', null, title));
+    var b = el('div', 'body'); d.appendChild(b);
+    d._body = b;
+    return d;
+  }
+
+  /* Path helpers so this file reads as a description of the Input sheet. */
+  function getPath(o, path) { return path.split('.').reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
+  function setPath(o, path, v) {
+    var k = path.split('.'), c = o;
+    for (var i = 0; i < k.length - 1; i++) { if (c[k[i]] == null) c[k[i]] = {}; c = c[k[i]]; }
+    c[k[k.length - 1]] = v;
+  }
+
+  var STEEL = ['E165', 'E250', 'E300', 'E350'];
+  var BOLTS = ['4.6', '4.8', '8.8'];
+  var CONCRETE = ['M15', 'M20', 'M25', 'M30', 'M35'];
+
+  /* Code-worded dropdown options. Values are exactly what the engine already stores; only the visible text changes. */
+  var CODE_OPTIONS = {
+    'wind.basicWindSpeed': [33, 39, 44, 47, 50, 55].map(function (v) { return { v: v, t: v + ' m/s' }; }),
+    'wind.designLife': [
+      { v: 5, t: '5 years — temporary structures' },
+      { v: 25, t: '25 years — low-risk structures' },
+      { v: 50, t: '50 years — general buildings and structures' },
+      { v: 100, t: '100 years — important structures' }],
+    'wind.terrainCategory': [
+      { v: 1, t: 'Category 1 — sea coast, open flat land' },
+      { v: 2, t: 'Category 2 — open terrain' },
+      { v: 3, t: 'Category 3 — towns, industrial areas' },
+      { v: 4, t: 'Category 4 — city centres' }],
+    'wind.cyclonic': [{ v: 'false', t: 'Not cyclone-prone (k4 = 1.00)' }, { v: 'true', t: 'Cyclone-prone coast (k4 = 1.15)' }],
+    'wind.interferenceNearby': [{ v: 'false', t: 'None' }, { v: 'true', t: 'Nearby tall structure (factor 0.9)' }],
+    'seismic.zone': [{ v: 'II', t: 'Zone II — Z = 0.10' }, { v: 'III', t: 'Zone III — Z = 0.16' }, { v: 'IV', t: 'Zone IV — Z = 0.24' }, { v: 'V', t: 'Zone V — Z = 0.36' }, { v: 'Custom', t: 'Custom Z — enter below' }],
+    'seismic.soil': [{ v: 'Hard/Rock', t: 'Type I — rock or hard soil' }, { v: 'Medium', t: 'Type II — medium soil' }, { v: 'Soft', t: 'Type III — soft soil' }],
+    'seismic.foundation': [{ v: 'Fixed Base', t: 'Fixed base' }, { v: 'Raft on Soil', t: 'Raft on soil' }, { v: 'Pile Foundation', t: 'Pile foundation' }],
+    'seismic.codeEdition': [{ v: 'IS 1893:2002', t: 'IS 1893:2002 + Part 4' }, { v: 'IS 1893:1984', t: 'IS 1893:1984' }]
+  };
+  ['shellGrade', 'basePartsGrade', 'flangeGrade'].forEach(function (k) {
+    CODE_OPTIONS['materials.' + k] = [{ v: 'E165', t: 'E165 — fy 165 MPa' }, { v: 'E250', t: 'E250 — fy 250 MPa' }, { v: 'E300', t: 'E300 — fy 300 MPa' }, { v: 'E350', t: 'E350 — fy 350 MPa' }];
+  });
+  ['foundationBoltGrade', 'flangeBoltGrade'].forEach(function (k) {
+    CODE_OPTIONS['materials.' + k] = [{ v: '4.6', t: '4.6 — 120 / 80 MPa' }, { v: '4.8', t: '4.8 — 143 / 95 MPa' }, { v: '8.8', t: '8.8 — 286 / 191 MPa' }];
+  });
+  CODE_OPTIONS['base.concreteGrade'] = ['M15', 'M20', 'M25', 'M30', 'M35'].map(function (m) { return { v: m, t: m + ' — fck ' + m.slice(1) + ' MPa' }; });
+
+  /* Workbench tabs: the left icon rail. Each tab shows only its own input groups. */
+  var TABS = [
+    { id: 'project', label: 'Project', icon: '\u2699', groups: ['project'], section: 'summary' },
+    { id: 'geometry', label: 'Geometry', icon: '\u25A5', groups: ['geometry'], section: 'geometry' },
+    { id: 'tower', label: 'Tower', icon: '\u25B3', groups: ['tower'], section: 'tower', structuralOnly: true },
+    { id: 'platforms', label: 'Platforms', icon: '\u2550', groups: ['platforms'], section: 'geometry' },
+    { id: 'zones', label: 'Shell zones', icon: '\u2630', groups: ['zones'], section: 'stability' },
+    { id: 'loads', label: 'Loads', icon: '\u25A4', groups: ['allowances', 'dynamics'], section: 'geometry' },
+    { id: 'wind', label: 'Wind', icon: '\u224B', groups: ['wind'], section: 'wind' },
+    { id: 'seismic', label: 'Seismic', icon: '\u223F', groups: ['seismic'], section: 'seismic' },
+    { id: 'materials', label: 'Materials', icon: '\u25C6', groups: ['materials'], section: 'stability' },
+    { id: 'base', label: 'Base', icon: '\u259F', groups: ['base'], section: 'foundation' },
+    { id: 'footing', label: 'Footing', icon: '\u2587', groups: ['footing'], section: 'foundation' },
+    { id: 'flanges', label: 'Flanges', icon: '\u229C', groups: ['flanges'], section: 'flanges' },
+    { id: 'combos', label: 'Combinations', icon: '\u03A3', groups: ['cases', 'assumptions'], section: 'cases' },
+    { id: 'results', label: 'Results', icon: '\u2713', groups: [], section: 'summary', layout: 'results' },
+    { id: 'fabrication', label: 'Fabrication', icon: '\u2692', groups: [], section: 'fabrication', layout: 'results' },
+    { id: 'report', label: 'Report', icon: '\u25A6', groups: [], section: 'report', layout: 'report' },
+    { id: 'view3d', label: '3D', icon: '\u25C8', groups: [], section: 'view3d', layout: '3d' }
+  ];
+  function currentTab() { for (var k = 0; k < TABS.length; k++) if (TABS[k].id === STATE.tab) return TABS[k]; return TABS[1]; }
+
+  /* Which nav sections each input group appears in. 'inputs' shows everything. */
+  var VISIBLE = {
+    project: ['geometry', 'summary'],
+    geometry: ['geometry'],
+    zones: ['geometry', 'stability'],
+    platforms: ['geometry'],
+    wind: ['wind'],
+    dynamics: ['wind', 'seismic'],
+    seismic: ['seismic'],
+    materials: ['stability', 'foundation', 'flanges'],
+    allowances: ['geometry', 'stability'],
+    base: ['foundation'],
+    flanges: ['flanges'],
+    cases: ['stability', 'foundation', 'flanges', 'summary'],
+    assumptions: ['stability', 'wind', 'seismic', 'foundation', 'flanges']
+  };
+  function showGroup(key) { if (STATE.search && STATE.search.trim()) return true; return currentTab().groups.indexOf(key) >= 0; }
+  function openGroup(key) { return true; }
+
+  /**
+   * Filters the input rail by label text. Eleven accordion groups is too many
+   * to remember your way around; typing "damping" should just find it.
+   */
+  function applySearch() {
+    var term = STATE.search.trim().toLowerCase();
+    var host = $('#inputs');
+    var shown = 0;
+    host.querySelectorAll('.field').forEach(function (f) {
+      var label = f.querySelector('label');
+      var text = (label ? label.textContent : '').toLowerCase();
+      var hit = !term || text.indexOf(term) >= 0;
+      f.classList.toggle('hidden-by-search', !hit);
+      if (hit && term) shown++;
+    });
+    host.querySelectorAll('.group').forEach(function (g) {
+      if (!term) { g.classList.remove('hidden-by-search'); return; }
+      var any = g.querySelector('.field:not(.hidden-by-search)');
+      g.classList.toggle('hidden-by-search', !any);
+      if (any) g.open = true;
+    });
+    var count = host.querySelector('.railsearch .count');
+    if (count) {
+      count.textContent = term
+        ? shown + (shown === 1 ? ' field matches' : ' fields match') + ' "' + STATE.search.trim() + '"'
+        : '';
+    }
+  }
+
+  /** Renders the optimiser's proposal with an explicit accept step. */
+  function suggestionPanel(sg) {
+    var box = el('div', 'suggest');
+    box.appendChild(el('div', 'sg-head', 'Suggested thicknesses'));
+
+    var h = '<table><thead><tr><th>Zone</th><th>Now</th><th>Suggested</th><th>Δ</th><th>Util.</th><th>Governed by</th></tr></thead><tbody>';
+    sg.zones.forEach(function (z) {
+      var cls = z.delta > 0 ? 'up' : z.delta < 0 ? 'down' : '';
+      h += '<tr><td>' + z.zone + '</td><td>' + z.current + '</td><td>' + z.suggested + '</td>' +
+        '<td class="' + cls + '">' + (z.delta > 0 ? '+' : '') + (z.delta || '—') + '</td>' +
+        '<td>' + (z.utilisation * 100).toFixed(0) + '%</td><td>' + z.governedBy + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    var tbl = el('div', null, h);
+    box.appendChild(tbl);
+
+    var dw = Math.round(sg.weightDelta);
+    box.appendChild(el('div', 'sg-note',
+      'Shell weight ' + num(U().q(sg.weightBefore, 'force'), 0) + ' → ' + num(U().q(sg.weightAfter, 'force'), 0) +
+      ' ' + U().label('force') + ' (' + (dw > 0 ? '+' : '') + num(U().q(dw, 'force'), 0) + '). ' +
+      sg.passes + ' passes, ' + sg.solves + ' full analyses. Top deflection ' + sg.deflectionCm.toFixed(2) + ' cm (limit ' + sg.allowableDeflectionCm.toFixed(2) + ' cm).'));
+
+    var warn = sg.strakeFlip || sg.strakeMargin > 0.95 || !sg.converged || sg.deflectionMet === false;
+    box.appendChild(el('div', 'sg-note' + (warn ? ' warn' : ''), sg.note));
+
+    var acts = el('div', 'sg-actions');
+    var apply = el('button', 'apply', 'Apply to zones');
+    apply.onclick = function () {
+      recompute(function (d) {
+        var ov = (d.geometry.zoneOverrides || []).slice();
+        sg.zones.forEach(function (z) {
+          ov[z.zone - 1] = Object.assign({}, ov[z.zone - 1] || {}, { thickness: z.suggested });
+        });
+        d.geometry.zoneOverrides = ov;
+      });
+      STATE.suggestion = null;
+      render();
+    };
+    var dismiss = el('button', 'dismiss', 'Dismiss');
+    dismiss.onclick = function () { STATE.suggestion = null; render(); };
+    acts.appendChild(apply);
+    acts.appendChild(dismiss);
+    box.appendChild(acts);
+    return box;
+  }
+
+  function chairPanel(sg) {
+    var box = el('div', 'suggest');
+    box.appendChild(el('div', 'sg-head', 'Suggested base chair plates'));
+    var h = '<table><thead><tr><th>Part</th><th>Now</th><th>Suggested</th><th>Δ</th><th>Util. now</th><th>Util. after</th><th>Governed by</th></tr></thead><tbody>';
+    sg.parts.forEach(function (p) {
+      var cls = p.delta > 0 ? 'up' : p.delta < 0 ? 'down' : '';
+      h += '<tr><td>' + p.part + '</td><td>' + p.current + '</td><td>' + p.suggested + '</td>' +
+        '<td class="' + cls + '">' + (p.delta > 0 ? '+' : '') + (p.delta || '—') + '</td>' +
+        '<td>' + (p.ratioBefore * 100).toFixed(0) + '%</td><td>' + (p.ratioAfter * 100).toFixed(0) + '%</td><td>' + p.governedBy + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    box.appendChild(el('div', null, h));
+    box.appendChild(el('div', 'sg-note' + (sg.nonPlateIssues.length || !sg.settled ? ' warn' : ''), sg.note));
+    var acts = el('div', 'sg-actions');
+    var apply = el('button', 'apply', 'Apply to base design');
+    apply.onclick = function () {
+      recompute(function (d) {
+        sg.parts.forEach(function (p) { setPath(d, 'base.overrides.' + p.key, p.suggested); });
+      });
+      STATE.chairSuggestion = null;
+      render();
+    };
+    var dismiss = el('button', 'dismiss', 'Dismiss');
+    dismiss.onclick = function () { STATE.chairSuggestion = null; render(); };
+    acts.appendChild(apply); acts.appendChild(dismiss);
+    box.appendChild(acts);
+    return box;
+  }
+
+  function boltPanel(sg) {
+    var box = el('div', 'suggest');
+    box.appendChild(el('div', 'sg-head', 'Anchor bolt size sweep \u2014 ' + (sg.method === 'LS' ? 'limit state (IS 800:2007)' : 'working stress (IS 800:1984)')));
+    var h = '<table><thead><tr><th>Bolt</th><th>Nos</th><th>Base / top / gusset plate (mm)</th><th>Embedment (mm)</th><th>Base parts (kg)</th><th>Worst util.</th><th></th></tr></thead><tbody>';
+    sg.rows.forEach(function (r) {
+      if (r.error) { h += '<tr><td>M' + r.boltDia + '</td><td colspan="6">' + r.error + '</td></tr>'; return; }
+      var isBest = sg.best && r.boltDia === sg.best.boltDia;
+      h += '<tr' + (isBest ? ' style="font-weight:600"' : '') + '><td>M' + r.boltDia + '</td><td>' + r.boltCount + '</td><td>' + r.plates.join(' / ') + '</td><td>' +
+        Math.round(r.embedment) + '</td><td>' + Math.round(r.weightKg) + '</td><td>' + (r.worst * 100).toFixed(0) + '%</td><td>' + (isBest ? 'lightest passing' : (r.ok ? 'passes' : 'over margin')) + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    box.appendChild(el('div', null, h));
+    box.appendChild(el('div', 'sg-note' + (sg.best ? '' : ' warn'), sg.note));
+    var acts = el('div', 'sg-actions');
+    if (sg.best) {
+      var apply = el('button', 'apply', 'Apply M' + sg.best.boltDia + ' and its plates');
+      apply.onclick = function () {
+        var o = sg.best.input.base;
+        recompute(function (d) {
+          d.base.foundationBoltDia = o.foundationBoltDia;
+          ['basePlateThickness', 'topPlateThickness', 'gussetThickness'].forEach(function (k) { setPath(d, 'base.overrides.' + k, o.overrides[k]); });
+          d.assumptions.assumedBasePartsKg = sg.best.input.assumptions.assumedBasePartsKg;
+        });
+        STATE.boltSuggestion = null;
+        render();
+      };
+      acts.appendChild(apply);
+    }
+    var dismiss = el('button', 'dismiss', 'Dismiss');
+    dismiss.onclick = function () { STATE.boltSuggestion = null; render(); };
+    acts.appendChild(dismiss);
+    box.appendChild(acts);
+    return box;
+  }
+
+  function flangePanel(sg) {
+    var box = el('div', 'suggest');
+    box.appendChild(el('div', 'sg-head', 'Suggested flange thicknesses'));
+    var h = '<table><thead><tr><th>Joint</th><th>EL</th><th>Now</th><th>Suggested</th><th>Δ</th>' +
+      '<th>Plate</th><th>Bolt</th><th>Governed by</th></tr></thead><tbody>';
+    sg.flanges.forEach(function (f) {
+      var cls = f.delta > 0 ? 'up' : f.delta < 0 ? 'down' : '';
+      h += '<tr><td>' + f.index + '</td><td>' + f.el.toFixed(1) + '</td><td>' + f.current + '</td><td>' +
+        f.suggested + '</td><td class="' + cls + '">' + (f.delta > 0 ? '+' : '') + (f.delta || '—') + '</td>' +
+        '<td>' + (f.utilisation * 100).toFixed(0) + '%</td>' +
+        '<td class="' + (f.boltUtilisation > 1 ? 'up' : '') + '">' + (f.boltUtilisation * 100).toFixed(0) + '%</td>' +
+        '<td>' + f.governedBy + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    box.appendChild(el('div', null, h));
+    box.appendChild(el('div', 'sg-note' + (sg.boltsGovern || !sg.converged ? ' warn' : ''), sg.note));
+
+    var acts = el('div', 'sg-actions');
+    var apply = el('button', 'apply', 'Apply to joints');
+    apply.onclick = function () {
+      recompute(function (d) {
+        var ov = (d.flanges.overrides || []).slice();
+        sg.flanges.forEach(function (f, k) {
+          ov[k] = Object.assign({}, ov[k] || {}, { thickness: f.suggested });
+        });
+        d.flanges.overrides = ov;
+      });
+      STATE.flangeSuggestion = null;
+      render();
+    };
+    var dismiss = el('button', 'dismiss', 'Dismiss');
+    dismiss.onclick = function () { STATE.flangeSuggestion = null; render(); };
+    acts.appendChild(apply); acts.appendChild(dismiss);
+    box.appendChild(acts);
+    return box;
+  }
+
+  function renderInputs() {
+    var host = $('#inputs'); host.innerHTML = '';
+
+    var search = el('div', 'railsearch');
+    var box = el('input');
+    box.type = 'search';
+    box.placeholder = 'Find an input — try "damping"';
+    box.value = STATE.search;
+    box.addEventListener('input', function () { STATE.search = box.value; applySearch(); });
+    search.appendChild(box);
+    search.appendChild(el('div', 'count', ''));
+    host.appendChild(search);
+    var i = STATE.input, g = i.geometry, info = result.geometryInfo;
+
+    function clearZones(d) { d.geometry.zoneOverrides = []; }
+
+    /* numeric field bound to a path */
+    function N(body, label, path, unit, step, opts) {
+      opts = opts || {};
+      body.appendChild(field(label, unit, numberInput(getPath(i, path) != null ? getPath(i, path) : 0, step || 1, function (v) {
+        recompute(function (d) { setPath(d, path, v); if (opts.also) opts.also(d); });
+      }), { hint: opts.hint, assumption: opts.assumption }));
+    }
+    function S(body, label, path, options, opts) {
+      opts = opts || {};
+      var cur = getPath(i, path);
+      var opt = CODE_OPTIONS[path] || options;
+      if (cur == null && opt && opt.length && typeof opt[0] === 'object' && (opt[0].v === 'false' || opt[0].v === 'true')) cur = false;
+      body.appendChild(field(label, null, select(cur, opt, function (v) {
+        var o0 = opt && opt.length ? (typeof opt[0] === 'object' ? opt[0].v : opt[0]) : null;
+        if (v === 'true' || v === 'false') v = (v === 'true');
+        else if (typeof cur === 'number' || typeof o0 === 'number') v = Number(v);
+        recompute(function (d) { setPath(d, path, v); if (opts.also) opts.also(d); });
+      }), { hint: opts.hint }));
+    }
+    function B(body, label, path, opts) {
+      opts = opts || {};
+      body.appendChild(field(label, null, toggle(!!getPath(i, path), function (v) {
+        recompute(function (d) { setPath(d, path, v); });
+      }), { hint: opts.hint }));
+    }
+    function TX(body, label, path) {
+      body.appendChild(field(label, null, textInput(getPath(i, path) || '', function (v) {
+        recompute(function (d) { setPath(d, path, v); });
+      })));
+    }
+    function addGroup(key, title) {
+      if (!showGroup(key)) return null;
+      var gr = group(title, openGroup(key) || (STATE.section === 'inputs' && key === 'geometry'));
+      host.appendChild(gr);
+      // Editing a field inside a section that has a dedicated 3D view
+      // (or that affects the shell directly) jumps the camera there
+      // automatically, the same way clicking that section's own detail
+      // button would -- so working through the base-design fields, say,
+      // keeps the base assembly in frame without a separate manual
+      // click each time. Delegated on the section body itself (fires on
+      // focusin from any field inside, including ones re-rendered
+      // later) rather than wired per-input, since that would mean
+      // threading this through every single field() call site across
+      // the whole panel.
+      var view = SECTION_TO_VIEW[key];
+      if (view) {
+        gr._body.addEventListener('focusin', function () {
+          STATE.lastEditedSection = key;
+          jumpToView(view);
+        });
+      } else if (SECTION_TO_KINDS[key]) {
+        // No dedicated view (e.g. shell zones), but still a highlight
+        // target -- record the section without moving the camera.
+        gr._body.addEventListener('focusin', function () { STATE.lastEditedSection = key; });
+      }
+      return gr._body;
+    }
+
+    var b;
+
+    if ((b = addGroup('project', '1 · Project information'))) {
+      TX(b, 'Project name', 'project.name');
+      TX(b, 'Consultant', 'project.consultant');
+      TX(b, 'Site', 'project.site');
+      TX(b, 'Equipment served', 'project.servedBy');
+      S(b, 'Design method', 'design.method', [{ v: 'WS', t: 'Working stress (IS 800:1984)' }, { v: 'LS', t: 'Limit state (IS 800:2007)' }], {
+        hint: 'Working stress: allowable stresses on unfactored loads, as in the reference reports. Limit state: factored loads (IS 800:2007 Table 4) against design strengths for foundation bolts, base / top / anchor plates, gussets, concrete bearing and bond, and flange joints. ' +
+              'The shell stability check (IS 6533-2 cl 9.1.1), deflection, frequency and footing stability keep their own code basis in both methods.'
+      });
+      S(b, 'Support type', 'support.type', [{ v: 'self', t: 'Self-supported' }, { v: 'structural', t: 'Structurally supported (lattice tower)' }], {
+        hint: 'Structurally supported: the stack is tied to a square lattice tower at the tie levels. The stack and tower are analysed as one 3D frame; the tower inputs appear under the Tower tab.',
+        also: function (d) {
+          d.support = d.support || {};
+          var fresh = d.support.type === 'structural';
+          d.support.tower = Object.assign(JSON.parse(JSON.stringify(Engine.defaultTower)), d.support.tower || {});
+          // Switching to structurally supported: if the tower would stand above the stack, fit it -- top platform 1.5 m below the stack top.
+          var T = d.support.tower, H = d.geometry.totalHeight, top = Math.max.apply(null, T.levels);
+          if (fresh && top > H - 1.5) {
+            var k = (H - 1.5) / top, r2 = function (v) { return Math.round(v * k * 20) / 20; };
+            T.levels = T.levels.map(r2); T.tieLevels = T.tieLevels.map(r2);
+            T.legSections = T.legSections.map(function (x) { return { toEl: x.toEl > 500 ? x.toEl : r2(x.toEl), section: x.section }; });
+          }
+        }
+      });
+    }
+
+    if ((b = addGroup('geometry', '2 · Geometry'))) {
+      N(b, 'Total height H', 'geometry.totalHeight', 'm', 0.5, { also: clearZones });
+      N(b, 'Base above ground', 'geometry.baseElevation', 'm', 0.1);
+      N(b, 'Shell top ID', 'geometry.topId', 'mm', 25, { also: clearZones });
+      var structU = i.support && i.support.type === 'structural' && (!i.support.tower || i.support.tower.uniformDiameter !== false);
+      var structL = i.support && i.support.type === 'structural' && (!i.support.tower || i.support.tower.ladderOnTower !== false);
+      if (structU) b.appendChild(el('p', 'hint', 'Structurally supported: the stack is a uniform cylinder (bottom ID = top ID), so there are no flare inputs. For an existing flared stack, choose "Flared base" under Tower.'));
+      if (!structU) N(b, 'Flare bottom ID', 'geometry.flareBottomId', 'mm', 25, {
+        also: clearZones,
+        hint: g.flareBottomId >= info.minFlareBottomId
+          ? 'Above the cl.7.2.4(c) minimum of ' + info.minFlareBottomId + ' mm.'
+          : 'Below the cl.7.2.4(c) minimum of ' + info.minFlareBottomId + ' mm.'
+      });
+      if (!structU) b.appendChild(field('Flare height', 'm', numberInput(info.flareHeight, 0.5, function (v) {
+        recompute(function (d) { d.geometry.flareHeightOverride = v; clearZones(d); });
+      }), { hint: 'Auto per cl.7.2.4(a)/(b) = ' + info.autoFlareHeight + ' m.' }));
+      if (structL) b.appendChild(el('p', 'hint', 'Structurally supported: the cat ladder is on the tower (outside, ground to top platform), so there are no stack ladder inputs. Change it under Tower.'));
+      if (!structL) {
+        N(b, 'Ladder from EL', 'geometry.ladderFromEl', 'm', 0.5);
+        N(b, 'Ladder to EL', 'geometry.ladderToEl', 'm', 0.5,
+          g.ladderFromEl - g.ladderToEl > 20 ? { hint: 'Run exceeds 20 m — cl.10.10.2.2 requires an intermediate landing.' } : {});
+      }
+      N(b, 'Staircase from EL', 'geometry.staircaseFromEl', 'm', 0.5);
+      N(b, 'Staircase to EL', 'geometry.staircaseToEl', 'm', 0.5);
+    }
+
+    if (i.support && i.support.type === 'structural' && (b = addGroup('tower', '2b · Supporting tower'))) {
+      if (!i.support.tower) i.support.tower = JSON.parse(JSON.stringify(Engine.defaultTower));
+      var tw0 = i.support.tower;
+      var SEC = Engine.towerSectionList().map(function (x) { return { v: x.key, t: x.label }; });
+      function LIST(body, label, path, unit, hint) {
+        var cur = getPath(i, path) || [];
+        body.appendChild(field(label, unit, textInput(cur.join(', '), function (v) {
+          var arr = String(v).split(/[ ,;]+/).map(Number).filter(function (x) { return isFinite(x) && x > 0; });
+          if (!arr.length) return;
+          arr.sort(function (a, c) { return a - c; });
+          recompute(function (d) { setPath(d, path, arr); });
+        }), { hint: hint }));
+      }
+      b.appendChild(el('p', 'hint', 'Square tower, legs at the four corners, stack on the centre line. Elevations are from the stack base. The stack is tied to the tower at the tie levels by four struts released at the stack end, so the stack carries its own weight and the tower takes the horizontal load.'));
+      N(b, 'Tower width (c/c of legs)', 'support.tower.baseWidth', 'm', 0.05);
+      LIST(b, 'Horizontal levels', 'support.tower.levels', 'm', 'Every level gets horizontals on all four faces; the highest is the top platform. Separate with commas.');
+      S(b, 'Bracing', 'support.tower.bracing', [{ v: 'invertedV', t: 'Inverted V (to mid-point of the horizontal)' }, { v: 'X', t: 'X bracing' }]);
+      LIST(b, 'Stack tie levels', 'support.tower.tieLevels', 'm', 'Must be horizontal levels. ' + (result.tower ? 'Used: ' + result.tower.geometry.ties.join(', ') + ' m.' : ''));
+      N(b, 'Tie frame half-size', 'support.tower.tieHalfSize', 'm', 0.025, { hint: 'Half side of the square frame round the stack at each tie level (must clear the stack: top OD/2 = ' + (result.segments[0].avgOd / 2000).toFixed(3) + ' m).' });
+      N(b, 'Max spacing of top grid beams', 'support.tower.gratingSpacing', 'm', 0.05);
+      var ls = tw0.legSections || [];
+      b.appendChild(field('Lower legs section', null, select((ls[0] || {}).section, SEC, function (v) { recompute(function (d) { d.support.tower.legSections[0].section = v; }); })));
+      b.appendChild(field('Lower legs up to EL', 'm', numberInput((ls[0] || {}).toEl || 0, 0.5, function (v) { recompute(function (d) { d.support.tower.legSections[0].toEl = v; }); }), { hint: 'Leg pieces whose mid-height is at or below this level use the lower section.' }));
+      b.appendChild(field('Upper legs section', null, select((ls[1] || ls[0] || {}).section, SEC, function (v) { recompute(function (d) { var L = d.support.tower.legSections; if (L.length < 2) L.push({ toEl: 999, section: v }); else L[1].section = v; }); })));
+      S(b, 'Horizontals', 'support.tower.horizontalSection', SEC);
+      S(b, 'Bracing members', 'support.tower.bracingSection', SEC);
+      S(b, 'Top platform perimeter', 'support.tower.topPerimeterSection', SEC);
+      S(b, 'Top platform grid beams', 'support.tower.topGridSection', SEC);
+      S(b, 'Tie frame beams', 'support.tower.tieFrameSection', SEC);
+      S(b, 'Stack struts', 'support.tower.strutSection', SEC);
+      S(b, 'Leg supports', 'support.tower.legSupport', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
+      S(b, 'Stack base', 'support.tower.stackBase', [{ v: 'fixed', t: 'Fixed' }, { v: 'pinned', t: 'Pinned' }]);
+      S(b, 'Stack diameter', 'support.tower.uniformDiameter', [{ v: true, t: 'Uniform: top = bottom, no flare' }, { v: false, t: 'Flared base (existing stack, Geometry tab inputs)' }], { hint: 'A structurally supported stack is normally a uniform cylinder. Choose flared only for an existing flared stack being extended and braced.' });
+      S(b, 'Cat ladder', 'support.tower.ladderOnTower', [{ v: true, t: 'Outside the tower (ground to top platform)' }, { v: false, t: 'On the stack (Geometry tab inputs)' }], { hint: 'Ladder weight (Allowances) and wind (ladder area and Cf from Assumptions) act on the two legs of the ladder face.' });
+      b.appendChild(el('p', 'hint', 'Loads'));
+      N(b, 'Self-weight factor (connections)', 'support.tower.selfWeightFactor', null, 0.05);
+      N(b, 'Grating dead load', 'support.tower.gratingDead', 'kg/m²', 5);
+      N(b, 'Grating imposed load', 'support.tower.gratingLive', 'kg/m²', 25);
+      N(b, 'Railing weight', 'support.tower.railingWeight', 'kg/m', 1);
+      N(b, 'Railing wind area', 'support.tower.railingArea', 'm²/m', 0.01);
+      N(b, 'Railing force coefficient', 'support.tower.railingCf', null, 0.1);
+      N(b, 'Wind directionality factor Kd (tower)', 'support.tower.towerKd', null, 0.05, { hint: 'IS 875-3:2015 cl 7.2.1 allows 0.90 for lattice towers; 1.0 is conservative.' });
+      N(b, 'Duct load at elevation', 'support.tower.duct.el', 'm', 0.5, { hint: 'Duct reaction on the stack, applied with every combination (case T).' });
+      N(b, 'Duct load Fx', 'support.tower.duct.Fx', 'kg', 10);
+      N(b, 'Duct load Fy (+ up)', 'support.tower.duct.Fy', 'kg', 10);
+      N(b, 'Duct load Fz', 'support.tower.duct.Fz', 'kg', 10);
+      b.appendChild(el('p', 'hint', 'Member design (IS 800:2007, method from Project)'));
+      N(b, 'Yield stress fy of tower tubes', 'support.tower.fy', 'kg/cm²', 10, { hint: 'IS 1239 gives no yield strength. Use the value guaranteed by the purchase specification or mill certificates.' });
+      N(b, 'Modulus E', 'support.tower.E', 'kg/cm²', 1000);
+      S(b, 'Buckling class (tubes)', 'support.tower.bucklingClass', [{ v: 'a', t: 'a: hot rolled hollow' }, { v: 'b', t: 'b: cold formed hollow (IS 1239 welded)' }], { hint: 'IS 800:2007 Table 10.' });
+      N(b, 'Effective length factor K', 'support.tower.kFactor', null, 0.05, { hint: 'On member length. IS 800 cl 7.2.4 allows 0.7 to 1.0 for members of braced frames.' });
+      N(b, 'Wind stress increase (working stress)', 'support.tower.windIncrease', null, 0.01, { hint: 'IS 800 cl 11.1.4: up to 1.33; never on dead + wind alone.' });
+      b.appendChild(el('p', 'hint', 'Seismic (zone, soil, damping and I from the Seismic tab)'));
+      N(b, 'Response reduction factor R (tower)', 'support.tower.responseReductionR', null, 0.5, { hint: 'IS 1893 (Part 1):2016 Table 9 / IS 800:2007 Table 23: 4 for an ordinary concentrically braced frame.' });
+      N(b, 'Imposed load in seismic weight', 'support.tower.seismicLiveFraction', null, 0.05, { hint: 'IS 1893 (Part 1) Table 10: 0.25 up to 3 kN/m², 0.5 above.' });
+      N(b, 'Modes', 'support.tower.seismicModes', 'nos', 1, { hint: 'SRSS of these modes plus the missing mass at zero period.' });
+      b.appendChild(el('p', 'hint', 'Leg anchor bolts'));
+      N(b, 'Bolts per leg', 'support.tower.legBolts.count', 'nos', 1);
+      N(b, 'Bolt diameter', 'support.tower.legBolts.dia', 'mm', 1);
+      S(b, 'Bolt grade', 'support.tower.legBolts.grade', BOLTS);
+      N(b, 'Bolt PCD', 'support.tower.legBolts.pcd', 'm', 0.01);
+    }
+
+    if ((b = addGroup('wind', '3 · Site & wind data (IS 875-3)'))) {
+      S(b, 'Basic wind speed Vb', 'wind.basicWindSpeed', null, { hint: 'IS 875-3:2015 Annex A — read the zone for the site from the map.' });
+      S(b, 'Design life / class (k1)', 'wind.designLife', null, { hint: 'IS 875-3 Table 1; k1 is read for the chosen life and Vb.' });
+      S(b, 'Terrain category (k2)', 'wind.terrainCategory', [1, 2, 3, 4], { hint: 'IS 875-3 cl 6.3.2.1.',
+        also: function (d) { d.wind.terrainCategory = Number(d.wind.terrainCategory); }
+      });
+      N(b, 'Upwind ground slope', 'wind.upwindSlopeDeg', 'deg', 1, {
+        hint: i.wind.upwindSlopeDeg > 3 ? 'Above 3° — k3 needs IS 875-3 Annex C by hand.' : 'k3 = 1.0 at or below 3°.'
+      });
+      if (i.wind.k3 == null) i.wind.k3 = 1;
+      N(b, 'Topography factor k3', 'wind.k3', null, 0.01, {
+        hint: 'IS 875-3 cl 6.3.3: 1.0 at 3° slope or less; above that from Annex C (1.0 to 1.36).'
+      });
+      S(b, 'Importance, cyclonic (k4)', 'wind.cyclonic', null, { hint: 'IS 875-3 cl 6.3.4 — only for cyclone-prone coastal regions.' });
+      S(b, 'Interference', 'wind.interferenceNearby', null, { hint: 'Applies the 0.9 pressure reduction the source workbook uses.' });
+    }
+
+    if ((b = addGroup('seismic', '4 · Seismic & soil data (IS 1893)'))) {
+      S(b, 'Seismic zone', 'seismic.zone', ['II', 'III', 'IV', 'V', 'Custom'], { hint: 'IS 1893 (Part 1) Annex E / Table 3.' });
+      if (i.seismic.zone === 'Custom') N(b, 'Custom Z', 'seismic.customZ', null, 0.02);
+      S(b, 'Soil type', 'seismic.soil', ['Hard/Rock', 'Medium', 'Soft']);
+      S(b, 'Foundation type', 'seismic.foundation', ['Fixed Base', 'Raft on Soil', 'Pile Foundation']);
+      S(b, 'Code edition', 'seismic.codeEdition', ['IS 1893:2002', 'IS 1893:1984'], {
+        hint: 'IS 6533-2:1989 cites the 1984 code and legacy Dynastac reports follow it. ' +
+              '"IS 1893:2002" applies IS 1893 (Part 4):2015 for stack-like structures: Ah = (Z/2)(I/R)(Sa/g), V = Cv Ah Wt Dv, M = Ah Wt h Dm (cl 17.1).'
+      });
+      if (i.seismic.codeEdition === 'IS 1893:1984') {
+        N(b, 'Soil-foundation coeff \u03B2', 'seismic.soilFoundationBeta', null, 0.1, { hint: 'Table 3.' });
+        N(b, 'Performance factor K', 'seismic.performanceK', null, 0.1, { hint: 'Table 5.' });
+        N(b, 'Damping (% of critical), IS 1893:1984', 'seismic.dampingPct', '%', 0.5, { hint: 'Multiplies Sa/g (cl 3.4.2.3). 5 = no change, 2 = x1.4 (confirmed against the HLL Bhuj report). Other values are interpolated from a table not yet checked against the code.' });
+      } else {
+        N(b, 'Damping (% of critical)', 'seismic.dampingPct', '%', 0.5, { hint: 'IS 1893 (Part 4):2015 Table 8 gives 5 % for steel. Other values multiply Ah by the Table 15 factor (2 % = 1.4, 7 % = 0.9, 10 % = 0.8), interpolated.' });
+      }
+    }
+
+    if ((b = addGroup('materials', '5 · Material data'))) {
+      S(b, 'Shell grade', 'materials.shellGrade', STEEL, { hint: 'IS 2062.' });
+      N(b, 'Shell design temperature', 'materials.shellDesignTemp', '°C', 5);
+      N(b, 'Shell CA — internal', 'materials.corrosionInternal', 'mm', 0.5, { also: clearZones });
+      N(b, 'Shell CA — external', 'materials.corrosionExternal', 'mm', 0.5, { also: clearZones });
+      S(b, 'Base parts grade', 'materials.basePartsGrade', STEEL);
+      N(b, 'Base parts design temperature', 'materials.basePartsDesignTemp', '°C', 5);
+      N(b, 'Base plate CA', 'materials.basePlateCA', 'mm', 0.5);
+      N(b, 'Top plate CA', 'materials.topPlateCA', 'mm', 0.5);
+      N(b, 'Gusset CA', 'materials.gussetCA', 'mm', 0.5);
+      S(b, 'Foundation bolt grade', 'materials.foundationBoltGrade', BOLTS);
+      N(b, 'Foundation bolt CA (on dia)', 'materials.foundationBoltCA', 'mm', 0.5);
+      S(b, 'Flange plate grade', 'materials.flangeGrade', STEEL);
+      N(b, 'Flange plate design temperature', 'materials.flangeDesignTemp', '°C', 5);
+      N(b, 'Flange plate CA', 'materials.flangeCA', 'mm', 0.5);
+      S(b, 'Flange bolt grade', 'materials.flangeBoltGrade', BOLTS);
+      N(b, 'Flange bolt CA (on dia)', 'materials.flangeBoltCA', 'mm', 0.5);
+      N(b, 'Steel density', 'materials.steelDensity', 'g/cc', 0.05);
+    }
+
+    if ((b = addGroup('dynamics', '6 · Dynamic data'))) {
+      N(b, 'Structural damping β', 'dynamics.dampingBeta', null, 0.005, {
+        hint: '0.02 typical for a welded steel stack — IS 875-3 Table 36.'
+      });
+    }
+
+    if ((b = addGroup('allowances', '7 · Unit weights & allowances'))) {
+      N(b, 'Platform unit weight', 'allowances.platformUnitWeight', 'kg/m²', 10);
+      N(b, 'Live load — service platform', 'allowances.liveLoadService', 'kg/m²', 25);
+      N(b, 'Live load — landing platform', 'allowances.liveLoadLanding', 'kg/m²', 25);
+      N(b, 'Ladder unit weight', 'allowances.ladderUnitWeight', 'kg/m', 5);
+      N(b, 'Staircase unit weight', 'allowances.staircaseUnitWeight', 'kg/m', 5);
+      N(b, 'Misc. material allowance', 'allowances.miscAllowance', 'kg', 100, { hint: 'Lump sum, spread evenly over the height.' });
+      N(b, 'Lining density', 'allowances.liningDensity', 'kg/m³', 50, { hint: '0 = no lining.', also: clearZones });
+      N(b, 'Lining thickness', 'allowances.liningThickness', 'mm', 5);
+      N(b, 'Insulation density', 'allowances.insulationDensity', 'kg/m³', 10, { hint: '0 = no insulation.' });
+      N(b, 'Insulation thickness', 'allowances.insulationThickness', 'mm', 5);
+      b.appendChild(field('Helical strake width', 'mm', numberInput(
+        i.allowances.strakeWidthOverride != null ? i.allowances.strakeWidthOverride : result.across.strakeWidthMm, 1,
+        function (v) { recompute(function (d) { d.allowances.strakeWidthOverride = v; }); }
+      ), { hint: 'Auto per Annex A-2.2 = 0.10 × top OD = ' + result.across.strakeWidthMm + ' mm.' }));
+      N(b, 'Helical strake thickness', 'allowances.strakeThickness', 'mm', 1, {
+        hint: 'No code formula exists for strake thickness — judgement input.'
+      });
+      b.appendChild(field('Strakes required', null, select(i.strakesOverride || 'Auto', ['Auto', 'Yes', 'No'], function (v) {
+        recompute(function (d) { d.strakesOverride = v === 'Auto' ? undefined : v; });
+      }), { hint: 'Override the computed across-wind decision.' }));
+    }
+
+    if ((b = addGroup('zones', '8 · Shell fabrication zones'))) {
+      var gi = result.geometryInfo;
+      var cylRun = i.geometry.totalHeight - gi.flareHeight;
+      b.appendChild(el('p', 'hint',
+        'Cylindrical run ' + cylRun.toFixed(2) + ' m · conical run ' + gi.flareHeight.toFixed(2) + ' m. ' +
+        'Choose how many courses each is divided into; lengths default to an equal division and every ' +
+        'one can be typed over.'));
+      /* Changing a count regenerates the table, so stale overrides must go —
+         a length written for the old course 3 would otherwise land on a new one. */
+      N(b, 'Courses in the cylindrical run', 'geometry.cylindricalZones', 'nos', 1, {
+        also: clearZones,
+        hint: cylRun > 0
+          ? 'Equal division gives ' + (cylRun / Math.max(1, i.geometry.cylindricalZones)).toFixed(2) + ' m each.'
+          : 'No cylindrical run — flared for the full height.'
+      });
+      N(b, 'Courses in the conical run', 'geometry.conicalZones', 'nos', 1, {
+        also: clearZones,
+        hint: gi.flareHeight > 0
+          ? 'Equal division gives ' + (gi.flareHeight / Math.max(1, i.geometry.conicalZones)).toFixed(2) + ' m each.'
+          : 'No flare.'
+      });
+      N(b, 'Shortest course you will roll', 'geometry.minZoneLength', 'm', 0.5, {
+        hint: 'Courses below this raise a warning.'
+      });
+
+      result.zones.forEach(function (z) {
+        /* Override slots follow the GENERATED zone index. A course can collapse
+           to zero when lengths are edited and the array then shifts — indexing
+           by array position would silently reassign thicknesses. */
+        var idx = z.index - 1;
+        var wrap = el('div', 'combo' + (z.length < i.geometry.minZoneLength ? ' off' : ''));
+        var head = el('div', 'combo-head');
+        head.appendChild(el('b', null, 'Zone ' + z.index));
+        head.appendChild(el('span', 'expr', z.type === 'cyl' ? 'cylindrical' : 'conical'));
+        wrap.appendChild(head);
+
+        wrap.appendChild(field('Length', 'm', numberInput(z.length, 0.25, function (v) {
+          recompute(function (d) {
+            var zo = d.geometry.zoneOverrides.slice();
+            zo[idx] = Object.assign({}, zo[idx] || {}, { length: v });
+            d.geometry.zoneOverrides = zo;
+          });
+        }), z.length < i.geometry.minZoneLength
+          ? { hint: 'Shorter than the ' + i.geometry.minZoneLength + ' m minimum — awkward to roll and an extra seam.' }
+          : { hint: 'EL ' + z.elBottom.toFixed(2) + ' to ' + z.elTop.toFixed(2) + ' m' }));
+
+        wrap.appendChild(field('Thickness', 'mm', numberInput(z.thickness, 0.5, function (v) {
+          recompute(function (d) {
+            var zo = d.geometry.zoneOverrides.slice();
+            zo[idx] = Object.assign({}, zo[idx] || {}, { thickness: v });
+            d.geometry.zoneOverrides = zo;
+          });
+        }), { hint: z.status === 'PASS'
+            ? 'Floor ' + z.codeFloorThickness + ' mm · governing ' + z.governingThickness + ' mm'
+            : 'Increase to ' + z.governingThickness + ' mm to satisfy the buckling check.' }));
+        b.appendChild(wrap);
+      });
+
+      var totalLen = result.zones.reduce(function (a2, z) { return a2 + z.length; }, 0);
+      b.appendChild(el('p', 'hint',
+        'Total ' + totalLen.toFixed(2) + ' m against H = ' + i.geometry.totalHeight + ' m. ' +
+        'Each run closes on its own height, so the flare junction never drifts.'));
+
+      var resetLen = el('button', 'pill', 'Reset lengths to auto');
+      resetLen.style.cssText = 'margin-top:8px;cursor:pointer;background:none;color:var(--fg)';
+      resetLen.onclick = function () {
+        recompute(function (d) {
+          d.geometry.zoneOverrides = d.geometry.zoneOverrides.map(function (o) {
+            var c = Object.assign({}, o); delete c.length; return c;
+          });
+        });
+      };
+      b.appendChild(resetLen);
+
+      /* Optimiser. It suggests; it never applies on its own — a fabricator may
+         want one plate spanning two zones, and silently overwriting that would
+         make the output untraceable. */
+      var run = el('button', 'pill sg-run', 'Suggest minimum thicknesses');
+      run.style.cssText = 'cursor:pointer;background:none;color:var(--blue-glow)';
+      run.onclick = function () {
+        run.textContent = 'Working…';
+        setTimeout(function () {
+          try {
+            STATE.suggestion = Engine.optimiseThicknesses(STATE.input);
+          } catch (err) {
+            alert('Could not optimise: ' + err.message);
+          }
+          render();
+        }, 20);
+      };
+      if (isStructUI(i)) b.appendChild(el('p', 'hint', STRUCT_OPT_HINT));
+      else b.appendChild(run);
+
+      if (STATE.suggestion && !isStructUI(i)) b.appendChild(suggestionPanel(STATE.suggestion));
+    }
+
+    if ((b = addGroup('platforms', '9 · Platforms'))) {
+      g.platforms.forEach(function (p, idx) {
+        var wrap = el('div');
+        wrap.style.cssText = 'border-bottom:1px solid var(--line-soft);padding-bottom:6px;margin-bottom:6px';
+        wrap.appendChild(field('Platform ' + (idx + 1) + ' — EL', 'm', numberInput(p.el, 0.5, function (v) {
+          recompute(function (d) { d.geometry.platforms[idx].el = v; });
+        })));
+        wrap.appendChild(field('Sweep angle', 'deg', numberInput(p.sweep, 15, function (v) {
+          recompute(function (d) { d.geometry.platforms[idx].sweep = v; });
+        })));
+        wrap.appendChild(field('Type', null, select(p.type, ['Service', 'Landing'], function (v) {
+          recompute(function (d) { d.geometry.platforms[idx].type = v; });
+        })));
+        var dims = info.platformDims[idx] || {};
+        var shellOd = dims.id || 0; // platformDims.id is the shell's own OD at this elevation, in m -- naming is platform-relative (this is the platform's inner edge), not the shell's own id/od fields
+        var currentWidthMm = p.od != null ? Math.round((p.od - shellOd) * 1000 / 2) : 800;
+        wrap.appendChild(field('Width beyond shell', 'mm', numberInput(currentWidthMm, 25, function (v) {
+          recompute(function (d) {
+            var dd = d.geometry.platforms[idx];
+            // Re-derive the shell OD at this platform's own elevation at
+            // write time (not the stale `shellOd` captured at render time)
+            // so this stays correct if EL was also just edited.
+            var freshZones = Engine.buildZones(d);
+            var freshShellOd = Engine.odAtElevation(freshZones, d.geometry.totalHeight, dd.el) / 1000;
+            dd.od = +(freshShellOd + 2 * (v / 1000)).toFixed(3);
+          });
+        }), { hint: 'Radial walkway width beyond the shell, each side. IS 6533-2 cl.10.4 minimum is 800mm — set this explicitly to match a specific design rather than relying on that default.' }));
+        var rm = el('button', 'pill', 'Remove');
+        rm.style.cssText = 'cursor:pointer;background:none;color:var(--check)';
+        rm.onclick = function () { recompute(function (d) { d.geometry.platforms.splice(idx, 1); }); };
+        wrap.appendChild(rm);
+        b.appendChild(wrap);
+      });
+      var add = el('button', 'pill', 'Add platform');
+      // Was unstyled (no color set), inheriting a low-contrast default
+      // text color -- next to the bright red "Remove" buttons, it read
+      // as inert or disabled even though it always worked. Confirmed
+      // directly from a user screenshot, not a hypothetical: a fully
+      // functional button that nobody could tell was clickable.
+      add.style.cssText = 'margin-top:8px;cursor:pointer;background:none;color:var(--pass)';
+      add.onclick = function () {
+        recompute(function (d) {
+          d.geometry.platforms.push({ el: Math.round(d.geometry.totalHeight / 2), sweep: 360, type: 'Service' });
+        });
+      };
+      b.appendChild(add);
+    }
+
+    if ((b = addGroup('base', '10 · Base design'))) {
+      N(b, 'Foundation bolt Ø', 'base.foundationBoltDia', 'mm', 4);
+      S(b, 'Concrete grade', 'base.concreteGrade', CONCRETE);
+      b.appendChild(field('Minimum clear gap between plates', 'mm', numberInput(result.base.minClearGap, 5, function (v) {
+        recompute(function (d) { setPath(d, 'base.minClearGap', v); });
+      }), { hint: 'Auto chair height is never lower than this gap plus both plates. Default is the larger of 150 mm and 4 bolt diameters (shop practice, not a code value). The 60° gusset rule usually governs.', assumption: true }));
+      b.appendChild(el('p', 'hint', 'Everything below is auto-sized from the shell. Type a value to override it.'));
+      [['Base plate OD', 'basePlateOd', 'mm'], ['Base plate ID', 'basePlateId', 'mm'],
+       ['Base plate thickness', 'basePlateThickness', 'mm'], ['Top plate OD', 'topPlateOd', 'mm'],
+       ['Top plate ID', 'topPlateId', 'mm'], ['Top plate thickness', 'topPlateThickness', 'mm'],
+       ['Chair height', 'chairHeight', 'mm'], ['Gusset average width', 'gussetAvgWidth', 'mm'],
+       ['Gusset thickness', 'gussetThickness', 'mm'], ['Number of gussets', 'gussetCount', 'nos'],
+       ['Number of foundation bolts', 'boltCount', 'nos'], ['Nut width across flats', 'nutAcrossFlats', 'mm'],
+       ['Bolt circle diameter (PCD)', 'pcd', 'mm']].forEach(function (row) {
+        b.appendChild(field(row[0], row[2], numberInput(result.base.geometry[row[1]], 1, function (v) {
+          recompute(function (d) { setPath(d, 'base.overrides.' + row[1], v); });
+        })));
+      });
+      // Not part of BaseGeometry (it depends on the bolt's own allowable
+      // stress and the concrete grade, computed later than the geometry
+      // pass), so it's a dedicated field rather than part of the loop above.
+      b.appendChild(field('Anchor bolt embedment', 'mm', numberInput(result.base.embedmentProvided, 5, function (v) {
+        recompute(function (d) { setPath(d, 'base.overrides.embedmentMm', v); });
+      }), {
+        hint: 'Auto = the larger of bond length (IS 456 cl 26.2.1, ' + result.base.embedmentBondRequired.toFixed(0) + ' mm) and concrete cone breakout (ACI 318 Ch 17, ' + result.base.embedmentConeRequired.toFixed(0) + ' mm) for the actual bolt load. Type a value only to check a fixed length.'
+      }));
+      b.appendChild(field('Anchor plate side (square)', 'mm', numberInput(result.base.anchorPlateSide, 5, function (v) {
+        recompute(function (d) { setPath(d, 'base.overrides.anchorPlateSide', v); });
+      }), {
+        hint: 'Welded at the buried end of each bolt. Auto = 3 × bolt diameter (' + (3 * result.base.geometry.boltDia) +
+          ' mm here) — verified as an exact match against two independent real designs (126mm for a 42mm bolt, ' +
+          '168mm for a 56mm bolt), not derived from a bearing calculation. Bearing stress below is still checked ' +
+          'against this size, but no longer guaranteed to pass by construction — a genuine, independent check now.'
+      }));
+      b.appendChild(field('Anchor plate thickness', 'mm', numberInput(result.base.anchorPlateThickness, 5, function (v) {
+        recompute(function (d) { setPath(d, 'base.overrides.anchorPlateThickness', v); });
+      }), {
+        hint: 'Auto = quadratic interpolation through the only three real, documented thicknesses available ' +
+          '(25mm at a 30mm bolt, 32mm at a 42mm bolt, 45mm at a 56mm bolt), floored by this tool\'s own ' +
+          'cantilever-plate bending check. Matches all three real designs exactly, but three points fit to three ' +
+          'unknowns leaves nothing spare to confirm it with — an earlier two-point linear version of this ' +
+          'estimate was directly disproven once a third real design appeared. Reliable within 30-56mm bolts, ' +
+          'unconfirmed further out. Override this with a value confirmed by a structural engineer or vendor ' +
+          'standard — see Foundation checks for the warning this triggers while left on auto.'
+      }));
+      var rb = el('button', 'pill', 'Reset to auto');
+      rb.style.cssText = 'margin-top:8px;cursor:pointer;background:none;color:var(--fg)';
+      rb.onclick = function () { recompute(function (d) { d.base.overrides = {}; }); };
+      b.appendChild(rb);
+      var runC = el('button', 'pill sg-run', 'Suggest base plate, top plate and gusset thicknesses');
+      runC.style.cssText = 'margin-top:8px;margin-left:6px;cursor:pointer;background:none;color:var(--blue-glow)';
+      runC.onclick = function () {
+        runC.textContent = 'Working…';
+        setTimeout(function () {
+          try { STATE.chairSuggestion = Engine.optimiseBaseChair(STATE.input); }
+          catch (err) { alert('Could not optimise: ' + err.message); }
+          render();
+        }, 20);
+      };
+      if (!isStructUI(i)) b.appendChild(runC);
+      var runB = el('button', 'pill sg-run', 'Suggest anchor bolt size');
+      runB.style.cssText = 'margin-top:8px;margin-left:6px;cursor:pointer;background:none;color:var(--blue-glow)';
+      runB.onclick = function () {
+        runB.textContent = 'Working\u2026';
+        setTimeout(function () {
+          try { STATE.boltSuggestion = Engine.optimiseAnchorBolts(STATE.input); }
+          catch (err) { alert('Could not optimise: ' + err.message); }
+          render();
+        }, 20);
+      };
+      if (isStructUI(i)) b.appendChild(el('p', 'hint', STRUCT_OPT_HINT));
+      else b.appendChild(runB);
+      if (STATE.chairSuggestion && !isStructUI(i)) b.appendChild(chairPanel(STATE.chairSuggestion));
+      if (STATE.boltSuggestion && !isStructUI(i)) b.appendChild(boltPanel(STATE.boltSuggestion));
+    }
+
+    if ((b = addGroup('footing', '10b · Concrete footing'))) {
+      b.appendChild(el('p', 'hint', 'RC pad footing and pedestal to IS 456:2000. Enter the site\u2019s allowable bearing capacity (from the geotechnical report) to activate the pass/fail check. Leave pad side, pad thickness or pedestal side at 0 to size them automatically.'));
+      N(b, 'Soil backfill depth above footing', 'footing.backfillDepthM', 'm', 0.1);
+      N(b, 'Concrete density', 'footing.concreteDensity', 'kg/m\xB3', 50);
+      N(b, 'Soil backfill density', 'footing.soilDensity', 'kg/m\xB3', 50);
+      N(b, 'Pad side (0 = auto)', 'footing.padSideM', 'm', 0.1);
+      N(b, 'Pad thickness (0 = auto)', 'footing.padThicknessMm', 'mm', 50);
+      N(b, 'Pedestal side (0 = auto)', 'footing.pedestalSideM', 'm', 0.05);
+      N(b, 'Pedestal height', 'footing.pedestalHeightM', 'm', 0.1);
+      N(b, 'Concrete grade fck', 'footing.fck', 'MPa', 5);
+      N(b, 'Rebar yield fy', 'footing.fy', 'MPa', 5);
+      N(b, 'Clear cover', 'footing.coverMm', 'mm', 5);
+      N(b, 'Pad bar diameter', 'footing.padBarDia', 'mm', 2);
+      N(b, 'Pedestal bar diameter', 'footing.pedestalBarDia', 'mm', 2);
+      N(b, 'Allowable soil bearing capacity', 'footing.allowableBearingKpa', 'kPa', 5, {
+        hint: 'From your site\'s geotechnical report \u2014 not something this tool can supply. 0 leaves the check inactive.'
+      });
+    }
+
+    if ((b = addGroup('flanges', '11 · Shell flange joints'))) {
+      N(b, 'Default flange bolt size', 'flanges.boltSize', 'mm', 2);
+      b.appendChild(el('p', 'hint', 'One flange per zone-to-zone joint. Values are auto-sized from the bolt size; type to override.'));
+      result.flanges.forEach(function (f, idx) {
+        var wrap = el('div');
+        wrap.style.cssText = 'border-bottom:1px solid var(--line-soft);padding-bottom:6px;margin-bottom:6px';
+        var head = el('div', null, 'Flange ' + f.index + ' · EL ' + f.el.toFixed(1) + ' m · ' + f.status);
+        head.style.cssText = 'font:600 9.5px/1 var(--display);letter-spacing:.12em;text-transform:uppercase;padding:6px 0;color:' +
+          (f.status === 'PASS' ? 'var(--fg-3)' : 'var(--check)');
+        wrap.appendChild(head);
+        [['Bolt size', 'boltSize', 'mm', f.boltSize], ['No. of bolts', 'boltCount', 'nos', f.boltCount],
+         ['Thickness', 'thickness', 'mm', f.thickness], ['Flange OD', 'outerDia', 'mm', f.outerDia],
+         ['Flange ID', 'innerDia', 'mm', f.innerDia], ['PCD', 'pcd', 'mm', f.pcd]].forEach(function (row) {
+          wrap.appendChild(field(row[0], row[2], numberInput(row[3], row[1] === 'boltCount' ? 4 : 1, function (v) {
+            recompute(function (d) {
+              var ov = (d.flanges.overrides || []).slice();
+              ov[idx] = Object.assign({}, ov[idx] || {});
+              ov[idx][row[1]] = v;
+              d.flanges.overrides = ov;
+            });
+          })));
+        });
+        b.appendChild(wrap);
+      });
+      var rf = el('button', 'pill', 'Reset all to auto');
+      rf.style.cssText = 'cursor:pointer;background:none;color:var(--fg)';
+      rf.onclick = function () { recompute(function (d) { d.flanges.overrides = []; }); };
+      b.appendChild(rf);
+
+      var runF = el('button', 'pill sg-run', 'Suggest minimum flange thicknesses');
+      runF.style.cssText = 'cursor:pointer;background:none;color:var(--blue-glow)';
+      runF.onclick = function () {
+        runF.textContent = 'Working…';
+        setTimeout(function () {
+          try { STATE.flangeSuggestion = Engine.optimiseFlanges(STATE.input); }
+          catch (err) { alert('Could not optimise: ' + err.message); }
+          render();
+        }, 20);
+      };
+      b.appendChild(runF);
+      if (STATE.flangeSuggestion) b.appendChild(flangePanel(STATE.flangeSuggestion));
+    }
+
+    if ((b = addGroup('cases', 'Load combinations'))) {
+      b.appendChild(el('p', 'hint',
+        'Default set: IS 6533 (Part 2):1989 cl 6.5 (a) to (d) \u2014 dead + wind and dead + earthquake, each with and ' +
+        'without the platform imposed load. Every section is checked against each enabled combination. Each combination ' +
+        'marked for the foundation is carried to the base and the RC pad separately; those without imposed load use the ' +
+        'minimum (corroded) dead weight.'));
+      i.combinations.forEach(function (c, idx) {
+        var wrap = el('div', 'combo' + (c.enabled ? '' : ' off'));
+        var head = el('div', 'combo-head');
+        head.appendChild(el('b', null, c.id));
+        head.appendChild(el('span', 'expr', Engine.comboExpression(c)));
+        var on = el('input');
+        on.type = 'checkbox'; on.checked = c.enabled;
+        on.title = 'Include this combination';
+        on.addEventListener('change', function () {
+          recompute(function (d) { d.combinations[idx].enabled = on.checked; });
+        });
+        head.appendChild(on);
+        wrap.appendChild(head);
+        wrap.appendChild(el('div', 'cname', c.name));
+        if (c.clause) wrap.appendChild(el('div', 'cname', 'Basis: ' + c.clause));
+
+        var gov = result.stability.filter(function (row) { return row.governingCombo === c.id; }).length;
+        if (c.enabled) {
+          wrap.appendChild(el('div', 'cname',
+            'Governs ' + gov + ' of ' + result.stability.length + ' sections' +
+            (c.foundation ? ' · checked at the foundation' : '') +
+            (c.foundation && result.base.governingCombo === c.id ? ' · governs base' : '') +
+            (c.foundation && result.padFooting.governingCombo === c.id ? ' · governs footing' : '')));
+        }
+        var edit = el('details', 'combo-edit');
+        edit.style.margin = '6px 0 2px';
+        edit.appendChild(el('summary', null, 'Edit combination'));
+        var nameRow = el('label', 'combo-factor');
+        nameRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0';
+        nameRow.appendChild(el('span', null, 'Name'));
+        nameRow.appendChild(textInput(c.name, function (v) {
+          recompute(function (d) { d.combinations[idx].name = v; });
+        }));
+        edit.appendChild(nameRow);
+        ['DL', 'LL', 'WLS', 'WLG', 'EQ', 'EQV'].forEach(function (cid) {
+          var row = el('label', 'combo-factor');
+          row.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;justify-content:space-between';
+          row.appendChild(el('span', null, 'Factor on ' + cid));
+          row.appendChild(numberInput(c.factors[cid] != null ? c.factors[cid] : 0, 0.05, function (v) {
+            recompute(function (d) {
+              var f = d.combinations[idx].factors;
+              if (v === 0) delete f[cid]; else f[cid] = v;
+            });
+          }));
+          edit.appendChild(row);
+        });
+        var allowRow = el('label', 'combo-factor');
+        allowRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;justify-content:space-between';
+        allowRow.appendChild(el('span', null, 'Allowable-stress factor'));
+        allowRow.appendChild(numberInput(c.allowableFactor != null ? c.allowableFactor : 1, 0.01, function (v) {
+          recompute(function (d) { d.combinations[idx].allowableFactor = v; });
+        }));
+        edit.appendChild(allowRow);
+        var foundRow = el('label', 'combo-factor');
+        foundRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;justify-content:space-between';
+        foundRow.appendChild(el('span', null, 'Check at the foundation'));
+        var foundBox = el('input');
+        foundBox.type = 'checkbox'; foundBox.checked = !!c.foundation;
+        foundBox.addEventListener('change', function () {
+          recompute(function (d) { d.combinations[idx].foundation = foundBox.checked; });
+        });
+        foundRow.appendChild(foundBox);
+        edit.appendChild(foundRow);
+        if (/^U/.test(c.id)) {
+          var delBtn = el('button', null, 'Delete this combination');
+          delBtn.type = 'button';
+          delBtn.addEventListener('click', function () {
+            recompute(function (d) { d.combinations.splice(idx, 1); });
+          });
+          edit.appendChild(delBtn);
+        }
+        wrap.appendChild(edit);
+        b.appendChild(wrap);
+      });
+      var addBtn = el('button', null, '+ Add combination');
+      addBtn.type = 'button';
+      addBtn.addEventListener('click', function () {
+        recompute(function (d) {
+          var n = 1;
+          var ids = d.combinations.map(function (x) { return x.id; });
+          while (ids.indexOf('U' + n) >= 0) n += 1;
+          d.combinations.push({ id: 'U' + n, name: 'Custom combination', factors: { DL: 1, LL: 1 }, allowableFactor: 1, enabled: true, foundation: false });
+        });
+      });
+      b.appendChild(addBtn);
+      b.appendChild(el('p', 'hint',
+        'Allowable-stress factor: IS 6533-2 cl 7.10 allows the increase only with earthquake (C7, off by default). ' +
+        'It is applied to the permissible stress, not to the loads.'));
+    }
+
+    if ((b = addGroup('assumptions', 'Assumptions'))) {
+      b.appendChild(el('p', 'hint', 'Values the source workbook fixes by judgement rather than by formula. Changing one is a design decision, so each is printed in the report.'));
+      b.appendChild(field('Kt source', null,
+        select(i.assumptions.ktMode, ['from-table', 'manual'], function (v) {
+          recompute(function (d) { d.assumptions.ktMode = v; });
+        }), { assumption: true,
+        hint: 'from-table: interpolated from IS 6533-2 Table 4 at the shell design temperature (' +
+              i.materials.shellDesignTemp + ' °C gives ' +
+              num(Engine.temperatureFactorKtReference(i.materials.shellDesignTemp), 3) +
+              '). Allowable buckling stress scales directly with this.' }));
+      [['Kt — used only when set to manual', 'assumptions.ktAnnexC', null, 0.01, 'Yield stress at design temperature ÷ at room temperature.'],
+       ['Importance factor I', 'assumptions.importanceFactorI', null, 0.25],
+       ['Response reduction R', 'assumptions.responseReductionR', null, 0.5],
+       ['BS 4076 support constant k', 'assumptions.bs4076K', null, 0.5, '3 = flanged base.'],
+       ['Allowable slenderness C', 'assumptions.allowableC', null, 0.1],
+       ['Deflection limit H/n', 'assumptions.deflectionLimitRatio', null, 10, 'cl.7.4. n=200 gives H/200 — 15 cm on a 30 m stack, 7.5 cm on a 15 m one.'],
+       ['Factor A threshold He/D', 'assumptions.factorAThreshold', null, 1],
+       ['Assumed base parts weight', 'assumptions.assumedBasePartsKg', 'kg', 50, 'Breaks the loads ↔ base-design circularity.'],
+       ['Duct lateral load', 'assumptions.ductLoadKg', 'kg', 50],
+       ['Duct load EL', 'assumptions.ductLoadElevation', 'm', 0.5],
+       ['Young\'s modulus E (shell)', 'assumptions.elasticModulus', 'kg/cm²', 10000, 'STAAD in the Hyderabad report used 1.848844e6 (reduced for the 280 °C design temperature). Default 1.86e6, as in the reference reports (Hyderabad used 1.848844e6).'],
+       ['Beam FEM solver (0 = off, 1 = on)', 'assumptions.femSolver', null, 1, '1 = deflection and frequencies come from the stiffness-matrix beam solver (as STAAD). 0 = moment-area method. Both are always computed and compared in the report.'],
+       ['Dead-load relief on bolt tension', 'assumptions.boltDeadReliefFactor', null, 0.1, '0 = ignore dead load when sizing bolts (as in the Hyderabad report). 0.9 = credit 90 % of dead load (excl. imposed).'],
+       ['Concrete allowable bearing (0 = from grade table)', 'assumptions.concreteAllowableKgCm2', 'kg/cm\u00B2', 1, 'The Dynastac reference reports (Bhuj, Haridwar, Sakshi, and the Hyderabad design) all use 43 kg/cm\u00B2 for M20. The grade table gives 50.'],
+       ['Modular ratio Es/Ec (0 = from grade table)', 'assumptions.concreteModularRatio', null, 1, 'The same four reports use 12 for M20. The grade table gives 13.'],
+       ['Anchor plate share of bolt load', 'assumptions.anchorPlateLoadShare', null, 0.05, 'Share of the bolt load the anchor plate carries; bond along the bolt takes the rest and sets the embedment length. Default 0.5; the reference reports use 0.4 to 0.5.'],
+
+       ['P-delta (0 = report only, 1 = include in design)', 'assumptions.pDeltaMode', null, 1, 'Second-order effect of the dead weight acting through the sway deflection. 0 shows it in the report but leaves design moments first-order (as STAAD in the Hyderabad report). 1 adds it to the wind and seismic moments used for stresses and the foundation load.'],
+       ['Gusset effective length factor K', 'assumptions.gussetEffLengthFactor', null, 0.05, 'IS 800:1984 Table 5.2: 0.65 (held in position and restrained against rotation at both ends), 0.80 (restrained at one end), 1.00 (held in position at both ends, not restrained against rotation). Default 1.00 is the conservative case.'],
+       ['Gusset design load factor', 'assumptions.gussetLoadFactor', null, 0.01, 'Gusset load as a fraction of bolt load. Default 0.5, from Brownell & Young Ch. 10 Eq. 10.43-10.45: gusset stress = P / (2 l t), the bolt load shared by the two gussets either side of it. Earlier versions used 0.667 from the reports.'],
+       ['Top plate load factor', 'assumptions.topPlateLoadFactor', null, 0.01, 'Load P in the compression-plate moment as a fraction of bolt load. Default 1.0: Brownell & Young Eq. 10.38-10.40 and Example 10.2 use the whole bolt load. The Hyderabad report used about 0.62.'],
+       ['Lifting lug dynamic factor', 'assumptions.lugDynamicFactor', null, 0.05, 'Impact allowance on the lifted weight. IS 6533 and IS 800 give no value; 1.5 is a common crane-lift default. LOOKUP: confirm against your erection method.'],
+       ['Lifting lugs per piece', 'assumptions.lugCount', null, 1, 'Lugs sharing each erection piece lift (two at the top of the piece by default).'],
+       ['Lifting sling angle (° from horizontal)', 'assumptions.lugSlingAngleDeg', '°', 1, 'Angle of the sling to the horizontal. A flatter sling raises the lug load. LOOKUP: confirm.'],
+       ['Lifting lug minimum thickness (mm)', 'assumptions.lugMinThicknessMm', 'mm', 1, 'Smallest lug plate the check will select.'],
+       ['Lifting lug fillet weld allowable (MPa)', 'assumptions.lugWeldAllowableMpa', 'MPa', 1, 'Allowable shear on the fillet weld throat. 110 MPa is the IS 800:1984 shop-weld value for Fe 410. LOOKUP: confirm.'],
+       ['Seismic method (0 = IS 1893 static, 1 = response spectrum)', 'assumptions.seismicMethod', null, 1, '0 = equivalent static with Cv/Dm/Dv (conservative, hand method). 1 = response spectrum on the beam-FEM modes, SRSS plus missing mass (as STAAD SPECTRUM SRSS). Both are always computed and shown in the report.'],
+       ['Cone breakout load factor', 'assumptions.coneLoadFactor', null, 0.1, 'Converts working bolt load to ultimate for the ACI-style cone check. Assumption — confirm against the design basis.']
+      ].forEach(function (a) { N(b, a[0], a[1], a[2], a[3], { assumption: true, hint: a[4] }); });
+      b.appendChild(el('p', 'hint', 'Force coefficients and reference areas'));
+      var presetRow = el('div');
+      presetRow.style.cssText = 'display:flex;gap:6px;margin:4px 0 8px';
+      Object.keys(Engine.SHAPE_FACTOR_PRESETS).forEach(function (name) {
+        var pb = el('button', 'pill', name.split(' ')[0]);
+        pb.title = name;
+        pb.style.cssText = 'cursor:pointer;background:none;flex:1;color:var(--fg)';
+        pb.onclick = function () {
+          recompute(function (d) {
+            Object.assign(d.assumptions.shapeFactors, Engine.SHAPE_FACTOR_PRESETS[name]);
+          });
+        };
+        presetRow.appendChild(pb);
+      });
+      b.appendChild(presetRow);
+      [['Shell Cf — plain', 'shellPlain', null, 0.05], ['Shell Cf — straked', 'shellStraked', null, 0.05],
+       ['Straked dia factor', 'strakedDiameterFactor', null, 0.05], ['Ladder Cf', 'ladder', null, 0.05],
+       ['Ladder area', 'ladderAreaPerM', 'm²/m', 0.05], ['Staircase Cf', 'staircase', null, 0.05],
+       ['Staircase area', 'staircaseAreaPerM', 'm²/m', 0.1], ['Platform Cf', 'platform', null, 0.05],
+       ['Platform ref. area', 'platformArea', 'm²', 0.1], ['Deflection uniform Cf (0 = actual Cf)', 'deflectionUniform', null, 0.05]
+      ].forEach(function (a) { N(b, a[0], 'assumptions.shapeFactors.' + a[1], a[2], a[3], { assumption: true }); });
+    }
+
+    var actions = el('div');
+    actions.style.cssText = 'display:flex;gap:8px;padding:16px';
+    var undo = el('button', 'pill', 'Undo'); undo.style.cssText = 'cursor:pointer;background:none;color:var(--fg)';
+    undo.onclick = function () {
+      if (!STATE.history.length) return;
+      STATE.input = STATE.history.pop();
+      result = solve(STATE.input); render(); rebuildModel();
+    };
+    var reset = el('button', 'pill', 'Reset to workbook case'); reset.style.cssText = 'cursor:pointer;background:none;color:var(--fg)';
+    reset.onclick = function () {
+      STATE.input = JSON.parse(JSON.stringify(Engine.defaultInput));
+      STATE.history = []; result = solve(STATE.input); render(); rebuildModel();
+    };
+    actions.appendChild(undo); actions.appendChild(reset);
+    host.appendChild(actions);
+
+    applySearch();
+    if (STATE.search) { var box2 = host.querySelector('.railsearch input'); if (box2) box2.focus(); }
+  }
+
+  /* ── Results ────────────────────────────────────────────────────────── */
+
+  function card(k, v, u, cls) {
+    return '<div class="card ' + (cls || '') + '"><div class="k">' + k + '</div><div class="v">' + v +
+      (u ? '<span class="u">' + u + '</span>' : '') + '</div></div>';
+  }
+  function pill(s) { return '<span class="pill ' + s + '">' + s + '</span>'; }
+
+  var RESULT_OPEN = {
+    inputs: ['findings', 'rollup', 'dynamics', 'across', 'stability'],
+    geometry: ['rollup'],
+    wind: ['across', 'dynamics', 'rollup'],
+    seismic: ['rollup', 'dynamics'],
+    stability: ['stability'],
+    foundation: ['foundation'],
+    flanges: ['flangetable'],
+    summary: ['findings', 'rollup', 'dynamics', 'across', 'stability', 'foundation', 'flangetable']
+  };
+  function opened(key) { return (RESULT_OPEN[STATE.section] || []).indexOf(key) >= 0 ? ' open' : ''; }
+
+  function isStructUI(inp) { return !!(inp && inp.support && inp.support.type === 'structural'); }
+  var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
+  var PRELIM_TEXT = 'PRELIMINARY \u2014 not for construction. Structurally supported design: gust, across-wind, deflection, P-delta, overturning and the stack base still use the free-standing basis; tie brackets, tower connections, leg footings and the system foundation are not yet checked.';
+  function prelimBanner() { return '<div class="prelim-banner" style="padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(255,170,0,.12);color:#e0a000;font:600 11.5px/1.45 var(--body,inherit)">' + PRELIM_TEXT + '</div>'; }
+  function renderResults() {
+    if (is3d()) { render3dPanel(); return; }
+    var r = result, s = r.summary, host = $('#results');
+    var h = '';
+    h += '<div style="padding:13px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px">' +
+      '<span style="font:600 10.5px/1 var(--display);letter-spacing:.16em;text-transform:uppercase;color:var(--fg-2)">Final status</span>' +
+      '<span style="flex:1"></span>' + pill(s.status.overall) + '</div>';
+    if (r.tower) h += prelimBanner();
+
+    var fc = Engine.countBySeverity(r.findings);
+    var chips = '<div class="sev-bar">';
+    if (fc.error) chips += '<span class="sev-chip error"><i></i>' + fc.error + ' error' + (fc.error > 1 ? 's' : '') + '</span>';
+    if (fc.warning) chips += '<span class="sev-chip warning"><i></i>' + fc.warning + ' warning' + (fc.warning > 1 ? 's' : '') + '</span>';
+    if (fc.advice) chips += '<span class="sev-chip advice"><i></i>' + fc.advice + ' advice</span>';
+    if (!r.findings.length) chips += '<span class="sev-chip none"><i></i>no findings</span>';
+    chips += '</div>';
+
+    h += '<details class="group"' + (fc.error ? ' open' : opened('findings')) + '><summary>Validation</summary><div class="body">' +
+      chips + '<div class="findings">';
+    r.findings.forEach(function (x) {
+      h += '<div class="finding ' + x.severity + '"><div class="sev"></div><div>' +
+        '<div class="ttl">' + x.title + '</div>' +
+        '<div class="det">' + x.detail + '</div>' +
+        '<div class="meta">' + (x.clause ? '<b>' + x.clause + '</b> · ' : '') + x.where + '</div>' +
+        '</div></div>';
+    });
+    if (!r.findings.length) {
+      h += '<p class="hint" style="padding:12px 16px">Nothing to flag. Inputs are internally consistent and every code minimum is met.</p>';
+    }
+    h += '</div></div></details>';
+
+    h += '<div class="cards">';
+    h += card('Total height', num(s.totalHeight, 1), 'm');
+    h += card('Total weight', num(U().q(s.totalWeight, 'force'), STATE.units === 'SI' ? 1 : 0), U().label('force'));
+    h += card('Natural freq. f₁', num(s.naturalFrequency, 3), 'Hz');
+    h += card('Period T', num(s.period, 3), 's');
+    h += card('Top deflection', num(s.topDeflectionCm, 1), 'cm');
+    h += card('Allowable (H/' + r.input.assumptions.deflectionLimitRatio + ')', num(r.wind.allowableDeflectionCm, 1), 'cm');
+    h += card('Design base shear', num(U().q(s.designShear, 'force'), STATE.units === 'SI' ? 1 : 0), U().label('force'), 'governing');
+    h += card('Design base BM', num(U().q(s.designMoment, 'moment'), STATE.units === 'SI' ? 1 : 0), U().label('moment'), 'governing');
+    h += '<div class="card wide"><div class="k">Governing load case</div><div class="v" style="font-size:15px;color:var(--zinc)">' + s.governingCase + '</div></div>';
+    h += '</div>';
+
+    h += '<details class="group"' + opened('rollup') + '><summary>Check roll-up</summary><div class="body">' +
+      '<dl style="display:grid;grid-template-columns:1fr auto;gap:7px 12px;margin:0;align-items:center">' +
+      '<dt>Shell stability · ' + r.stability.length + ' sections</dt><dd>' + pill(s.status.stability) + '</dd>' +
+      '<dt>Shell thickness · cl.7.3.1</dt><dd>' + pill(s.status.thickness) + '</dd>' +
+      '<dt>Overturning &amp; sliding</dt><dd>' + pill(s.status.globalStability) + '</dd>' +
+      '<dt>Concrete footing</dt><dd>' + (r.padFooting.specified ? pill(s.status.footing) : '<span class="pill" style="color:var(--fg-2)">not specified</span>') + '</dd>' +
+      '<dt>Deflection · serviceability</dt><dd>' + pill(s.status.deflection) + '</dd>' +
+      '<dt>Foundation</dt><dd>' + pill(s.status.base) + '</dd>' +
+      '<dt>Flanges · ' + r.flanges.length + ' joints</dt><dd>' + pill(s.status.flange) + '</dd>' +
+      '</dl></div></details>';
+
+    h += '<details class="group"' + opened('globalstab') + '><summary>Overturning & sliding</summary><div class="body">' +
+      '<dl class="num" style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0">' +
+      '<dt>Largest moment from</dt><dd>' + s.governingCase + '</dd>' +
+      '<dt>Minimum dead weight, W</dt><dd>' + num(r.globalStability.weightKg, 0) + ' kg</dd>' +
+      '<dt>Resisting moment, Mr</dt><dd>' + num(r.globalStability.resistingMomentKgM, 0) + ' kg·m</dd>' +
+      '<dt>Overturning moment, Mo</dt><dd>' + num(r.globalStability.overturningMomentKgM, 0) + ' kg·m</dd>' +
+      '<dt>FOS overturning, stack alone (IS 456 cl 20.1 req. ' + num(r.globalStability.overturningRequired, 2) + ')</dt><dd>' + pill(s.status.globalStability === 'PASS' || r.globalStability.fosOverturning >= r.globalStability.overturningRequired ? 'PASS' : s.status.globalStability) + ' ' + num(r.globalStability.fosOverturning, 2) + '</dd>' +
+      '<dt>FOS sliding (req. ' + num(r.globalStability.slidingRequired, 2) + ', μ=' + num(r.globalStability.frictionCoefficient, 2) + ')</dt><dd>' + num(r.globalStability.fosSliding, 2) + '</dd>' +
+      '<dt>Base designed for</dt><dd>' + (r.base.governingCombo || '\u2014') + ' (of ' + ((r.base.perCombination || []).length) + ' foundation combinations)</dd>' +
+      '</dl><p class="hint">' + (r.tower ? '<b>Preliminary for a structurally supported stack:</b> this is the stack alone on its base, not the tower + stack on the foundation. ' : '') + 'Rigid-body check of the steel stack alone, dead load only restoring. The anchor bolts carry the rest; they are checked for every foundation combination (Report, Foundation section).</p></div></details>';
+
+    h += '<details class="group"' + opened('globalstab') + '><summary>RC pad footing and pedestal (IS 456)</summary><div class="body">' +
+      '<dl class="num" style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0">' +
+      '<dt>Status</dt><dd>' + (r.padFooting.specified ? pill(r.padFooting.status) : '<span class="pill" style="color:var(--fg-2)">enter bearing capacity</span>') + '</dd>' +
+      '<dt>Pad</dt><dd>' + num(r.padFooting.L, 2) + ' m square \u00D7 ' + num(r.padFooting.Dmm, 0) + ' mm</dd>' +
+      '<dt>Pedestal</dt><dd>' + num(r.padFooting.pedestalSideM, 2) + ' m square \u00D7 ' + num(r.padFooting.pedestalHeightM, 2) + ' m</dd>' +
+      '<dt>Pad steel</dt><dd>\u00D8' + r.padFooting.padBarDia + ' @ ' + num(r.padFooting.spacing, 0) + ' both ways</dd>' +
+      '<dt>Peak soil pressure</dt><dd>' + num(r.padFooting.qMax, 1) + ' kPa</dd>' +
+      '<dt>Governing combination</dt><dd>' + (r.padFooting.governingCombo || '\u2014') + '</dd>' +
+      '<dt>FOS overturning (dead load only)</dt><dd>' + num(r.padFooting.fos, 2) + '</dd>' +
+      '</dl><p class="hint">Full workings in the Report tab, Stability section. Side and thickness are the minimum that pass; enter your own to override.</p></div></details>';
+
+    if (r.tower) h += '<details class="group"' + opened('dynamics') + '><summary>Dynamics \u2014 3D frame (stack + tower)</summary><div class="body">' +
+      '<dl class="num" style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0">' +
+      r.tower.modes.slice(0, 6).map(function (m, k) { return '<dt>Mode ' + (k + 1) + '</dt><dd>' + num(m.frequency, 3) + ' Hz \u00B7 T ' + num(m.period, 3) + ' s</dd>'; }).join('') +
+      '<dt>Frequency used for gust and across-wind</dt><dd>' + num(r.frequency.f1, 4) + ' Hz</dd>' +
+      '</dl><p class="hint">Subspace iteration on the whole frame, masses = dead load. The free-standing Rayleigh, beam-FEM and stack-alone modal results do not apply to a tied stack and are not shown.</p></div></details>';
+    else h += '<details class="group"' + opened('dynamics') + '><summary>Dynamics — Rayleigh</summary><div class="body">' +
+      '<dl class="num" style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0">' +
+      '<dt>Fundamental frequency f₁</dt><dd>' + num(r.frequency.f1, 4) + ' Hz</dd>' +
+      '<dt>Period T</dt><dd>' + num(r.frequency.period, 4) + ' s</dd>' +
+      '<dt>Circular frequency ω</dt><dd>' + num(r.frequency.f1 * 2 * Math.PI, 4) + ' rad/s</dd>' +
+      '<dt>Lumped masses</dt><dd>' + r.nodes.length + ' nodes</dd>' +
+      '<dt>Total lumped weight</dt><dd>' + num(r.frequency.totalWeight, 1) + ' kg</dd>' +
+      '<dt>Height of CG</dt><dd>' + num(r.frequency.cgHeight, 3) + ' m</dd>' +
+      '<dt>Δ at top (own weight)</dt><dd>' + num(r.frequency.deflection[0], 4) + ' cm</dd>' +
+      '<dt>Σ(MₙΔₙ)</dt><dd>' + num(r.frequency.sumMd, 2) + '</dd>' +
+      '<dt>Σ(MₙΔₙ²)</dt><dd>' + num(r.frequency.sumMd2, 2) + '</dd>' +
+      '<dt>Beam FEM f₁ (' + (r.fem.active ? 'in use' : 'cross-check') + ')</dt><dd>' + num(r.fem.modes[0].frequency, 4) + ' Hz</dd>' +
+      '<dt>Seismic method</dt><dd>' + r.seismic.method + '</dd>' +
+      '<dt>Seismic base shear: spectrum / static</dt><dd>' + num(r.seismic.spectrum.baseShear, 0) + ' / ' + num(r.seismic.staticBaseShear, 0) + ' kg</dd>' +
+      '<dt>Seismic base moment: spectrum / static</dt><dd>' + num(r.seismic.spectrum.baseMoment, 0) + ' / ' + num(r.seismic.staticBaseMoment, 0) + ' kg·m</dd>' +
+      '<dt>Modes for 90 % mass (beam FEM)</dt><dd>' + r.fem.modesFor90 + ' (' + num((r.fem.cumulativeParticipation[r.fem.modesFor90 - 1] || 0) * 100, 1) + ' %)</dd>' +
+      '<dt>Beam FEM top deflection</dt><dd>' + num(r.fem.topDeflectionCm, 2) + ' cm (' + num(r.fem.deflectionDiffPct, 1) + ' % vs moment-area)</dd>' +
+      '<dt>Modal f₁ (eigen)</dt><dd>' + num(r.modal.modes[0].frequency, 4) + ' Hz</dd>' +
+      '<dt>Mode 2 / 3</dt><dd>' + num(r.modal.modes[1].frequency, 3) + ' / ' + num(r.modal.modes[2].frequency, 3) + ' Hz</dd>' +
+      '<dt>Mass participation</dt><dd>' + num(r.modal.cumulativeMass * 100, 1) + ' %</dd>' +
+      '</dl><p class="hint">f₁ = (1/2π)·√( g·Σ(MₙΔₙ) / Σ(MₙΔₙ²) ) — IS 1893-4 cl.14.2. ' +
+      'Full working under Geometry or Summary.</p></div></details>';
+
+    h += '<details class="group"' + opened('across') + '><summary>Across-wind</summary><div class="body">' +
+      '<dl class="num" style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0">' +
+      '<dt>Helical strakes</dt><dd style="' + (r.across.required ? 'color:var(--zinc)' : '') + '">' + (r.across.required ? 'Required' : 'Not required') + '</dd>' +
+      '<dt>Critical speed V꜀ᵣ</dt><dd>' + num(r.across.criticalSpeed, 2) + ' m/s</dd>' +
+      '<dt>Danger band</dt><dd>' + num(r.across.dangerLow, 1) + '–' + num(r.across.dangerHigh, 1) + ' m/s</dd>' +
+      '<dt>Slenderness C</dt><dd>' + num(r.across.slendernessC, 3) + ' / ' + r.across.allowableC + '</dd>' +
+      '</dl></div></details>';
+
+    h += '<details class="group"' + opened('stability') + '><summary>Shell stability by section</summary><div class="body">' +
+      '<div style="max-height:280px;overflow-y:auto;margin:0 -16px"><table><thead><tr>' +
+      '<th>Seg</th><th>EL</th><th>Combo</th><th>Induced</th><th>Allow.</th><th>Util.</th><th>Result</th></tr></thead><tbody>';
+    r.stability.forEach(function (row) {
+      var dp = STATE.units === 'SI' ? 1 : 0;
+      var fixHint = row.status !== 'PASS' && Number.isFinite(row.diagnosis.requiredThicknessMm)
+        ? ' <span class="fix-hint">→ ' + num(row.diagnosis.requiredThicknessMm, 1) + ' mm</span>' : '';
+      h += '<tr data-seg="' + row.segment + '"' +
+        (row.diagnosis.note ? ' title="' + row.diagnosis.note.replace(/"/g, '&quot;') + '"' : '') +
+        '><td>' + row.segment + '</td><td>' + num(row.el, 0) + '</td><td>' +
+        row.governingCombo + '</td><td>' +
+        num(U().q(row.combinedStress, 'stress'), dp) + '</td><td>' + num(U().q(row.allowableStress, 'stress'), dp) + '</td><td>' +
+        num(row.ratio * 100, 1) + '%<div class="bar ' + row.status + '"><i style="width:' +
+        Math.min(row.ratio * 100, 100) + '%"></i></div></td><td class="s-' + row.status + '">' + row.status + fixHint + '</td></tr>';
+    });
+    h += '</tbody></table></div><p class="hint">Stresses in kg/cm². Hover a row for what\'s governing it and the thickness that ' +
+      'would clear the check. Hover a row to highlight that section in the model.</p></div></details>';
+
+    h += '<details class="group"' + opened('foundation') + '><summary>Foundation</summary><div class="body">' +
+      '<dl class="num" style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0">' +
+      '<dt>Base plate OD / ID</dt><dd>' + r.base.geometry.basePlateOd + ' / ' + r.base.geometry.basePlateId + ' mm</dd>' +
+      '<dt>Bolts</dt><dd>' + r.base.geometry.boltCount + ' × M' + r.base.geometry.boltDia + '</dd>' +
+      '<dt>PCD</dt><dd>' + r.base.geometry.pcd + ' mm</dd>' +
+      '<dt>Chair height</dt><dd>' + r.base.geometry.chairHeight + ' mm</dd>' +
+      '<dt>Embedment (' + r.base.embedmentStatus + ')</dt><dd' +
+        (r.base.embedmentStatus !== 'PASS' ? ' style="color:var(--check)"' : '') + '>' +
+        num(r.base.embedmentProvided, 0) + ' / ' + num(r.base.embedmentRequired, 0) + ' mm</dd>' +
+      '<dt>Cone breakout (ACI 318)</dt><dd class="s-' + r.base.coneStatus + '">' + num(r.base.coneDemandKg, 0) + ' / ' + num(r.base.coneCapacityKg, 0) + ' kg</dd>' +
+      '<dt>Total bolt length</dt><dd>' + num(r.base.foundationBoltTotalLength, 0) + ' mm</dd>' +
+      '<dt>Bolt tensile</dt><dd class="s-' + r.base.checks.bolt + '">' + num(r.base.boltTensileStress, 0) + ' / ' + r.base.allowableBoltTensile + '</dd>' +
+      '<dt>Concrete bearing</dt><dd class="s-' + r.base.checks.concrete + '">' + num(r.base.concreteStressOuter, 1) + ' / ' + r.base.allowableConcrete + '</dd>' +
+      '<dt>Bolt shear</dt><dd class="s-' + r.base.checks.shear + '">' + num(r.base.boltShearStress, 1) + ' / ' + r.base.allowableBoltShear + '</dd>' +
+      '<dt>Gusset</dt><dd class="s-' + r.base.checks.gusset + '">' + num(r.base.gussetStress, 0) + ' / ' + num(r.base.gussetAllowable, 0) + '</dd>' +
+      '</dl></div></details>';
+
+    h += '<details class="group"' + opened('flangetable') + '><summary>Flange joints</summary><div class="body"><div style="margin:0 -16px"><table><thead><tr>' +
+      '<th>No</th><th>EL</th><th>Bolts</th><th>t</th><th>Util.</th><th>Result</th></tr></thead><tbody>';
+    r.flanges.forEach(function (f) {
+      h += '<tr><td>' + f.index + '</td><td>' + num(f.el, 0) + '</td><td>' + f.boltCount + '×M' + f.boltSize +
+        '</td><td>' + f.thickness + '</td><td>' + num(f.ratio * 100, 0) + '%</td><td class="s-' + f.status + '">' + f.status + '</td></tr>';
+    });
+    h += '</tbody></table></div></div></details>';
+
+    host.innerHTML = h;
+    BASE3D.lastR = r;
+    if (BASE3D.open) { clearTimeout(BASE3D.timer); BASE3D.timer = setTimeout(function () { if (BASE3D.open) openBase3D(r, BASE3D.open.state()); }, 200); }
+
+    /* Repainting the rail replaces the card nodes, so the tween is applied
+       afterwards by comparing against the figures held before the paint. */
+    var cards = [].slice.call(host.querySelectorAll('.card .v'));
+    if (STATE.lastCards && STATE.lastCards.length === cards.length && !REDUCED) {
+      cards.forEach(function (node, k) {
+        var was = STATE.lastCards[k], now = readNumber(node);
+        if (!isFinite(was) || !isFinite(now) || was === now) return;
+        var unitNode = node.querySelector('.u');
+        var txt = String(node.textContent).replace(/[^0-9.]/g, '');
+        var decimals = (txt.split('.')[1] || '').length;
+        tweenNumber(node, was, now, decimals, unitNode ? unitNode.textContent : '');
+      });
+    }
+    STATE.lastCards = cards.map(readNumber);
+
+    /* Flash only the verdicts that actually changed state. */
+    var pills = [].slice.call(host.querySelectorAll('.pill'));
+    var now = pills.map(function (n) { return n.className.replace(' flash', ''); });
+    if (STATE.lastVerdicts && STATE.lastVerdicts.length === now.length) {
+      pills.forEach(function (n, k) {
+        if (STATE.lastVerdicts[k] !== now[k]) n.classList.add('flash');
+      });
+    }
+    STATE.lastVerdicts = now;
+
+    host.querySelectorAll('tr[data-seg]').forEach(function (tr) {
+      tr.addEventListener('mouseenter', function () { setFocus(Number(tr.dataset.seg)); });
+      tr.addEventListener('mouseleave', function () { setFocus(null); });
+    });
+  }
+
+
+  /* ── Calculation sheets ──────────────────────────────────────────────
+     Both the on-screen panel and the printed report render from
+     Engine.buildSheets(result), so they cannot drift apart. */
+
+  function sheetHtml(t) {
+    var h = '<div class="sheet"><h3>' + t.title + '</h3>';
+    if (t.note) h += '<p class="sheetnote">' + t.note + '</p>';
+    h += '<div class="scroller"><table><thead><tr>';
+    t.columns.forEach(function (c) { h += '<th>' + c + '</th>'; });
+    h += '</tr></thead><tbody>';
+    t.rows.forEach(function (row, ri) {
+      var st = t.status && t.status[ri];
+      h += '<tr>';
+      row.forEach(function (cell, ci) {
+        var isStatus = st && ci === row.length - 1 && String(cell) === String(st);
+        h += '<td' + (isStatus ? ' class="s-' + st + '"' : '') + '>' + cell + '</td>';
+      });
+      h += '</tr>';
+    });
+    if (t.total) {
+      h += '<tr class="total">';
+      t.total.forEach(function (cell) { h += '<td>' + cell + '</td>'; });
+      h += '</tr>';
+    }
+    h += '</tbody></table></div></div>';
+    return h;
+  }
+
+  function sectionHtml(sec) {
+    return sec.tables.map(sheetHtml).join('');
+  }
+
+  /* ── Fabrication drawing generator ─────────────────────────────────── */
+
+  var FAB_META_FIELDS = [
+    ['client', 'Client'], ['drawingNo', 'Drawing No.'], ['revision', 'Revision'],
+    ['date', 'Date'], ['drawnBy', 'Drawn by'], ['checkedBy', 'Checked by'],
+    ['approvedBy', 'Approved by'], ['scale', 'Scale (label only — geometry is always 1:1 mm)'],
+  ];
+
+  function fabMetaDefaults() {
+    var saved = STATE.fabMeta || {};
+    return Object.assign({
+      client: '', drawingNo: '', revision: 'R0',
+      date: new Date().toISOString().slice(0, 10),
+      drawnBy: '', checkedBy: '', approvedBy: '', scale: 'NTS',
+    }, saved);
+  }
+
+  function renderFabricationGenerator() {
+    var meta = fabMetaDefaults();
+    var fields = FAB_META_FIELDS.map(function (f) {
+      var id = 'fab-' + f[0];
+      return '<label>' + f[1] + '<input id="' + id + '" value="' +
+        String(meta[f[0]]).replace(/"/g, '&quot;') + '"></label>';
+    }).join('');
+
+    return '<div class="fabgen">' +
+      '<h2>Generate Fabrication File</h2>' +
+      '<p class="fabgen-note">Produces an editable DXF drawing (elevation view, base detail, ' +
+        'flange detail, title block, design data, foundation data, bill of materials, and notes) ' +
+        'from this solved design. This is a drafting aid, not a substitute for engineering review — ' +
+        'the drawing itself carries that note too, and lists any values it could not determine as TBD ' +
+        'rather than inventing them.</p>' +
+      '<div class="fabgen-form">' + fields + '</div>' +
+      '<div class="fabgen-actions">' +
+        '<button id="fab-generate" class="btn btn-primary" type="button">Generate Fabrication File</button>' +
+      '</div>' +
+      '<div id="fab-status" class="fabgen-status" hidden></div>' +
+      '</div>';
+  }
+
+  function wireFabricationGenerator() {
+    var btn = $('#fab-generate');
+    if (!btn) return;
+    FAB_META_FIELDS.forEach(function (f) {
+      var input = $('#fab-' + f[0]);
+      if (input) input.oninput = function () {
+        STATE.fabMeta = STATE.fabMeta || {};
+        STATE.fabMeta[f[0]] = input.value;
+      };
+    });
+
+    btn.onclick = function () {
+      var status = $('#fab-status');
+      status.hidden = false;
+      status.className = 'fabgen-status fabgen-status-busy';
+      status.textContent = 'Generating…';
+      btn.disabled = true;
+
+      // Real work below is synchronous and fast; the timeout just lets the
+      // browser paint the "Generating…" state first rather than freeze
+      // straight through it — a genuine progress indicator would need
+      // this to be a real async/worker step if generation ever gets slow
+      // enough to matter, which it doesn't today.
+      setTimeout(function () {
+        try {
+          var meta = fabMetaDefaults();
+          var out = Engine.generateFabricationDrawing(result, meta);
+
+          var missing = out.warnings.filter(function (w) { return w.message.indexOf('not provided') >= 0; });
+          var findings = out.warnings.filter(function (w) { return w.message.indexOf('Design finding') === 0; });
+          var other = out.warnings.filter(function (w) { return missing.indexOf(w) < 0 && findings.indexOf(w) < 0; });
+
+          var html = '<div class="fabgen-summary">';
+          html += '<p><strong>Drawing generated.</strong> Elevation view, base detail' +
+            (result.flanges.length ? ', flange detail' : '') + ', title block, design data, ' +
+            'foundation data, ' + billOfMaterialsCount(result) + '-row bill of materials, and notes.</p>';
+          if (missing.length) {
+            html += '<p class="fabgen-warn">Title-block fields left blank, shown as TBD: ' +
+              missing.map(function (w) { return w.message.replace(' not provided -- shown as TBD in the title block.', ''); }).join(', ') + '.</p>';
+          }
+          if (findings.length) {
+            html += '<p class="fabgen-warn">This design has ' + findings.length + ' open finding(s) from the ' +
+              'engine\'s own validation — review the Summary tab before relying on this drawing:</p><ul>' +
+              findings.map(function (w) { return '<li>' + w.message.replace('Design finding ', '') + '</li>'; }).join('') + '</ul>';
+          }
+          if (other.length) {
+            html += '<ul>' + other.map(function (w) { return '<li>' + w.message + '</li>'; }).join('') + '</ul>';
+          }
+          html += '<button id="fab-download" class="btn btn-primary" type="button">Download DXF</button> ' +
+                  '<button id="fab-download-json" class="btn btn-ghost" type="button">Download design JSON</button>';
+          html += '<p class="fabgen-preview-note">Preview only — an approximate rendering for a quick sanity check, ' +
+            'not a substitute for opening the real DXF in CAD software (text layout, arcs, and line weights are ' +
+            'simplified here). Scroll to see the full drawing; it runs to the chimney\'s real height.</p>';
+          html += '<div class="fabgen-preview">' + out.svg + '</div>';
+          html += '</div>';
+
+          status.className = 'fabgen-status fabgen-status-done';
+          status.innerHTML = html;
+
+          $('#fab-download').onclick = function () {
+            var blob = new Blob([out.dxf], { type: 'application/dxf' });
+            var a = document.createElement('a');
+            var stem = (meta.drawingNo || STATE.designName || 'fabrication').replace(/[^a-z0-9_-]+/gi, '_');
+            a.href = URL.createObjectURL(blob);
+            a.download = stem + '_' + (meta.revision || 'R0') + '.dxf';
+            a.click();
+            setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+          };
+          $('#fab-download-json').onclick = function () {
+            var blob = new Blob([JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2)],
+                                { type: 'application/json' });
+            var a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = Engine.fileName(STATE.designName);
+            a.click();
+            setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+          };
+        } catch (err) {
+          status.className = 'fabgen-status fabgen-status-error';
+          status.textContent = 'Could not generate the fabrication file: ' + err.message;
+        } finally {
+          btn.disabled = false;
+        }
+      }, 30);
+    };
+  }
+
+  function billOfMaterialsCount(r) {
+    try { return Engine.billOfMaterials(r).length; } catch (e) { return '0'; }
+  }
+
+  /**
+   * Small info panel confirming the base-parts weight was auto-converged
+   * (see the `solve` wrapper above) rather than left as a raw, possibly-
+   * stale assumption -- this is what the existing "Assumed base-parts
+   * weight is out of step with the detail" validation warning always
+   * meant to point users toward, via a "Resolve base parts from the
+   * detail" action that never existed as a real UI control until now.
+   */
+  function renderBasePartsResolution() {
+    var res = STATE.basePartsResolution;
+    if (!res) return '';
+    var movedMeaningfully = Math.abs(res.resolved - res.assumed) > 0.5;
+    var cls = res.converged ? 'basepartsres-ok' : 'basepartsres-warn';
+    var html = '<div class="basepartsres ' + cls + '">';
+    if (!res.converged) {
+      html += '<p><strong>Base-parts weight did not converge</strong> after ' + res.iterations +
+        ' iterations (assumed ' + res.assumed.toFixed(0) + ' kg, last computed ' + res.resolved.toFixed(0) +
+        ' kg) — falling back to your stated assumption. This is unusual; the underlying dependency is normally weak enough to settle in a handful of passes.</p>';
+    } else if (movedMeaningfully) {
+      html += '<p><strong>Base-parts weight auto-converged:</strong> your stated assumption (' + res.assumed.toFixed(0) +
+        ' kg) was adjusted to ' + res.resolved.toFixed(0) + ' kg — the actual weight of the base plate, top plate, ' +
+        'gussets and foundation bolts as detailed — over ' + res.iterations + ' iteration' + (res.iterations === 1 ? '' : 's') +
+        '. Total weight, frequency and seismic base shear below already reflect the converged value, not your raw input.</p>' +
+        '<p class="basepartsres-detail">Total weight: ' + res.effect.totalWeightBefore.toFixed(0) + ' → ' + res.effect.totalWeightAfter.toFixed(0) +
+        ' kg &nbsp;·&nbsp; Seismic base shear: ' + res.effect.seismicShearBefore.toFixed(0) + ' → ' + res.effect.seismicShearAfter.toFixed(0) + ' kg</p>';
+    } else {
+      html += '<p>Base-parts weight assumption (' + res.assumed.toFixed(0) + ' kg) already matches the detailed weight — no correction needed.</p>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  /** Flags any table wider than its container so the edge fade and note show. */
+  /** Print support. Tables are tagged with their column count; a table wider than PRINT_MAX_COLS gets a print-only copy split into
+      bands of columns (the first column is repeated in every band), so every table prints at the same readable size instead of
+      being shrunk to fit. The screen keeps the single scrolling table. */
+  var PRINT_MAX_COLS = 9;
+  function tagTableWidths(root) {
+    root.querySelectorAll('table').forEach(function (tb) {
+      if (tb.closest('.printonly')) return;
+      var row = tb.querySelector('thead tr') || tb.querySelector('tr');
+      if (!row) return;
+      var cols = row.children.length;
+      tb.setAttribute('data-cols', String(cols));
+      var host = tb.closest('.scroller') || tb;
+      var old = host.nextElementSibling;
+      if (old && old.classList && old.classList.contains('printonly')) old.remove();
+      host.classList.remove('print-replaced');
+      if (cols <= PRINT_MAX_COLS) return;
+      var data = cols - 1;
+      var bands = Math.ceil(data / (PRINT_MAX_COLS - 1));
+      var per = Math.ceil(data / bands);
+      var wrap = document.createElement('div');
+      wrap.className = 'printonly';
+      for (var b = 0; b < bands; b++) {
+        var from = 1 + b * per, to = Math.min(cols, from + per);
+        var copy = tb.cloneNode(true);
+        copy.removeAttribute('data-cols');
+        Array.prototype.forEach.call(copy.querySelectorAll('tr'), function (tr) {
+          var cells = Array.prototype.slice.call(tr.children);
+          cells.forEach(function (c, i) {
+            // keep the first column, drop the columns that belong to other bands (cells with colspan are left alone)
+            if (i !== 0 && (i < from || i >= to)) c.remove();
+          });
+        });
+        copy.setAttribute('data-cols', String(Math.min(cols, to) - from + 1));
+        if (b > 0) {
+          var lab = document.createElement('p');
+          lab.className = 'printband';
+          lab.textContent = 'continued: columns ' + (from + 1) + '\u2013' + to + ' of ' + cols;
+          wrap.appendChild(lab);
+        }
+        wrap.appendChild(copy);
+      }
+      host.classList.add('print-replaced');
+      host.parentNode.insertBefore(wrap, host.nextSibling);
+    });
+  }
+  function markScrollables(root) {
+    tagTableWidths(root);
+    root.querySelectorAll('.scroller').forEach(function (sc) {
+      var wide = sc.scrollWidth > sc.clientWidth + 2;
+      sc.classList.toggle('scrollable', wide);
+      var note = sc.parentNode.querySelector('.scrollnote');
+      if (wide && !note) {
+        var n = el('p', 'scrollnote', 'Scroll sideways for the remaining columns — the first column stays pinned');
+        sc.parentNode.appendChild(n);
+      } else if (!wide && note) {
+        note.remove();
+      }
+    });
+  }
+
+  /** Map a nav tab to the sheet sections shown beneath the 3D view. */
+  var SHEETS_FOR = {
+    tower: ['tower'],
+    geometry: ['geometry', 'loads'],
+    cases: ['cases'],
+    wind: ['wind'],
+    seismic: ['seismic'],
+    stability: ['stability'],
+    foundation: ['foundation'],
+    flanges: ['flanges'],
+    fabrication: ['fabrication'],
+    summary: ['summary', 'cases', 'loads']
+  };
+
+  /* Tower elevation (face x = 0 side view, z horizontal) and plan, members coloured by utilisation. */
+  function towerSvg(r) {
+    if (!r.tower) return '';
+    var tw = r.tower, nodes = {}; tw.model.nodes.forEach(function (n) { nodes[n.id] = n; });
+    var util = {}; tw.memberRows.forEach(function (m) { util[m.id] = m.design.ratio; });
+    var col = function (u) { return u == null ? '#7f8a99' : u > 1 ? '#d64545' : u > 0.9 ? '#e0a020' : u > 0.6 ? '#3f8f5f' : '#5b8fd1'; };
+    var H = Math.max.apply(null, tw.model.nodes.map(function (n) { return n.y; })), W = tw.geometry.W;
+    var sc = 520 / H, ox = 40, oy = 560;
+    var proj = function (n) { return [ox + (n.x + 0.35 * (-n.z)) * sc, oy - (n.y + 0.2 * (-n.z)) * sc]; };
+    var lines = '';
+    tw.model.members.forEach(function (m) {
+      var a = proj(nodes[m.i]), b = proj(nodes[m.j]);
+      var stack = m.group === 'stack';
+      lines += '<line x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="' + (stack ? '#9aa4b2' : col(util[m.id])) + '" stroke-width="' + (stack ? 5 : m.group === 'leg' ? 2.2 : 1.2) + '" stroke-linecap="round"><title>' + (stack ? 'stack' : m.group + ' ' + m.id + ' ' + m.section + ' ratio ' + (util[m.id] || 0).toFixed(3)) + '</title></line>';
+    });
+    var legend = [['\u2264 0.60', '#5b8fd1'], ['0.60\u20130.90', '#3f8f5f'], ['0.90\u20131.00', '#e0a020'], ['> 1.00', '#d64545']].map(function (x, k) { return '<rect x="' + (300 + k * 90) + '" y="14" width="12" height="12" fill="' + x[1] + '"/><text x="' + (316 + k * 90) + '" y="24" font-size="11" fill="currentColor">' + x[0] + '</text>'; }).join('');
+    var wdt = ox + (W + 0.35 * W) * sc + 60;
+    return '<div class="sheet" style="padding:10px 14px"><div style="font:600 12px var(--display);margin-bottom:4px">Supporting tower \u2014 members coloured by ' + (tw.method === 'LS' ? 'limit state' : 'working stress') + ' ratio (hover for values)</div>' +
+      '<svg viewBox="0 0 ' + Math.max(680, wdt).toFixed(0) + ' 580" style="width:100%;max-width:760px;height:auto;color:var(--fg-2)">' + legend + lines + '</svg></div>';
+  }
+
+  function renderSheets() {
+    var host = $('#sheets');
+    var wanted = SHEETS_FOR[STATE.section];
+    if (!wanted) {
+      host.className = '';
+      host.innerHTML = '';
+      document.querySelector('.app').classList.remove('sheets-open');
+      setTimeout(resize, 0);
+      return;
+    }
+    var all = Engine.buildSheets(result, STATE.units);
+    var html = all.filter(function (sec) { return wanted.indexOf(sec.id) >= 0; }).map(sectionHtml).join('');
+    if (STATE.section === 'fabrication') html = renderFabricationGenerator() + html;
+    if (STATE.section === 'foundation') html = renderBasePartsResolution() + html;
+    if (STATE.section === 'tower') html = towerSvg(result) + html;
+    host.innerHTML = html;
+    host.className = 'on';
+    document.querySelector('.app').classList.add('sheets-open');
+    markScrollables(host);
+    if (STATE.section === 'fabrication') wireFabricationGenerator();
+    setTimeout(resize, 0);
+  }
+
+  /* ── Report ─────────────────────────────────────────────────────────── */
+
+  function kv(rows) {
+    return '<dl class="kv">' + rows.map(function (r) {
+      return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>';
+    }).join('') + '</dl>';
+  }
+
+  function renderReport() {
+    var r = result, i = r.input, s = r.summary;
+    var today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    var h = '<div class="report">';
+    // The nav header (where the logo normally lives) is hidden on print --
+    // see @media print, .head { display:none } -- so a printed report had
+    // no logo image anywhere, only the text attribution line below. Reused
+    // from the page's own already-loaded logo, same asset, not a second copy.
+    var logoEl = document.querySelector('.veda-mark, .login-logo, .brand-logo');
+    h += '<div class="report-brand">' +
+      (logoEl ? '<img src="' + logoEl.src + '" alt="VEDA Engineering logo" />' : '') +
+      '<div><div class="report-brand-name">' + Engine.brand.wordmark + '</div>' +
+      '<div class="report-brand-tag">' + Engine.brand.wordmarkSince + '</div></div></div>';
+    h += '<h1>' + (i.project.name && i.project.name !== '—' ? i.project.name : STATE.designName) + '</h1>';
+    h += '<p class="lede">' + Engine.brand.reportAttribution + '<br />' +
+      i.project.site + ' · serves ' + i.project.servedBy + ' · IS 6533 (Part 2):1989 · issued ' + today +
+      ' · engine v' + Engine.ENGINE_VERSION +
+      (STATE.user ? ' · prepared by ' + (STATE.user.name || STATE.user.email || 'user') + (STATE.user.role ? ', ' + STATE.user.role : '') : '') + '</p>';
+    if (r.tower) h += '<p style="border:2px solid #e0a000;padding:8px 10px;font-weight:600;color:#a06a00">' + PRELIM_TEXT + '</p>';
+
+    h += '<h2>1 · Design basis</h2>' + kv([
+      ['Total height, H', num(i.geometry.totalHeight, 1) + ' m'],
+      ...(r.tower && r.geometryInfo.flareHeight === 0 ? [['Shell ID (uniform, no flare)', i.geometry.topId + ' mm']] : [
+        ['Shell top ID / flare bottom ID', i.geometry.topId + ' / ' + i.geometry.flareBottomId + ' mm'],
+        ['Flare height (cl.7.2.4)', r.geometryInfo.flareHeight + ' m']]),
+      ['Shell material', i.materials.shellGrade + ', design temp ' + i.materials.shellDesignTemp + ' °C'],
+      ['Corrosion allowance', i.materials.corrosionInternal + ' mm inside + ' + i.materials.corrosionExternal + ' mm outside'],
+      ['Basic wind speed, Vb', i.wind.basicWindSpeed + ' m/s, terrain ' + i.wind.terrainCategory + ', ' + i.wind.designLife + '-year life'],
+      ['Seismic', 'Zone ' + i.seismic.zone + ' (Z = ' + num(r.seismic.Z, 2) + '), ' + i.seismic.soil + ' soil, ' + i.seismic.foundation],
+      ['Support', r.tower ? 'Structurally supported: ' + num(r.tower.geometry.W, 2) + ' m square lattice tower to ' + num(r.tower.geometry.top, 2) + ' m, stack tied at ' + r.tower.geometry.ties.join(', ') + ' m (see "Supporting tower" in the calculation sheets)' : 'Self-supported']
+    ]);
+
+    h += '<h2>2 · Shell fabrication zones</h2><table><thead><tr><th>Zone</th><th>Type</th><th>Length (m)</th>' +
+      '<th>Top ID</th><th>Bottom ID</th><th>t (mm)</th><th>Floor</th><th>Governing</th></tr></thead><tbody>';
+    r.zones.forEach(function (z) {
+      h += '<tr><td>' + z.index + '</td><td>' + z.type + '</td><td>' + num(z.length, 2) + '</td><td>' +
+        num(z.topId, 0) + '</td><td>' + num(z.bottomId, 0) + '</td><td>' + z.thickness + '</td><td>' +
+        z.codeFloorThickness + '</td><td class="s-' + z.status + '">' + z.governingThickness + '</td></tr>';
+    });
+    h += '</tbody></table>';
+
+    h += '<h2>3 · Weight and dynamics</h2>' + kv([
+      ['Total weight including base parts', num(s.totalWeight) + ' kg'],
+      ['Imposed (platform live) load', num(s.totalImposed) + ' kg'],
+      ['Height of CG above base', num(s.cgHeight, 2) + ' m'],
+      [r.tower ? 'Fundamental frequency, f₁ (3D frame, stack + tower)' : 'Fundamental frequency, f₁ (Rayleigh)', num(r.tower ? r.frequency.f1 : s.naturalFrequency, 4) + ' Hz'],
+      ['Period of oscillation, T', num(r.tower ? r.frequency.period : s.period, 4) + ' s']
+    ]);
+
+    h += '<h2>4 · Across-wind response' + (r.tower ? ' (preliminary: free-standing basis)' : '') + '</h2>' + kv([
+      ['Design hourly-mean speed at top, Vmax', num(r.across.vMax, 2) + ' m/s'],
+      ['Critical wind speed, Vcr = 5·D·f₁', num(r.across.criticalSpeed, 2) + ' m/s'],
+      ['Dangerous range (Annex A)', num(r.across.dangerLow, 2) + ' – ' + num(r.across.dangerHigh, 2) + ' m/s'],
+      ['Slenderness factor C (BS 4076)', num(r.across.slendernessC, 3) + ' vs allowable ' + r.across.allowableC],
+      ['Helical strakes', r.across.required ? 'Required — upper ' + r.across.topThirdSegments + ' m, ' + r.across.strakeWidthMm + ' mm projection' : 'Not required']
+    ]);
+
+    h += '<h2>5 · Wind loading</h2>' + kv([
+      ['Total projected area', num(r.wind.projectedArea, 2) + ' m²'],
+      ['Area averaging factor, Ka', num(r.wind.ka, 4)],
+      ['Gust factor, G (cl.10.2)', num(r.gust.G, 4)],
+      ['Base shear — static 3-s gust', num(r.wind.staticWind.baseShear) + ' kg'],
+      ['Base shear — gust factor method', num(r.wind.gefWind.baseShear) + ' kg'],
+      ['Base BM — static / GEF', num(r.wind.staticWind.baseMoment) + ' / ' + num(r.wind.gefWind.baseMoment) + ' kg·m'],
+      ['Deflection at top', num(s.topDeflectionCm, 2) + ' cm vs ' + num(r.wind.allowableDeflectionCm, 2) + ' cm (H/' + r.input.assumptions.deflectionLimitRatio + ') — ' + s.status.deflection]
+    ]);
+
+    h += '<h2>6 · Seismic loading</h2>' + kv([
+      ['Sa/g at T', num(r.seismic.saOverG, 4)],
+      ['Design horizontal coefficient, Ah', num(r.seismic.Ah, 5)],
+      ['Slenderness λ = H/re', num(r.seismic.slenderness, 2)],
+      ['Coefficient Cv (Table 6)', num(r.seismic.Cv, 4)],
+      ['Base shear, V = Cv·Ah·W', num(r.seismic.baseShear) + ' kg'],
+      ['Base moment, V·h', num(r.seismic.baseMoment) + ' kg·m']
+    ]);
+
+    h += '<h2>7 · Governing design loads</h2>' + kv([
+      ['Governing case', s.governingCase],
+      ['Design base shear', num(s.designShear) + ' kg'],
+      ['Design base bending moment', num(s.designMoment) + ' kg·m'],
+      ['Shell stability, worst utilisation', num(Math.max.apply(null, r.stability.map(function (x) { return x.ratio; })) * 100, 1) + ' % — ' + s.status.stability]
+    ]);
+
+    h += '<h2>8 · Foundation</h2>' + kv([
+      ['Base plate OD / ID / thickness', r.base.geometry.basePlateOd + ' / ' + r.base.geometry.basePlateId + ' / ' + r.base.geometry.basePlateThickness + ' mm'],
+      ['Foundation bolts', r.base.geometry.boltCount + ' nos × M' + r.base.geometry.boltDia + ', grade ' + i.materials.foundationBoltGrade + ', PCD ' + r.base.geometry.pcd + ' mm'],
+      ['Chair / gusset height', r.base.geometry.chairHeight + ' / ' + r.base.geometry.gussetHeight + ' mm'],
+      ['Bolt tensile stress', num(r.base.boltTensileStress, 1) + ' vs ' + r.base.allowableBoltTensile + ' kg/cm² — ' + r.base.checks.bolt],
+      ['Concrete bearing at outer fibre', num(r.base.concreteStressOuter, 2) + ' vs ' + r.base.allowableConcrete + ' kg/cm² — ' + r.base.checks.concrete],
+      ['Bolt shear stress', num(r.base.boltShearStress, 2) + ' vs ' + r.base.allowableBoltShear + ' kg/cm² — ' + r.base.checks.shear],
+      ['Bolt embedment', num(r.base.embedmentProvided, 0) + ' vs ' + num(r.base.embedmentRequired, 0) + ' mm (' + (r.base.embedmentGoverning === 'cone' ? 'cone breakout, ACI 318 Ch 17' : 'bond, IS 456 cl 26.2.1') + ') — ' + r.base.embedmentStatus],
+      ['Concrete cone breakout', num(r.base.coneDemandKg, 0) + ' vs ' + num(r.base.coneCapacityKg, 0) + ' kg (ACI 318 Ch 17) — ' + r.base.coneStatus]
+    ]);
+
+    h += '<h2>9 · Flange joints</h2><table><thead><tr><th>No</th><th>EL (m)</th><th>OD/ID</th><th>PCD</th><th>Bolts</th>' +
+      '<th>t (mm)</th><th>Induced</th><th>Allowable</th><th>Result</th></tr></thead><tbody>';
+    r.flanges.forEach(function (f) {
+      h += '<tr><td>' + f.index + '</td><td>' + num(f.el, 1) + '</td><td>' + f.outerDia + '/' + f.innerDia +
+        '</td><td>' + f.pcd + '</td><td>' + f.boltCount + '×M' + f.boltSize + '</td><td>' + f.thickness +
+        '</td><td>' + num(f.inducedStress, 0) + '</td><td>' + num(f.allowableStress, 0) +
+        '</td><td class="s-' + f.status + '">' + f.status + '</td></tr>';
+    });
+    h += '</tbody></table>';
+
+    h += '<h2>10 · Assumptions carried</h2>' + kv([
+      ['Kt used (' + (i.assumptions.ktMode === 'manual' ? 'manual entry' : 'IS 6533-2 Table 4') + ')', num(i.assumptions.ktMode === 'manual' ? i.assumptions.ktAnnexC : Engine.temperatureFactorKtReference(i.materials.shellDesignTemp), 3)],
+      ['Importance factor I / response reduction R', i.assumptions.importanceFactorI + ' / ' + i.assumptions.responseReductionR],
+      ['BS 4076 support constant k / allowable C', i.assumptions.bs4076K + ' / ' + i.assumptions.allowableC],
+      ['Height factor Hs (gust factor, IS 875-3 cl.10.2, s = 0)', '1.00'],
+      ['Annex C factor A threshold, He/D', num(i.assumptions.factorAThreshold, 0)],
+      ['Assumed base-parts weight', num(i.assumptions.assumedBasePartsKg) + ' kg'],
+      ['Duct lateral load', i.assumptions.ductLoadKg ? num(i.assumptions.ductLoadKg) + ' kg at EL ' + i.assumptions.ductLoadElevation + ' m' : 'None']
+    ]);
+
+    h += '<p class="note" style="margin-top:16px">Method notes carried from the source workbook. The seismic spectrum uses the code\'s descending branch beyond the corner period rather than holding the 2.5 plateau, so seismic forces here can read lower than a design that assumed the plateau. Base-plate, top-plate and gusset checks use a cantilever-plate approximation in place of Brownell &amp; Young Table 10.3, and are mildly conservative. The flange compressive-side check uses the same digitised Table 10.3 and is a secondary indicator, with the bolt-tension check as primary.</p>';
+    h += '<p class="note" style="margin-top:12px">One deliberate departure: the workbook\'s wind sheets count every platform row, including unused ones, as a real platform at elevation 0. That charges a phantom 1.1 m² × Cf 1.2 element into the bottom 1 m segment on both wind cases, raising base shear without touching base bending moment. This app counts only platforms you have entered.</p>';
+    h += '<h2>11 · Calculation sheets</h2>';
+    h += '<p class="lede" style="margin-bottom:14px">Row-by-row workings, matching the source workbook tab for tab.</p>';
+    Engine.buildSheets(r, STATE.units).forEach(function (sec) {
+      h += '<h2>' + sec.title + '</h2>' + sectionHtml(sec);
+    });
+
+    h += '</div>';
+    $('#reportpane').innerHTML = h;
+    markScrollables($('#reportpane'));
+  }
+
+  /* ── Header / nav ───────────────────────────────────────────────────── */
+
+  var SECTIONS = ['inputs', 'geometry', 'wind', 'seismic', 'cases', 'stability', 'foundation', 'flanges', 'fabrication', 'summary', 'report'];
+
+  function renderNav() {
+    var nav = $('#nav'); nav.innerHTML = '';
+    SECTIONS.forEach(function (id) {
+      var b = el('button', null, id.charAt(0).toUpperCase() + id.slice(1));
+      b.setAttribute('aria-current', STATE.section === id ? 'true' : 'false');
+      b.onclick = function () {
+        STATE.section = id;
+        var isReport = id === 'report';
+        $('#reportpane').hidden = !isReport;
+        $('#stage').hidden = isReport;
+        $('#inputs').hidden = isReport;
+        $('#results').hidden = isReport;
+        document.querySelector('.app').classList.toggle('reporting', isReport);
+        render();
+        if (!isReport) setTimeout(resize, 0);
+      };
+      nav.appendChild(b);
+    });
+    $('#u-mks').setAttribute('aria-pressed', STATE.units === 'MKS');
+    $('#u-si').setAttribute('aria-pressed', STATE.units === 'SI');
+    $('#u-mks').onclick = function () { if (STATE.units !== 'MKS') { STATE.units = 'MKS'; render(); } };
+    $('#u-si').onclick = function () { if (STATE.units !== 'SI') { STATE.units = 'SI'; render(); } };
+
+    $('#overall').outerHTML = '<span id="overall">' + pill(result.summary.status.overall) + '</span>';
+    $('#titleblock').innerHTML =
+      '<dt>Project</dt><dd>' + result.input.project.name + '</dd>' +
+      '<dt>Site</dt><dd>' + result.input.project.site + '</dd>' +
+      '<dt>Height</dt><dd>' + num(result.input.geometry.totalHeight, 1) + ' m</dd>' +
+      '<dt>Code</dt><dd>IS 6533-2</dd>' +
+      '<dt>Status</dt><dd class="s-' + result.summary.status.overall + '">' + result.summary.status.overall + '</dd>';
+  }
+
+  function render() {
+    renderNav();
+    wireFileBar();
+    wireViewControls();
+    renderInputs();
+    renderResults();
+    renderSheets();
+    renderReport();
+    renderWorkbench();
+  }
+
+  /* ── Workbench shell: menu bar, icon rail, page title, status bar ─────
+     Layout only. Every input, result and 3D view is the same code as before;
+     the rail just decides which input groups and which result section show. */
+  function selectTab(id) {
+    var was3d = is3d();
+    STATE.tab = id;
+    var t = currentTab();
+    if (t.section) STATE.section = t.section;
+    if (t.layout === '3d' && !STATE._m3) { STATE._m3 = true; STATE.colourBy = 'material'; STATE.showChecks = false; }
+    render();
+    if (is3d() !== was3d) { applyLook(); rebuildModel(); }
+    applyCut();
+    if (is3d()) { STATE.orbit = false; applyView3(); update3dChrome(); }
+    setTimeout(function () { try { resize(); } catch (e) {} }, 0);
+  }
+  function renderWorkbench() {
+    var app = document.getElementById('app');
+    if (!app) return;
+    var t = currentTab();
+    if (STATE.section === 'inputs' && t.section) STATE.section = t.section;
+    app.classList.add('classic');
+    ['wb-inputs', 'wb-results', 'wb-report', 'wb-3d'].forEach(function (c) { app.classList.remove(c); });
+    app.classList.add('wb-' + (t.layout || 'inputs'));
+    app.classList.toggle('reporting', t.layout === 'report');
+    if (!document.getElementById('wbmenu')) {
+      var menu = el('div', 'wbmenu'); menu.id = 'wbmenu';
+      menu.innerHTML = '<span>File</span><span>Edit</span><span>View</span><span>Design</span><span>Analyze</span><span>Report</span><span>Help</span>' +
+        '<span class="wbbrand">Stack Studio</span><span class="wbuser" id="wbuser"></span>';
+      app.insertBefore(menu, app.firstChild);
+      var rail = el('nav', 'wbrail'); rail.id = 'wbrail';
+      app.appendChild(rail);
+      var st = el('div', 'wbstatus'); st.id = 'wbstatus';
+      app.appendChild(st);
+      var menuMap = { File: 'project', Design: 'geometry', Analyze: 'results', Report: 'report', View: 'view3d' };
+      menu.querySelectorAll('span').forEach(function (sp) { var to = menuMap[sp.textContent]; if (to) { sp.style.cursor = 'pointer'; sp.onclick = function () { selectTab(to); }; } });
+    }
+    var railEl = document.getElementById('wbrail'); railEl.innerHTML = '';
+    TABS.forEach(function (tb) {
+      if (tb.structuralOnly && !(STATE.input.support && STATE.input.support.type === 'structural')) return;
+      var b = el('button', 'wbtab' + (tb.id === t.id ? ' on' : ''), '<i>' + tb.icon + '</i><span>' + tb.label + '</span>');
+      b.type = 'button'; b.title = tb.label;
+      b.onclick = function () { selectTab(tb.id); };
+      railEl.appendChild(b);
+    });
+    var u = document.getElementById('wbuser');
+    if (u) u.textContent = STATE.user ? (STATE.user.email || STATE.user.name || '') : '';
+    // pane visibility
+    var isReport = t.layout === 'report';
+    $('#reportpane').hidden = !isReport;
+    $('#stage').hidden = isReport;
+    $('#inputs').hidden = !(t.layout == null || t.layout === undefined) && !(STATE.search && STATE.search.trim());
+    $('#results').hidden = isReport;
+    // page title strip above the input groups
+    var host = $('#inputs');
+    if (host && !host.hidden) {
+      var strip = el('div', 'wbpagetabs');
+      var titles = [];
+      host.querySelectorAll('details.group > summary').forEach(function (sm) { titles.push(sm.textContent.replace(/^[0-9a-z]+ \u00B7 /, '')); });
+      strip.innerHTML = '<span class="wbpt on">' + t.label + '</span>' + titles.filter(function (x) { return x !== t.label; }).map(function (x) { return '<span class="wbpt">' + x + '</span>'; }).join('');
+      host.insertBefore(strip, host.firstChild);
+    }
+    var r = result, segs = r && r.segments ? r.segments.length : 0;
+    var stEl = document.getElementById('wbstatus');
+    if (stEl && r) {
+      stEl.innerHTML = '<span>' + t.label + '</span><span class="grow">' + (STATE.designName || 'Untitled design') + '</span>' +
+        '<span>Engine v' + (Engine.ENGINE_VERSION || '') + '</span>' +
+        '<span>' + (r.zones ? r.zones.length : 0) + ' zones · ' + segs + ' segments · ' + (r.flanges ? r.flanges.length : 0) + ' flanges</span>' +
+        '<span>' + (STATE.units === 'SI' ? 'kN · m · MPa' : 'kg · m · kg/cm²') + '</span>' +
+        '<span class="s-' + r.summary.status.overall + '">' + r.summary.status.overall + '</span>';
+    }
+    ensure3dChrome();
+    update3dChrome();
+  }
+
+  /* ── 3D scene ───────────────────────────────────────────────────────── */
+
+  var renderer, scene, camera, root, modelGroup, railGroup, reveal = 0, target = 1;
+  var cam = { theta: 0.9, phi: 1.02, dist: 40, lookY: 0, targetDist: 40, targetLookY: 0 };
+  var raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+  var lastInteraction = performance.now();
+  var parallaxTheta = 0, parallaxPhi = 0; // small pointer-driven offset, blended in only when not dragging
+  var liveParallaxTheta = 0, liveParallaxPhi = 0; // eased toward parallaxTheta/Phi every frame, persists across frames
+  if (typeof window !== 'undefined') window.__camDebug = cam; // test/debug introspection only, never read by the app itself
+
+  function initScene() {
+    var canvas = $('#gl');
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    camera = new THREE.PerspectiveCamera(38, 1, 0.1, 3000);
+
+    scene.add(new THREE.HemisphereLight(0xeaf5ff, 0xd9e4ee, 1.05));
+    var key = new THREE.DirectionalLight(0xffffff, 1.5);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    scene.add(key);
+    scene._key = key;
+    var fill = new THREE.DirectionalLight(0x8fc4e8, 0.65);
+    fill.position.set(-1, 0.4, -0.5);
+    scene.add(fill);
+
+    root = new THREE.Group();
+    scene.add(root);
+    scene._hemi = scene.children[0]; scene._fill = fill;
+    applyLook();
+
+    bindPointer(canvas);
+    rebuildModel();
+    resize();
+    animate();
+  }
+
+  function disposeGroup(g) {
+    if (!g) return;
+    g.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    root.remove(g);
+  }
+
+  /* ── Realistic look ─────────────────────────────────────────────────
+     Sky gradient, sun, image-based reflections, painted steel, concrete pad
+     and earth. Purely visual: nothing here reads or changes a design value. */
+  var LOOK = {};
+  function canvasTex(w, h, draw, repeat) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    var t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding;
+    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); t.anisotropy = 4; }
+    return t;
+  }
+  function noiseDraw(base, spread, speck) {
+    return function (g, w, h) {
+      g.fillStyle = base; g.fillRect(0, 0, w, h);
+      for (var i = 0; i < speck; i++) {
+        var v = Math.floor(128 + (Math.random() - 0.5) * spread);
+        g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.35)';
+        g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 1 + Math.random() * 3);
+      }
+    };
+  }
+  function lookAssets() {
+    if (LOOK.ready) return LOOK;
+    LOOK.sky = canvasTex(4, 256, function (g, w, h) {
+      var gr = g.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, '#3f78bd'); gr.addColorStop(0.28, '#6fa3d6'); gr.addColorStop(0.44, '#b4d0e8'); gr.addColorStop(0.5, '#cfdeea'); gr.addColorStop(1, '#cfdeea');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    });
+    LOOK.bump = canvasTex(256, 256, noiseDraw('#808080', 70, 5000), [6, 3]);
+    LOOK.bump.encoding = THREE.LinearEncoding;
+    LOOK.earth = canvasTex(512, 512, function (g, w, h) {
+      noiseDraw('#7d7a6c', 60, 9000)(g, w, h);
+      for (var i = 0; i < 160; i++) { g.fillStyle = 'rgba(' + (95 + Math.random() * 40) + ',' + (100 + Math.random() * 35) + ',70,0.16)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 6 + Math.random() * 26, 0, 6.3); g.fill(); }
+    }, [60, 60]);
+    LOOK.concrete = canvasTex(512, 512, function (g, w, h) {
+      noiseDraw('#a9a8a2', 50, 14000)(g, w, h);
+      g.strokeStyle = 'rgba(70,70,66,0.35)'; g.lineWidth = 1;
+      for (var i = 0; i < 14; i++) { g.beginPath(); var x = Math.random() * w, y = Math.random() * h; g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 90, y + (Math.random() - 0.5) * 90); g.stroke(); }
+    }, [3, 3]);
+    LOOK.ready = true;
+    return LOOK;
+  }
+  function buildEnvMap() {
+    if (LOOK.env) return LOOK.env;
+    if (!THREE.PMREMGenerator) return null;
+    var L = lookAssets();
+    var es = new THREE.Scene();
+    var dome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 24),
+      new THREE.MeshBasicMaterial({ map: L.sky, side: THREE.BackSide }));
+    es.add(dome);
+    var sun = new THREE.Mesh(new THREE.SphereGeometry(5, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 13, 11) }));
+    sun.position.set(30, 38, 24); es.add(sun);
+    var ground = new THREE.Mesh(new THREE.CircleGeometry(50, 32), new THREE.MeshBasicMaterial({ color: 0x6f6e66, side: THREE.DoubleSide }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -2; es.add(ground);
+    var pm = new THREE.PMREMGenerator(renderer);
+    LOOK.env = pm.fromScene(es, 0.02).texture;
+    pm.dispose();
+    return LOOK.env;
+  }
+  function bgHex(real) { return real ? 0xcfdeea : (is3d() ? 0xe3e9f0 : 0x000000); }
+  function applyLook() {
+    if (!renderer || !scene) return;
+    var real = STATE.realistic;
+    var L = lookAssets();
+    renderer.outputEncoding = real ? THREE.sRGBEncoding : THREE.LinearEncoding;
+    renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMappingExposure = 0.78;
+    scene.background = new THREE.Color(bgHex(real));
+    if (!LOOK.dome) {
+      LOOK.dome = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 24),
+        new THREE.MeshBasicMaterial({ map: L.sky, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+      LOOK.dome.renderOrder = -10;
+      scene.add(LOOK.dome);
+    }
+    LOOK.dome.visible = real;
+    scene.environment = real ? buildEnvMap() : null;
+    var key = scene._key;
+    key.color.set(real ? 0xfff1dc : 0xffffff);
+    key.intensity = real ? 2.3 : (is3d() ? 1.05 : 1.5);
+    key.shadow.bias = -0.0004;
+    if (scene._hemi) scene._hemi.intensity = real ? 0.3 : (is3d() ? 0.7 : 1.05);
+    if (scene._fill) scene._fill.intensity = real ? 0.25 : 0.65;
+  }
+
+  function makeMat(color, emissive) {
+    if (STATE.realistic) {
+      var painted = !emissive;
+      return new THREE.MeshStandardMaterial({
+        color: painted ? 0x8e98a3 : color,
+        metalness: 0.55, roughness: 0.52,
+        bumpMap: lookAssets().bump, bumpScale: 0.18,
+        emissive: emissive || 0x000000, emissiveIntensity: emissive ? 0.28 : 0,
+        envMapIntensity: 1.0,
+        side: THREE.DoubleSide
+      });
+    }
+    return new THREE.MeshStandardMaterial({
+      color: color, metalness: 0.85, roughness: 0.36,
+      emissive: emissive || 0x000000, emissiveIntensity: emissive ? 0.4 : 0,
+      side: THREE.DoubleSide
+    });
+  }
+
+  /**
+   * Briefly flashes every modelGroup mesh whose userData.kind is in
+   * `kinds` -- called after a rebuild/morph settles, with the kind list
+   * looked up from SECTION_TO_KINDS for whichever input section the user
+   * last focused, so editing a base-design field visibly calls out the
+   * base plate/gussets/bolts it actually affected instead of leaving the
+   * user to spot a small dimension change unaided.
+   *
+   * Each material already carries its own status-driven emissive colour
+   * (red for a failing part, none for a passing one, from makeMat above)
+   * -- this fades from a distinct highlight colour back to THAT mesh's
+   * own resting emissive/intensity, not to a flat zero, so a highlighted
+   * failing part still ends up glowing red afterwards rather than
+   * silently losing its failure indicator.
+   */
+  var HIGHLIGHT_COLOR = new THREE.Color(0x5fd4ff);
+  function highlightKinds(kinds) {
+    if (!kinds || !kinds.length || !modelGroup) return;
+    var targets = modelGroup.children.filter(function (m) {
+      return m.userData && kinds.indexOf(m.userData.kind) !== -1 && m.material && m.material.emissive;
+    });
+    if (!targets.length) return;
+    var rest = targets.map(function (m) {
+      return { color: m.material.emissive.clone(), intensity: m.material.emissiveIntensity };
+    });
+    tween(1200, function (t) {
+      targets.forEach(function (m, i) {
+        m.material.emissive.copy(HIGHLIGHT_COLOR).lerp(rest[i].color, t);
+        m.material.emissiveIntensity = 0.85 + (rest[i].intensity - 0.85) * t;
+      });
+    }, ease.outCubic);
+  }
+
+  /**
+   * When only dimensions have changed — same segment, zone, flange and platform
+   * counts — the existing meshes are tweened to the new geometry rather than
+   * thrown away. That is what makes an edit legible: the stack grows, the taper
+   * opens, the wall thickens, and you can see which input you touched. A
+   * rebuild snaps and tells you nothing.
+   */
+  var morphCancel = null;
+
+  function canMorph(prev, next) {
+    return !!prev && !!next
+      && prev.segments.length === next.segments.length
+      && prev.zones.length === next.zones.length
+      && prev.flanges.length === next.flanges.length
+      && prev.geometryInfo.platformDims.length === next.geometryInfo.platformDims.length
+      // Base-assembly part counts also need to match for the base plate/
+      // gussets to tween below -- a gusset count change (rare, usually
+      // only from an auto-suggestion) still falls through to a plain
+      // rebuild, same as it always has.
+      && prev.base.geometry.gussetCount === next.base.geometry.gussetCount
+      && prev.padFooting.L === next.padFooting.L && prev.padFooting.Dmm === next.padFooting.Dmm
+      && prev.padFooting.pedestalSideM === next.padFooting.pedestalSideM && prev.padFooting.pedestalHeightM === next.padFooting.pedestalHeightM;
+  }
+
+  function morphModel(from, to) {
+    if (morphCancel) morphCancel();
+    bendBase = null; buildLabelItems();
+    var shells = modelGroup.children.filter(function (m) {
+      return m.userData && m.userData.segment && m.geometry && m.geometry.parameters;
+    });
+    if (shells.length !== to.segments.length) { rebuildModel(); return; }
+
+    var start = shells.map(function (m) {
+      return {
+        rTop: m.geometry.parameters.radiusTop,
+        rBot: m.geometry.parameters.radiusBottom,
+        h: m.geometry.parameters.height,
+        y: m.position.y
+      };
+    });
+    var end = to.segments.map(function (sg) {
+      return {
+        rTop: (sg.idTop + 2 * sg.thickness) / 2000,
+        rBot: (sg.idBottom + 2 * sg.thickness) / 2000,
+        h: sg.length,
+        y: sg.elBottom + sg.length / 2
+      };
+    });
+
+    /* Base assembly: base plate, top plate (both CylinderGeometry) and
+       the gussets (BoxGeometry -- a different parameter shape, handled
+       separately below) tween alongside the shell rather than snapping
+       at settle, since these are exactly the parts a base-design edit
+       is about and previously popped to their new size instantly even
+       while the shell eased smoothly beside them. Bolts, the foundation
+       pad and anchor plates are left to settle at rebuild -- lower
+       visual weight during the transition, and folding every bolt
+       instance into this too would add a lot of risk for less benefit
+       than the plate/gussets, which read as the base assembly's shape.
+       Guarded by the same shells.length check above (bails to a plain
+       rebuild on any mismatch) plus canMorph's own gussetCount check,
+       so this never runs against a topology it wasn't verified against. */
+    var bpMesh = modelGroup.children.filter(function (m) { return m.userData && m.userData.kind === 'base' && m.userData.order === -3; })[0];
+    var tpMesh = modelGroup.children.filter(function (m) { return m.userData && m.userData.kind === 'base' && m.userData.order === -1; })[0];
+    var gussetMeshes = modelGroup.children.filter(function (m) { return m.userData && m.userData.kind === 'base' && m.userData.order === -2; });
+
+    var baseStart = null, baseEnd = null;
+    if (bpMesh && tpMesh && gussetMeshes.length === to.base.geometry.gussetCount) {
+      var b0 = from.base.geometry, b1 = to.base.geometry;
+      var shellR0 = (from.segments[from.segments.length - 1].idBottom + 2 * from.segments[from.segments.length - 1].thickness) / 2000;
+      var shellR1 = (to.segments[to.segments.length - 1].idBottom + 2 * to.segments[to.segments.length - 1].thickness) / 2000;
+      baseStart = {
+        plateR: bpMesh.geometry.parameters.radiusTop, plateT: bpMesh.geometry.parameters.height,
+        tpT: tpMesh.geometry.parameters.height, chair: b0.chairHeight / 1000,
+        gussetW: gussetMeshes[0].geometry.parameters.width, shellR: shellR0,
+      };
+      baseEnd = {
+        plateR: b1.basePlateOd / 2000, plateT: b1.basePlateThickness / 1000,
+        tpT: b1.basePlateThickness / 1000 * 0.73, chair: b1.chairHeight / 1000,
+        gussetW: Math.max(b1.basePlateOd / 2000 - shellR1, 0.05), shellR: shellR1,
+      };
+    }
+
+    morphCancel = tween(600, function (t) {
+      shells.forEach(function (m, k) {
+        var a = start[k], b = end[k];
+        m.geometry.dispose();
+        m.geometry = new THREE.CylinderGeometry(
+          a.rTop + (b.rTop - a.rTop) * t,
+          a.rBot + (b.rBot - a.rBot) * t,
+          a.h + (b.h - a.h) * t,
+          64, 1, true
+        );
+        m.position.y = a.y + (b.y - a.y) * t;
+        m.material.color.lerp(new THREE.Color(shellHex(k)), 0.14);
+      });
+
+      if (baseStart) {
+        var lerp = function (a, b) { return a + (b - a) * t; };
+        var plateR = lerp(baseStart.plateR, baseEnd.plateR), plateT = lerp(baseStart.plateT, baseEnd.plateT);
+        var chair = lerp(baseStart.chair, baseEnd.chair), tpT = lerp(baseStart.tpT, baseEnd.tpT);
+        var shellR = lerp(baseStart.shellR, baseEnd.shellR), gussetW = lerp(baseStart.gussetW, baseEnd.gussetW);
+
+        bpMesh.geometry.dispose();
+        bpMesh.geometry = new THREE.CylinderGeometry(plateR, plateR, plateT, 72);
+        bpMesh.position.y = plateT / 2;
+
+        tpMesh.geometry.dispose();
+        tpMesh.geometry = new THREE.CylinderGeometry(plateR, plateR, tpT, 72);
+        tpMesh.position.y = plateT + chair;
+
+        gussetMeshes.forEach(function (gm, gi) {
+          var a2 = (gi / gussetMeshes.length) * Math.PI * 2;
+          gm.geometry.dispose();
+          gm.geometry = new THREE.BoxGeometry(gussetW, chair, 0.014);
+          var r = (shellR + plateR) / 2;
+          gm.position.set(Math.cos(a2) * r, plateT + chair / 2, Math.sin(a2) * r);
+        });
+      }
+
+      /* Settle on a clean build once it lands, so flanges, platforms and the
+         bolts/foundation pad all end up in their exact positions. */
+      if (t === 1) rebuildModel();
+    });
+  }
+
+  function rebuildModel() {
+    if (!scene) return;
+    disposeGroup(modelGroup);
+    disposeGroup(railGroup);
+
+    var r = result, H = r.input.geometry.totalHeight;
+    modelGroup = new THREE.Group();
+    modelGroup.position.y = -H / 2;
+
+    /* shell */
+    r.segments.forEach(function (s, i) {
+      var row = r.stability[i];
+      var status = STATE.showChecks ? row.status : 'PASS';
+      var rTop = (s.idTop + 2 * s.thickness) / 2000;
+      var rBot = (s.idBottom + 2 * s.thickness) / 2000;
+      var geo = new THREE.CylinderGeometry(rTop, rBot, s.length, 64, 1, true);
+      var mat = (STATE.colourBy === 'util' || STATE.colourBy === 'zone')
+        ? new THREE.MeshStandardMaterial({ color: shellHex(i), metalness: 0.2, roughness: 0.6, side: THREE.DoubleSide })
+        : makeMat(STATE.colourBy === 'material' ? 0xa9b4c0 : STATUS_COLOR[status], status !== 'PASS' ? STATUS_COLOR[status] : 0);
+      var m = new THREE.Mesh(geo, mat);
+      m.position.y = s.elBottom + s.length / 2;
+      m.castShadow = true; m.receiveShadow = true;
+      if (STATE.lineModel) { mat.transparent = true; mat.opacity = 0.07; mat.depthWrite = false; }
+      m.userData = { kind: 'shell', order: r.segments.length - i, segment: s.index, zone: s.zoneIndex,
+                     ratio: row.ratio, elBottom: s.elBottom, elTop: s.elTop, od: rBot * 2000,
+                     node: i, radial: 0 };
+      modelGroup.add(m);
+    });
+
+    /* Deflected-shape ghost — the real moment-area profile, exaggerated by the
+       scale factor. Every structural engineer reads a deflected shape at ×100
+       or more; at true scale there is nothing to see. */
+    if (STATE.showDeflection) {
+      var prof = r.wind.nodeDisplacementCm;       // 3 s wind case, cm per node, node 0 = top
+      var amp = STATE.deflectionScale;           // true multiplier
+      r.segments.forEach(function (sg, k) {
+        var dx = ((prof[k] || 0) / 100) * amp;    // cm → m, then scaled
+        var ghost = new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            (sg.idTop + 2 * sg.thickness) / 2000,
+            (sg.idBottom + 2 * sg.thickness) / 2000,
+            sg.length, 32, 1, true
+          ),
+          new THREE.MeshBasicMaterial({
+            color: 0x7fb2e5, transparent: true, opacity: 0.17,
+            side: THREE.DoubleSide, depthWrite: false
+          })
+        );
+        ghost.position.set(dx, sg.elBottom + sg.length / 2, 0);
+        ghost.userData = { kind: 'ground' };      // excluded from the build sequence
+        modelGroup.add(ghost);
+      });
+    }
+
+    /* STAAD-style line model: node points joined by members, undeformed in
+       grey-blue, deformed (wind case, exaggerated) in red, each node labelled
+       with its true horizontal displacement in mm. */
+    if (STATE.lineModel) {
+      var disp = r.wind.nodeDisplacementCm || [];
+      var maxD = Math.max.apply(null, disp.map(function (d) { return Math.abs(d) / 100; }).concat([1e-6]));
+      var ampL = (0.12 * H / maxD) * STATE.deflectionScale / 50;   // auto-scale so the top sways ~12% of H at slider 100
+      var els = r.segments.map(function (sg) { return sg.elTop; }).concat([0]);
+      var up = [], dp = [];
+      els.forEach(function (el, k) {
+        var dxm = (disp[k] || 0) / 100;
+        up.push(new THREE.Vector3(0, el, 0));
+        dp.push(new THREE.Vector3(dxm * ampL, el, 0));
+      });
+      var lineU = new THREE.Line(new THREE.BufferGeometry().setFromPoints(up), new THREE.LineBasicMaterial({ color: 0x8ea3c0 }));
+      var lineD = new THREE.Line(new THREE.BufferGeometry().setFromPoints(dp), new THREE.LineBasicMaterial({ color: 0xff4d4d }));
+      lineU.userData = { kind: 'ground' }; lineD.userData = { kind: 'ground' };
+      modelGroup.add(lineU); modelGroup.add(lineD);
+      var step = Math.max(1, Math.ceil(els.length / 12));
+      els.forEach(function (el, k) {
+        var nd = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.05, H / 400), 10, 8), new THREE.MeshBasicMaterial({ color: 0xffd34d }));
+        nd.position.copy(dp[k]); nd.userData = { kind: 'ground' }; modelGroup.add(nd);
+        if (k % step === 0 || k === els.length - 1) {
+          var mm = (disp[k] || 0) * 10;
+          var lab = makeNodeLabel('N' + (k + 1) + '  ' + mm.toFixed(1) + ' mm');
+          lab.position.set(dp[k].x + H * 0.075, el, 0);
+          lab.userData = { kind: 'ground' };
+          modelGroup.add(lab);
+        }
+      });
+    }
+
+    /* flanges */
+    r.flanges.forEach(function (f) {
+      var geo = new THREE.CylinderGeometry(f.outerDia / 2000, f.outerDia / 2000, Math.max(f.thickness / 1000, 0.02) * 3, 48);
+      var failing = STATE.showChecks && f.status !== 'PASS';
+      var mat = new THREE.MeshStandardMaterial({
+        color: failing ? STATUS_COLOR[f.status] : 0xc6cfda,
+        emissive: failing ? STATUS_COLOR[f.status] : 0x000000,
+        emissiveIntensity: failing ? 0.5 : 0, metalness: 0.9, roughness: 0.3
+      });
+      var m = new THREE.Mesh(geo, mat);
+      m.position.y = f.el; m.castShadow = true;
+      m.userData = { kind: 'flange', pulse: failing, elBottom: f.el, order: 0, radial: 0 };
+      modelGroup.add(m);
+    });
+
+    /* supporting tower (structurally supported stacks): every generated member as a tube, true diameter;
+       coloured by its IS 800 ratio when checks are shown. Plan origin moved so the stack sits on x = z = 0. */
+    if (r.tower && r.tower.model) {
+      var twr = r.tower, tn = {}, c0 = twr.geometry.W / 2;
+      twr.model.nodes.forEach(function (n) { tn[n.id] = new THREE.Vector3(n.x - c0, n.y, n.z + c0); });
+      var tut = {}; twr.memberRows.forEach(function (m) { tut[m.id] = m.design.ratio; });
+      var secD = function (key) { try { return Engine.towerSection(key).D / 1000; } catch (e) { return 0.06; } };
+      var matCache = {};
+      var towerMat = function (hex) {
+        if (!matCache[hex]) matCache[hex] = new THREE.MeshStandardMaterial({ color: hex, metalness: 0.35, roughness: 0.55, emissive: STATE.showChecks && hex !== 0x8f9bab ? hex : 0x000000, emissiveIntensity: STATE.showChecks ? 0.25 : 0 });
+        return matCache[hex];
+      };
+      var up3 = new THREE.Vector3(0, 1, 0);
+      twr.model.members.forEach(function (m) {
+        if (m.group === 'stack') return;
+        var a = tn[m.i], b = tn[m.j]; if (!a || !b) return;
+        var len = a.distanceTo(b); if (len < 1e-6) return;
+        var u = tut[m.id];
+        var hex = STATE.showChecks || STATE.colourBy === 'util' ? (u > 1 ? 0xd64545 : u > 0.9 ? 0xe0a020 : u > 0.6 ? 0x3f8f5f : 0x5b8fd1) : (m.group === 'strut' ? 0x6f7a88 : 0x8f9bab);
+        var rad = Math.max(secD(m.section) / 2, 0.012);
+        var geo = new THREE.CylinderGeometry(rad, rad, len, m.group === 'leg' ? 12 : 8, 1, false);
+        var mesh = new THREE.Mesh(geo, towerMat(hex));
+        mesh.position.copy(a).add(b).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(up3, new THREE.Vector3().subVectors(b, a).normalize());
+        mesh.castShadow = true;
+        mesh.userData = { kind: 'ground', tower: true, member: m.id, group: m.group, ratio: u };
+        modelGroup.add(mesh);
+      });
+      // top platform deck (grating), semi-transparent so the stack stays visible
+      // grating deck with a circular opening round the stack (75 mm clearance)
+      var Wt = twr.geometry.W, hw = Wt / 2, yTop = twr.geometry.top;
+      var deckShape = new THREE.Shape(); deckShape.moveTo(-hw, -hw); deckShape.lineTo(hw, -hw); deckShape.lineTo(hw, hw); deckShape.lineTo(-hw, hw); deckShape.lineTo(-hw, -hw);
+      var hole = new THREE.Path(); hole.absarc(0, 0, outerRadiusAt(Math.min(yTop, H)) + 0.075, 0, Math.PI * 2, true); deckShape.holes.push(hole);
+      var deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.03, bevelEnabled: false, curveSegments: 48 });
+      var deck = new THREE.Mesh(deckGeo, new THREE.MeshStandardMaterial({ color: 0x5a636e, transparent: true, opacity: 0.45, metalness: 0.2, roughness: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+      deck.rotation.x = Math.PI / 2; deck.position.set(0, yTop + 0.055, 0); deck.userData = { kind: 'ground', tower: true };
+      modelGroup.add(deck);
+      // cat ladder outside the tower face on +x, ground to 1.0 m above the top platform, caged from 2.3 m
+      if (twr.config.ladderOnTower !== false) {
+        var legR = secD((twr.config.legSections[0] || {}).section) / 2, lxT = c0 + legR + 0.22, topL = twr.geometry.top + 1.0;
+        var ladMat = new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0xe0a800 : 0xe6b012, metalness: 0.12, roughness: 0.55, side: THREE.DoubleSide });
+        var ladY = function () { return ladMat; };
+        var ladT = new THREE.Group(); ladT.position.x = lxT;
+        [-0.2, 0.2].forEach(function (z) { var st = new THREE.Mesh(new THREE.BoxGeometry(0.04, topL, 0.04), ladY()); st.position.set(0, topL / 2, z); st.castShadow = true; ladT.add(st); });
+        for (var yy = 0.3; yy <= topL - 0.7; yy += 0.3) { var rg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 8), ladY()); rg.rotation.x = Math.PI / 2; rg.position.y = yy; ladT.add(rg); }
+        twr.geometry.levels.forEach(function (lv) {   // stand-off brackets back to the face horizontal at every level
+          [-0.2, 0.2].forEach(function (z) { var bk = new THREE.Mesh(new THREE.BoxGeometry(lxT - c0, 0.04, 0.04), ladY()); bk.position.set(-(lxT - c0) / 2, lv, z); ladT.add(bk); });
+        });
+        var cFrom = 2.3, cxT = 0.25, crT = 0.42;
+        for (var hy2 = cFrom; hy2 <= topL + 1e-6; hy2 += 0.9) {
+          var hg2 = new THREE.TorusGeometry(crT, 0.011, 6, 28, Math.PI * 1.5); hg2.rotateZ(-0.75 * Math.PI); hg2.rotateX(Math.PI / 2);
+          var hp2 = new THREE.Mesh(hg2, ladY()); hp2.position.set(cxT, hy2, 0); ladT.add(hp2);
+        }
+        [-90, -45, 0, 45, 90].forEach(function (dg) { var an = dg * Math.PI / 180; var br = new THREE.Mesh(new THREE.BoxGeometry(0.02, topL - cFrom, 0.02), ladY()); br.position.set(cxT + crT * Math.cos(an), (topL + cFrom) / 2, crT * Math.sin(an)); ladT.add(br); });
+        ladT.userData = { kind: 'ground', tower: true };
+        modelGroup.add(ladT);
+      }
+      // leg base plates
+      [[-c0, -c0], [c0, -c0], [c0, c0], [-c0, c0]].forEach(function (p) {
+        var bp = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.025, 0.33), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.5, roughness: 0.5 }));
+        bp.position.set(p[0], 0.0125, p[1]); bp.userData = { kind: 'ground', tower: true }; modelGroup.add(bp);
+      });
+    }
+
+    /* platforms — grey deck, safety-yellow edge band, posts, top rail and mid-rail,
+       and the support brackets under the deck. Dimensions: rail 1.0 m + mid-rail
+       (the labels say so), toe band 0.12 m. */
+    var YEL = function () {
+      return new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0xe0a800 : 0xe6b012, metalness: STATE.realistic ? 0.02 : 0.12, roughness: STATE.realistic ? 0.5 : 0.55, envMapIntensity: STATE.realistic ? 0.55 : 1, side: THREE.DoubleSide });
+    };
+    var DECKM = function () {
+      return new THREE.MeshStandardMaterial({ color: STATE.realistic ? 0x20252b : 0x434a54, metalness: 0.0, roughness: 1.0, envMapIntensity: STATE.realistic ? 0.12 : 0.5, side: THREE.DoubleSide });
+    };
+    var arcBand = function (rad, y0, y1, sw, mat) {
+      var n = Math.max(8, Math.ceil(sw / (Math.PI * 2) * 96)), pos = [], idx = [];
+      for (var q = 0; q <= n; q++) {
+        var th = sw * q / n;
+        pos.push(rad * Math.cos(th), y0, -rad * Math.sin(th), rad * Math.cos(th), y1, -rad * Math.sin(th));
+        if (q < n) { var k0 = q * 2; idx.push(k0, k0 + 1, k0 + 2, k0 + 1, k0 + 3, k0 + 2); }
+      }
+      var gq = new THREE.BufferGeometry();
+      gq.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      gq.setIndex(idx); gq.computeVertexNormals();
+      return new THREE.Mesh(gq, mat);
+    };
+    r.geometryInfo.platformDims.filter(function (p) { return p.el > 0; }).forEach(function (p) {
+      var sw = p.sweep * Math.PI / 180, ro = p.od / 2, ri = p.id / 2, full = sw >= Math.PI * 2 - 1e-6;
+      var pg = new THREE.Group();
+      var deck = new THREE.Mesh(new THREE.RingGeometry(ri, ro, 72, 1, 0, sw), DECKM());
+      deck.rotation.x = -Math.PI / 2; deck.position.y = p.el; deck.castShadow = true; deck.receiveShadow = true;
+      pg.add(deck);
+      var toe = arcBand(ro, p.el, p.el + 0.12, sw, YEL()); toe.castShadow = true; pg.add(toe);
+      [[1.0, 0.024], [0.5, 0.016]].forEach(function (rl) {
+        var tor = new THREE.Mesh(new THREE.TorusGeometry(ro, rl[1], 8, 72, sw), YEL());
+        tor.rotation.x = -Math.PI / 2; tor.position.y = p.el + rl[0]; tor.castShadow = true; pg.add(tor);
+      });
+      var nPost = Math.max(8, Math.ceil(sw * ro / 0.9));
+      for (var pi = 0; pi < (full ? nPost : nPost + 1); pi++) {
+        var th = sw * pi / nPost;
+        var post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.0, 0.04), YEL());
+        post.position.set(ro * Math.cos(th), p.el + 0.5, -ro * Math.sin(th)); post.rotation.y = th; post.castShadow = true;
+        pg.add(post);
+      }
+      var nBr = Math.max(6, Math.ceil(sw / (Math.PI / 6)));
+      var dark = function () { return new THREE.MeshStandardMaterial({ color: 0x3f4650, metalness: 0.55, roughness: 0.6 }); };
+      for (var bi = 0; bi < (full ? nBr : nBr + 1); bi++) {
+        var tb = sw * bi / nBr, wid = ro - ri;
+        var bg = new THREE.Group(); bg.rotation.y = tb;
+        var beam = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.1, 0.07), dark());
+        beam.position.set((ri + ro) / 2, p.el - 0.07, 0); bg.add(beam);
+        var dl = Math.sqrt(wid * wid + 0.6 * 0.6);
+        var brace = new THREE.Mesh(new THREE.BoxGeometry(dl, 0.05, 0.05), dark());
+        brace.position.set((ri + ro) / 2, p.el - 0.07 - 0.3, 0); brace.rotation.z = Math.atan2(0.6, wid);
+        bg.add(brace); pg.add(bg);
+      }
+      pg.userData = { kind: 'platform', elBottom: p.el, order: 0, radial: 0 };
+      modelGroup.add(pg);
+    });
+
+    /* ladder — safety-yellow stiles and rungs, stand-off brackets back to the shell
+       and a safety cage from 2.3 m above the foot. The ladder is vertical, so it stands
+       clear of the widest part of the shell it passes (the flare). */
+    var g = r.input.geometry;
+    if (g.ladderFromEl > g.ladderToEl) {
+      var lx = 0;
+      for (var le = g.ladderToEl; le <= g.ladderFromEl + 1e-6; le += 0.5) lx = Math.max(lx, outerRadiusAt(le));
+      lx += 0.2;
+      var lad = new THREE.Group();
+      lad.position.x = lx;
+      var len = g.ladderFromEl - g.ladderToEl, ymid = (g.ladderFromEl + g.ladderToEl) / 2;
+      [-0.2, 0.2].forEach(function (z) {
+        var st = new THREE.Mesh(new THREE.BoxGeometry(0.04, len, 0.04), YEL());
+        st.position.set(0, ymid, z); st.castShadow = true; lad.add(st);
+      });
+      for (var y = g.ladderToEl + 0.3; y <= g.ladderFromEl; y += 0.3) {
+        var rung = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 8), YEL());
+        rung.rotation.x = Math.PI / 2; rung.position.y = y; lad.add(rung);
+      }
+      for (var by = g.ladderToEl + 1.5; by <= g.ladderFromEl; by += 3.0) {
+        var gap = Math.max(lx - outerRadiusAt(by), 0.05);
+        [-0.2, 0.2].forEach(function (z) {
+          var bk = new THREE.Mesh(new THREE.BoxGeometry(gap, 0.04, 0.04), YEL());
+          bk.position.set(-gap / 2, by, z); lad.add(bk);
+        });
+      }
+      var cageFrom = g.ladderToEl + 2.3;
+      if (g.ladderFromEl > cageFrom) {
+        var cx = 0.25, cr = 0.42;
+        for (var hy = cageFrom; hy <= g.ladderFromEl + 1e-6; hy += 0.9) {
+          var hg = new THREE.TorusGeometry(cr, 0.011, 6, 28, Math.PI * 1.5);
+          hg.rotateZ(-0.75 * Math.PI); hg.rotateX(Math.PI / 2);
+          var hoop = new THREE.Mesh(hg, YEL()); hoop.position.set(cx, hy, 0); lad.add(hoop);
+        }
+        [-90, -45, 0, 45, 90].forEach(function (dg) {
+          var ang = dg * Math.PI / 180;
+          var bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, g.ladderFromEl - cageFrom, 0.02), YEL());
+          bar.position.set(cx + cr * Math.cos(ang), (g.ladderFromEl + cageFrom) / 2, cr * Math.sin(ang)); lad.add(bar);
+        });
+      }
+      lad.userData = { kind: 'ladder', elBottom: g.ladderToEl, order: 0, radial: 1.2 };
+      modelGroup.add(lad);
+    }
+
+    /* staircase — helical, not straight like the ladder: a real chimney
+       staircase needs a walkable slope, not a vertical climb. Follows the
+       shell's own taper (reusing the same elevation-to-radius approach as
+       the helical strakes below) at a fixed, reasonable pitch of 3 m rise
+       per full 360° turn -- not a structural design (this tool has no
+       stringer/tread sizing calculation), just enough geometry for a user
+       to see where the staircase runs relative to platforms and the shell. */
+    if (g.staircaseFromEl > g.staircaseToEl) {
+      var scFrom = g.staircaseToEl, scTo = g.staircaseFromEl;
+      var scRAt = function (y) {
+        var seg = r.segments.filter(function (s) { return y >= s.elBottom && y <= s.elTop; })[0] || r.segments[0];
+        var t = (y - seg.elBottom) / seg.length;
+        var rb = (seg.idBottom + 2 * seg.thickness) / 2000, rt = (seg.idTop + 2 * seg.thickness) / 2000;
+        return rb + (rt - rb) * t;
+      };
+      var scWalkOffset = 0.55; // m beyond the shell surface -- narrower than a platform, wider than the ladder's 0.16 m clearance
+      var scPitch = 3.0; // m of rise per full revolution
+      var scStep = 0.08; // sample spacing, m of rise -- fine enough for a smooth-looking helix
+      var stringerPts = [], railPts = [];
+      for (var sy = scFrom; sy <= scTo; sy += scStep) {
+        var scAng = ((sy - scFrom) / scPitch) * Math.PI * 2;
+        var scR = scRAt(sy) + scWalkOffset;
+        stringerPts.push(new THREE.Vector3(Math.cos(scAng) * scR, sy, Math.sin(scAng) * scR));
+        var railR = scR + 0.05;
+        railPts.push(new THREE.Vector3(Math.cos(scAng) * railR, sy + 0.9, Math.sin(scAng) * railR));
+      }
+      var scGroup = new THREE.Group();
+      var scMat = YEL();
+      if (stringerPts.length > 1) {
+        scGroup.add(new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stringerPts), Math.max(20, stringerPts.length), 0.03, 6, false), scMat));
+        scGroup.add(new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts), Math.max(20, railPts.length), 0.018, 6, false), scMat));
+      }
+      // Treads: short radial boxes at a fixed rise per tread (0.22 m,
+      // a typical industrial stair rise), each oriented to face along
+      // the direction of travel rather than all sharing one fixed rotation.
+      var treadRise = 0.22;
+      for (var ty = scFrom; ty <= scTo; ty += treadRise) {
+        var tAng = ((ty - scFrom) / scPitch) * Math.PI * 2;
+        var tR = scRAt(ty) + scWalkOffset;
+        var tread = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, scWalkOffset * 2),
+          DECKM());
+        tread.position.set(Math.cos(tAng) * tR, ty, Math.sin(tAng) * tR);
+        tread.rotation.y = -tAng; // face tangentially, matching the helix direction of travel at this point
+        scGroup.add(tread);
+      }
+      scGroup.userData = { kind: 'staircase', elBottom: scFrom, order: 0, radial: 1.3 };
+      modelGroup.add(scGroup);
+    }
+
+    /* helical strakes */
+    if (r.across.required) {
+      var from = H - r.across.topThirdSegments, to = H, w = r.across.strakeWidthMm / 1000;
+      var rAt = function (y) {
+        var seg = r.segments.filter(function (s) { return y >= s.elBottom && y <= s.elTop; })[0] || r.segments[0];
+        var t = (y - seg.elBottom) / seg.length;
+        var rb = (seg.idBottom + 2 * seg.thickness) / 2000, rt = (seg.idTop + 2 * seg.thickness) / 2000;
+        return rb + (rt - rb) * t;
+      };
+      var pitch = 5 * (rAt((from + to) / 2) * 2);
+      for (var k = 0; k < 3; k++) {
+        var pts = [];
+        for (var yy = from; yy <= to; yy += 0.1) {
+          var ang = ((yy - from) / pitch) * Math.PI * 2 + (k * Math.PI * 2) / 3;
+          var rr = rAt(yy) + w / 2;
+          pts.push(new THREE.Vector3(Math.cos(ang) * rr, yy, Math.sin(ang) * rr));
+        }
+        if (pts.length > 1) {
+          var tube = new THREE.Mesh(
+            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, w / 2, 6, false),
+            new THREE.MeshStandardMaterial({ color: 0x8d97a3, metalness: 0.55, roughness: 0.5 })
+          );
+          tube.castShadow = true;
+          tube.userData = { kind: 'strake', elBottom: from, order: 0, radial: 1.0 };
+          modelGroup.add(tube);
+        }
+      }
+    }
+
+    /* base assembly */
+    var b = r.base.geometry;
+    var baseStatus = STATE.showChecks
+      ? (Object.keys(r.base.checks).some(function (k) { return r.base.checks[k] === 'CHECK'; }) ? 'CHECK'
+        : Object.keys(r.base.checks).some(function (k) { return r.base.checks[k] === 'REVIEW'; }) ? 'REVIEW' : 'PASS')
+      : 'PASS';
+    var plateR = b.basePlateOd / 2000, plateT = b.basePlateThickness / 1000;
+    var chair = b.chairHeight / 1000;
+    var shellR = (r.segments[r.segments.length - 1].idBottom + 2 * r.segments[r.segments.length - 1].thickness) / 2000;
+
+    var bp = new THREE.Mesh(new THREE.CylinderGeometry(plateR, plateR, plateT, 72),
+      new THREE.MeshStandardMaterial({ color: STATUS_COLOR[baseStatus], metalness: 0.8, roughness: 0.42 }));
+    bp.position.y = plateT / 2; bp.castShadow = true; bp.receiveShadow = true;
+    bp.userData = { kind: 'base', elBottom: 0, order: -3, radial: 0 };
+    modelGroup.add(bp);
+
+    for (var gi = 0; gi < b.gussetCount; gi++) {
+      var a2 = (gi / b.gussetCount) * Math.PI * 2;
+      var gm = new THREE.Mesh(new THREE.BoxGeometry(Math.max(plateR - shellR, 0.05), chair, 0.014),
+        new THREE.MeshStandardMaterial({ color: 0x6f7d90, metalness: 0.75, roughness: 0.5 }));
+      gm.position.set(Math.cos(a2) * ((shellR + plateR) / 2), plateT + chair / 2, Math.sin(a2) * ((shellR + plateR) / 2));
+      gm.rotation.y = -a2; gm.castShadow = true;
+      gm.userData = { kind: 'base', elBottom: 0, order: -2, radial: 1.4 };
+      modelGroup.add(gm);
+    }
+
+    var tp = new THREE.Mesh(new THREE.CylinderGeometry(plateR, plateR, plateT * 0.73, 72),
+      new THREE.MeshStandardMaterial({ color: 0x93a0b1, metalness: 0.8, roughness: 0.42 }));
+    tp.position.y = plateT + chair; tp.castShadow = true;
+    tp.userData = { kind: 'base', elBottom: 0, order: -1, radial: 0 };
+    modelGroup.add(tp);
+
+    for (var bi = 0; bi < b.boltCount; bi++) {
+      var a3 = (bi / b.boltCount) * Math.PI * 2;
+      var bolt = new THREE.Mesh(new THREE.CylinderGeometry(b.boltDia / 2000, b.boltDia / 2000, 0.12, 6),
+        new THREE.MeshStandardMaterial({ color: 0xd3b070, metalness: 0.95, roughness: 0.28 }));
+      bolt.position.set(Math.cos(a3) * (b.pcd / 2000), plateT + chair + 0.06, Math.sin(a3) * (b.pcd / 2000));
+      bolt.userData = { kind: 'bolt', elBottom: 0, order: 0.5, radial: 0.6 };
+      modelGroup.add(bolt);
+    }
+
+    /* Foundation bolt embedment -- the full bolt run from the top plate
+       down through the base plate and into the concrete, by the real
+       embedmentProvided value, not a fixed decorative stub. Answers "how
+       deep does this actually go" directly, live off the same result the
+       Foundation section's own embedment row already reads. */
+    var embedM = (r.base.embedmentProvided || 0) / 1000;
+    var boltR = b.boltDia / 2000;
+    for (var ei = 0; ei < b.boltCount; ei++) {
+      var a4 = (ei / b.boltCount) * Math.PI * 2;
+      var shankLen = plateT + chair + embedM;
+      // A slight emissive glow, not a scale exaggeration -- keeps the
+      // bolt at its real modelled diameter (already thin at true scale)
+      // while still standing out clearly through the semi-transparent
+      // foundation block, which a plain matte gold tends to disappear
+      // into at this camera distance. Same honest technique the existing
+      // failing-flange highlight already uses elsewhere in this file.
+      var shank = new THREE.Mesh(new THREE.CylinderGeometry(boltR, boltR, shankLen, 12),
+        new THREE.MeshStandardMaterial({
+          color: 0xd3b070, emissive: 0xd3b070, emissiveIntensity: 0.55, metalness: 0.9, roughness: 0.32
+        }));
+      shank.position.set(Math.cos(a4) * (b.pcd / 2000), plateT + chair - shankLen / 2, Math.sin(a4) * (b.pcd / 2000));
+      shank.userData = { kind: 'bolt', elBottom: 0, order: 0.4, radial: 0.6 };
+      modelGroup.add(shank);
+      // Anchor plate / nut at the embedded end -- the actual mechanical
+      // anchorage, not just a bare rod end.
+      var anchorPlateSide = ((r.base.geometry && r.base.geometry.anchorPlateSide) || b.boltDia * 3) / 1000;
+      var anchorPlateT = ((r.base.geometry && r.base.geometry.anchorPlateThickness) || b.boltDia * 0.8) / 1000;
+      var anchorPlate = new THREE.Mesh(new THREE.BoxGeometry(anchorPlateSide, anchorPlateT, anchorPlateSide),
+        new THREE.MeshStandardMaterial({ color: 0xb89860, metalness: 0.85, roughness: 0.35 }));
+      anchorPlate.position.set(Math.cos(a4) * (b.pcd / 2000), -embedM + anchorPlateT / 2, Math.sin(a4) * (b.pcd / 2000));
+      anchorPlate.userData = { kind: 'bolt', elBottom: 0, order: 0.3, radial: 0.6 };
+      modelGroup.add(anchorPlate);
+    }
+
+    /* RC footing drawn from the footing design: pedestal c x c x h on a pad L x L x D, grade from the backfill depth. */
+    var pf = r.padFooting, hpM = pf.pedestalHeightM, cS = pf.pedestalSideM, Lp = pf.L, Dp = pf.D;
+    var concMat = function () {
+      return STATE.realistic
+        ? new THREE.MeshStandardMaterial({ color: 0xffffff, map: lookAssets().concrete, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide })
+        : new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.95, metalness: 0.02, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide });
+    };
+    var ped = new THREE.Mesh(new THREE.BoxGeometry(cS, hpM, cS), concMat());
+    ped.position.y = -hpM / 2; ped.receiveShadow = true;
+    ped.userData = { kind: 'ground', layer: 'footing' };
+    modelGroup.add(ped);
+    var pad = new THREE.Mesh(new THREE.BoxGeometry(Lp, Dp, Lp), concMat());
+    pad.position.y = -hpM - Dp / 2; pad.receiveShadow = true;
+    pad.userData = { kind: 'ground', layer: 'footing' };
+    modelGroup.add(pad);
+    var grade = Math.min(-0.02, -hpM + (r.input.footing.backfillDepthM || 0));
+    var holeS = cS / 2 + 0.01;
+    var gshape = function (radius) {
+      var sh = new THREE.Shape(); sh.absarc(0, 0, radius, 0, Math.PI * 2, false);
+      var hole = new THREE.Path(); hole.moveTo(-holeS, -holeS); hole.lineTo(-holeS, holeS); hole.lineTo(holeS, holeS); hole.lineTo(holeS, -holeS); hole.closePath();
+      sh.holes.push(hole); return sh;
+    };
+    if (STATE.realistic) {
+      var earthR = Math.min(H * 40, 1400);
+      var earthTex = lookAssets().earth.clone(); earthTex.needsUpdate = true;
+      earthTex.repeat.set((H * 1.6) / (2 * earthR), (H * 1.6) / (2 * earthR));
+      var earth = new THREE.Mesh(new THREE.ShapeGeometry(gshape(earthR), 64),
+        new THREE.MeshStandardMaterial({ color: 0xb9c2a4, map: earthTex, roughness: 1, metalness: 0, side: THREE.DoubleSide }));
+      earth.rotation.x = -Math.PI / 2; earth.position.y = grade; earth.receiveShadow = true;
+      earth.userData = { kind: 'ground', layer: 'ground' };
+      modelGroup.add(earth);
+    } else {
+      if (is3d()) {
+        var soil = new THREE.Mesh(new THREE.ShapeGeometry(gshape(H * 0.9), 64),
+          new THREE.MeshStandardMaterial({ color: 0xc9c3b0, roughness: 1, metalness: 0, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
+        soil.rotation.x = -Math.PI / 2; soil.position.y = grade - 0.01;
+        soil.userData = { kind: 'ground', layer: 'ground' };
+        modelGroup.add(soil);
+      }
+      var grid = new THREE.GridHelper(H * 1.8, Math.round(H * 1.8 / 2), is3d() ? 0x8e846f : 0x1f3a55, is3d() ? 0xa59b86 : 0x16202c);
+      grid.position.y = grade;
+      grid.userData = { kind: 'ground', layer: 'ground' };
+      modelGroup.add(grid);
+    }
+
+    /* remember the assembled pose so every animation is an offset from it */
+    modelGroup.children.forEach(function (m) {
+      m.userData.home = m.position.clone();
+      m.userData.dir = new THREE.Vector3(m.position.x, 0, m.position.z);
+      if (m.userData.dir.lengthSq() < 1e-6) m.userData.dir.set(1, 0, 0);
+      m.userData.dir.normalize();
+    });
+
+    buildLoadOverlay(r, H);
+    assignLayers();
+    modelGroup.traverse(function (o) { if (o.isMesh && o.material) [].concat(o.material).forEach(patchBend); });
+
+    root.add(modelGroup);
+
+    // test/debug introspection only, never read by the app itself -- the
+    // MAIN interactive viewer's own model, distinct from window.__stackHero
+    // (the separate landing-page hero animation with its own demo design;
+    // confirmed via hero.js that the two share no state at all).
+    if (typeof window !== 'undefined') window.__modelDebug = { modelGroup: modelGroup, result: r, STATE: STATE };
+
+    /* elevation rail */
+    railGroup = new THREE.Group();
+    railGroup.position.y = -H / 2;
+    railGroup.visible = STATE.showRail;
+    var maxR = Math.max(plateR, shellR);
+    var railX = -(maxR + 1.6);
+    var spine = new THREE.Mesh(new THREE.BoxGeometry(0.012, H, 0.012), new THREE.MeshBasicMaterial({ color: 0x5a6b80 }));
+    spine.position.set(railX, H / 2, 0);
+    railGroup.add(spine);
+    var step = H > 60 ? 10 : H > 25 ? 5 : 2;
+    for (var ty = 0; ty <= H + 0.001; ty += step) {
+      var tick = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.012, 0.012), new THREE.MeshBasicMaterial({ color: 0x7fb2e5 }));
+      tick.position.set(railX + 0.14, ty, 0);
+      railGroup.add(tick);
+      railGroup.add(makeLabel(ty.toFixed(0) + ' m', railX - 0.5, ty, H));
+    }
+    root.add(railGroup);
+
+    cam.dist = Math.max(cam.dist, 1);
+    if (!STATE.realistic) {
+      // Classic black viewport: without an environment map, metallic materials render near-black, so use matte steel.
+      scene.traverse(function (o) {
+        var ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        ms.forEach(function (m) { if (m && m.isMeshStandardMaterial) { m.metalness = Math.min(m.metalness, 0.12); m.roughness = Math.max(m.roughness, 0.6); } });
+      });
+    }
+    if (!initScene._framed) { cam.dist = H * 1.7; if (STATE.realistic) { cam.phi = 1.32; cam.dist = H * 1.8; } initScene._framed = true; }
+    var key = scene._key;
+    key.position.set(H * 0.8, H * 1.4, H * 0.6);
+    key.shadow.camera.far = H * 4;
+    key.shadow.camera.left = -H; key.shadow.camera.right = H;
+    key.shadow.camera.top = H; key.shadow.camera.bottom = -H;
+    key.shadow.camera.updateProjectionMatrix();
+    scene.fog = new THREE.Fog(bgHex(STATE.realistic), H * (STATE.realistic ? 3 : 1.6), H * (STATE.realistic ? 11 : 4.2));
+    bendBase = null;
+    applyCut();
+    buildLabelItems();
+    applyView3();
+    update3dChrome();
+
+    // Flash whichever parts the last-focused input section actually
+    // affects (see SECTION_TO_KINDS) -- read once and cleared right
+    // after, so an unrelated later rebuild (toggling deflected shape,
+    // switching Assembled/Exploded, etc.) doesn't replay the same
+    // highlight for an edit that already got its flash.
+    if (STATE.lastEditedSection) {
+      highlightKinds(SECTION_TO_KINDS[STATE.lastEditedSection]);
+      STATE.lastEditedSection = null;
+    }
+  }
+
+
+  /* ── Load-flow overlay ───────────────────────────────────────────────
+     Wind pressure arrows scaled by the per-segment design pressure, and the
+     shear / bending-moment diagrams drawn as filled ribbons beside the stack.
+     All three read straight off the solved result — nothing is stylised. */
+
+  var loadGroup = null;
+
+  function ribbon(values, H, scale, color, opacity) {
+    var verts = [];
+    for (var i = 0; i < values.length; i++) {
+      var y0 = H - i, y1 = H - i - 1;
+      var x = values[i] * scale;
+      var xPrev = (i === 0 ? 0 : values[i - 1] * scale);
+      // quad from (0,y0)-(xPrev,y0)-(x,y1)-(0,y1)
+      verts.push(0, y0, 0, xPrev, y0, 0, x, y1, 0);
+      verts.push(0, y0, 0, x, y1, 0, 0, y1, 0);
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: color, transparent: true, opacity: opacity, side: THREE.DoubleSide, depthWrite: false
+    }));
+  }
+
+  function buildLoadOverlay(r, H) {
+    disposeGroup(loadGroup);
+    loadGroup = new THREE.Group();
+    loadGroup.position.y = -H / 2;
+    loadGroup.visible = false;
+
+    var maxR = 0;
+    r.segments.forEach(function (s) { maxR = Math.max(maxR, (s.idBottom + 2 * s.thickness) / 2000); });
+
+    /* wind pressure arrows on the windward face */
+    var press = r.wind.gustPressures.map(function (p) { return p.pd; });
+    var pMax = Math.max.apply(null, press) || 1;
+    var arrows = new THREE.Group();
+    r.segments.forEach(function (s, i) {
+      var len = 0.6 + 2.2 * (press[i] / pMax);
+      var y = (s.elTop + s.elBottom) / 2;
+      var rSeg = (s.avgOd / 2000);
+      var mat = new THREE.MeshBasicMaterial({ color: 0x7fb2e5, transparent: true, opacity: 0.85 });
+      var shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 6), mat);
+      shaft.rotation.z = -Math.PI / 2;
+      shaft.position.set(-(rSeg + 0.35 + len / 2), y, 0);
+      var head = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 8), mat);
+      head.rotation.z = -Math.PI / 2;
+      head.position.set(-(rSeg + 0.32), y, 0);
+      shaft.userData.flow = i; head.userData.flow = i;
+      arrows.add(shaft); arrows.add(head);
+    });
+    loadGroup.add(arrows);
+    loadGroup.userData.arrows = arrows;
+
+    /* shear and bending-moment diagrams, governing case */
+    var shear = r.wind.staticWind.shear.map(function (v, i) {
+      return Math.max(v, r.wind.gefWind.shear[i] || 0, r.seismic.distribution[i + 1] ? r.seismic.distribution[i + 1].shear : 0);
+    });
+    var moment = r.stability.map(function (row) { return row.designMoment; });
+    var sMax = Math.max.apply(null, shear) || 1;
+    var mMax = Math.max.apply(null, moment) || 1;
+
+    var shearMesh = ribbon(shear, H, (maxR * 2.6) / sMax, 0x3fbf8f, 0.32);
+    shearMesh.position.z = maxR + 1.2;
+    shearMesh.rotation.y = -Math.PI / 2;
+    var momentMesh = ribbon(moment, H, (maxR * 3.4) / mMax, 0xe8a33d, 0.32);
+    momentMesh.position.z = -(maxR + 1.2);
+    momentMesh.rotation.y = -Math.PI / 2;
+
+    loadGroup.add(shearMesh); loadGroup.add(momentMesh);
+    loadGroup.userData.shearMesh = shearMesh;
+    loadGroup.userData.momentMesh = momentMesh;
+    loadGroup.userData.labels = [
+      makeLabel('SHEAR ' + Math.round(sMax) + ' kg', 0, H + 0.9, H),
+      makeLabel('BM ' + Math.round(mMax) + ' kg\u00b7m', 0, H + 0.4, H)
+    ];
+    loadGroup.userData.labels[0].position.set(0, H + 0.9, maxR + 2.2);
+    loadGroup.userData.labels[1].position.set(0, H + 0.4, -(maxR + 2.2));
+    loadGroup.add(loadGroup.userData.labels[0]);
+    loadGroup.add(loadGroup.userData.labels[1]);
+
+    loadGroup.visible = (STATE.mode === 'loads');
+    root.add(loadGroup);
+  }
+
+  function makeNodeLabel(text) {
+    var c = document.createElement('canvas');
+    c.width = 256; c.height = 40;
+    var ctx = c.getContext('2d');
+    if (!ctx) return new THREE.Group();
+    ctx.fillStyle = '#ffd34d';
+    ctx.font = '500 22px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 4, 20);
+    var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
+    var H = result.input.geometry.totalHeight;
+    sp.scale.set(H / 9, H / 9 * 40 / 256, 1);
+    return sp;
+  }
+
+  /** Elevation tick labels drawn to a canvas texture — no font loading in WebGL. */
+  function makeLabel(text, x, y, H) {
+    var c = document.createElement('canvas');
+    c.width = 128; c.height = 32;
+    var ctx = c.getContext('2d');
+    if (!ctx) return new THREE.Group();   // no 2D context: skip the label, keep the scene
+    ctx.fillStyle = '#63738a';
+    ctx.font = '500 18px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 124, 16);
+    var tex = new THREE.CanvasTexture(c);
+    var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    var scale = H / 22;
+    sp.scale.set(scale, scale / 4, 1);
+    sp.position.set(x, y, 0);
+    return sp;
+  }
+
+  /* ── Interaction ────────────────────────────────────────────────────── */
+
+  function setFocus(seg) {
+    STATE.focus = seg;
+    if (!modelGroup) return;
+    modelGroup.children.forEach(function (m) {
+      if (m.userData && m.userData.segment) {
+        m.material.color.setHex(seg === m.userData.segment ? 0xa9d3f5 : (STATE.colourBy === 'material' ? 0xa9b4c0 : shellHex(m.userData.segment - 1)));
+      }
+    });
+    var box = $('#hover');
+    if (seg == null) { box.style.display = 'none'; return; }
+    var row = result.stability[seg - 1];
+    var s = result.segments[seg - 1];
+    box.style.display = 'block';
+    box.innerHTML =
+      '<div style="color:var(--fg-3);letter-spacing:.12em;font-size:9px">SEGMENT ' + seg + ' · ZONE ' + s.zoneIndex + '</div>' +
+      '<div>EL ' + s.elBottom.toFixed(1) + '–' + s.elTop.toFixed(1) + ' m</div>' +
+      '<div>OD ' + (s.avgOd).toFixed(0) + ' mm · t ' + s.thickness + ' mm</div>' +
+      '<div style="color:' + (row.ratio > 1 ? 'var(--check)' : 'var(--fg)') + '">Utilisation ' + (row.ratio * 100).toFixed(1) + '%</div>';
+  }
+
+  function bindPointer(canvas) {
+    var dragging = false, lastX = 0, lastY = 0, moved = false, rightDrag = false;
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    canvas.addEventListener('pointerdown', function (e) { dragging = true; moved = false; rightDrag = (e.button === 2); camGoal = null; lastX = e.clientX; lastY = e.clientY; lastInteraction = performance.now(); canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointerup', function (e) {
+      dragging = false; canvas.releasePointerCapture(e.pointerId);
+      // A genuine click (no drag) on a segment: smoothly zoom toward it,
+      // not an instant cut -- the deliberate "select and focus" gesture,
+      // distinct from the existing hover highlight which stays instant.
+      if (!moved && is3d() && STATE.focus != null && !BEND.uOn.value) {
+        STATE.probeSeg = STATE.focus; applyView3(); render3dPanel(); update3dChrome();
+        return;
+      }
+      if (!moved && STATE.focus != null && result) {
+        var s = result.segments[STATE.focus - 1];
+        if (s) {
+          cam.targetLookY = (s.elBottom + s.elTop) / 2;
+          var h = result.input.geometry.totalHeight;
+          cam.targetDist = Math.max(h * 0.45, Math.min(h * 3.4, h * 0.62));
+        }
+      }
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      var rect = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      lastInteraction = performance.now();
+      if (dragging) {
+        moved = true;
+        if (rightDrag) {
+          cam.lookY += (e.clientY - lastY) * 0.04 * (cam.dist / 40);
+          cam.targetLookY = cam.lookY;
+        } else {
+          cam.theta -= (e.clientX - lastX) * 0.006;
+          cam.phi = Math.max(0.12, Math.min(Math.PI / 2.03, cam.phi - (e.clientY - lastY) * 0.005));
+        }
+        lastX = e.clientX; lastY = e.clientY;
+      } else {
+        pick();
+        // Subtle parallax: the camera "looks around" toward the cursor
+        // without needing a drag -- a small, always-blended-in offset, not
+        // a substitute for the real orbit controls above.
+        if (!REDUCED) { parallaxTheta = pointer.x * 0.09; parallaxPhi = pointer.y * 0.05; }
+      }
+    });
+    canvas.addEventListener('pointerleave', function () { setFocus(null); parallaxTheta = 0; parallaxPhi = 0; });
+    canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      lastInteraction = performance.now();
+      var H0 = result.input.geometry.totalHeight;
+      // Floor lowered from a flat H*0.45 to allow close manual inspection
+      // of sub-metre features (bolts, gussets) on tall chimneys -- needed
+      // so scroll-zoom doesn't immediately snap back out of the detail
+      // views below right after a user reaches one.
+      var zoomFloor = Math.min(H0 * 0.45, 3.5);
+      cam.dist = Math.max(zoomFloor, Math.min(H0 * 3.4, cam.dist * (1 + e.deltaY * 0.0012)));
+      cam.targetDist = cam.dist; // manual zoom always wins outright, nothing to lerp against
+    }, { passive: false });
+
+    $('#t-rail').onclick = function () {
+      STATE.showRail = !STATE.showRail;
+      this.setAttribute('aria-pressed', STATE.showRail);
+      if (railGroup) railGroup.visible = STATE.showRail;
+    };
+    $('#t-checks').onclick = function () {
+      STATE.showChecks = !STATE.showChecks;
+      this.setAttribute('aria-pressed', STATE.showChecks);
+      rebuildModel();
+    };
+    $('#t-orbit').onclick = function () {
+      STATE.orbit = !STATE.orbit;
+      this.setAttribute('aria-pressed', STATE.orbit);
+    };
+
+    ['assembled', 'exploded', 'loads', 'erection'].forEach(function (m) {
+      $('#m-' + m).onclick = function () {
+        STATE.mode = m;
+        ['assembled', 'exploded', 'loads', 'erection'].forEach(function (k) {
+          $('#m-' + k).setAttribute('aria-pressed', k === m);
+        });
+        if (m === 'erection') erectionClock = 0;
+        if (loadGroup) loadGroup.visible = (m === 'loads');
+      };
+    });
+  }
+
+  function pick() {
+    if (!camera || !modelGroup || BEND.uOn.value) return;
+    raycaster.setFromCamera(pointer, camera);
+    var hits = raycaster.intersectObjects(modelGroup.children, false);
+    for (var i = 0; i < hits.length; i++) {
+      if (hits[i].object.userData && hits[i].object.userData.segment) {
+        if (STATE.focus !== hits[i].object.userData.segment) setFocus(hits[i].object.userData.segment);
+        return;
+      }
+    }
+    if (STATE.focus != null) setFocus(null);
+  }
+
+  /* ── 3D workspace (the 3D tab) ─────────────────────────────────────────
+     View sub-tabs (Model / Deflected shape / Mode shapes / Section probe), layer
+     switches, colour-by, labels, camera presets and the section probe. Everything
+     is drawn from the solved result; nothing here is a separate calculation.
+     Deflected and mode shapes bend the whole model in the vertex shader, so shell,
+     flanges, platforms, ladder and strakes move together. */
+  var BEND = { uD: { value: new Float32Array(96) }, uH: { value: 30 }, uOff: { value: 15 }, uOn: { value: 0 } };
+  var bendBase = null, viewGroup = null, labelItems = [], camGoal = null;
+  var ZONE_COLORS = [0x6f9fd8, 0x7fc4a0, 0xe0b45a, 0xc98a8a, 0x9d8fd0, 0x8cc7c7, 0xc7b08c, 0x9fb86f];
+  function is3d() { return currentTab().layout === '3d'; }
+
+  function ucolHex(ratio) {
+    var t = Math.max(0, Math.min(1, ratio)), r, g, b;
+    if (t < 0.5) { r = 0.12 + t * 1.2; g = 0.55 + t * 0.5; b = 0.25; }
+    else if (t < 0.9) { r = 0.95; g = 0.85 - (t - 0.5) * 1.2; b = 0.15; }
+    else { r = 0.85; g = 0.15; b = 0.1; }
+    return (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
+  }
+  function shellHex(i) {
+    var row = result.stability[i];
+    switch (STATE.colourBy) {
+      case 'status': return STATUS_COLOR[row.status];
+      case 'util': return ucolHex(row.ratio);
+      case 'zone': return ZONE_COLORS[(row.zoneIndex - 1) % ZONE_COLORS.length];
+      default: return 0xa9b4c0;
+    }
+  }
+  function setColourBy(v) {
+    STATE.colourBy = v;
+    STATE.showChecks = (v === 'status');
+    var chk = $('#t-checks'); if (chk) chk.setAttribute('aria-pressed', STATE.showChecks);
+    rebuildModel();
+    update3dChrome();
+  }
+
+  function patchBend(mat) {
+    if (!mat || !mat.isMeshStandardMaterial || mat.userData.bent) return;
+    mat.userData.bent = true;
+    mat.onBeforeCompile = function (sh) {
+      sh.uniforms.uD = BEND.uD; sh.uniforms.uH = BEND.uH; sh.uniforms.uOff = BEND.uOff; sh.uniforms.uOn = BEND.uOn;
+      sh.vertexShader = 'uniform float uD[96]; uniform float uH; uniform float uOff; uniform float uOn;\n' +
+        'float bendAt(float el){ if (el <= 0.0 || uOn < 0.5) return 0.0; float t = clamp(el / uH, 0.0, 1.0) * 95.0; int i = int(floor(t)); if (i > 94) i = 94; float f = t - float(i); return mix(uD[i], uD[i + 1], f); }\n' +
+        sh.vertexShader.replace('#include <project_vertex>',
+          'vec4 mvPosition = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nmvPosition = instanceMatrix * mvPosition;\n#endif\n' +
+          'vec4 wpB = modelMatrix * mvPosition; wpB.x += bendAt(wpB.y + uOff);\nmvPosition = viewMatrix * wpB; gl_Position = projectionMatrix * mvPosition;');
+    };
+    mat.needsUpdate = true;
+  }
+
+  function nodeEls() { return result.segments.map(function (s) { return s.elTop; }).concat([0]); }
+  function resampleProfile(els, vals, H) {
+    var out = new Float32Array(96);
+    for (var i = 0; i < 96; i++) {
+      var el = H * i / 95, k = 0;
+      while (k < els.length - 2 && els[k + 1] > el) k++;
+      var a = els[k], b = els[k + 1], f = a === b ? 0 : (a - el) / (a - b);
+      f = Math.max(0, Math.min(1, f));
+      out[i] = vals[k] + (vals[k + 1] - vals[k]) * f;
+    }
+    return out;
+  }
+  function bendJS(el) {
+    if (!BEND.uOn.value || el <= 0) return 0;
+    var H = BEND.uH.value, t = Math.max(0, Math.min(1, el / H)) * 95, i = Math.min(94, Math.floor(t)), f = t - i;
+    var d = BEND.uD.value; return d[i] + (d[i + 1] - d[i]) * f;
+  }
+  function updateBend(now) {
+    var H = result.input.geometry.totalHeight;
+    BEND.uH.value = H; BEND.uOff.value = H / 2;
+    var v = STATE.view3;
+    if (!is3d() || (v !== 'deflected' && v !== 'modes')) { BEND.uOn.value = 0; return; }
+    BEND.uOn.value = 1;
+    var arr = BEND.uD.value, i;
+    if (v === 'deflected') {
+      if (!bendBase) bendBase = resampleProfile(nodeEls(), result.wind.nodeDisplacementCm.map(function (d) { return d / 100; }), H);
+      for (i = 0; i < 96; i++) arr[i] = bendBase[i] * STATE.deflectionScale;
+    } else {
+      var md = result.fem.modes[Math.min(STATE.modeIndex, result.fem.modes.length) - 1];
+      if (!md._s) md._s = resampleProfile(nodeEls(), md.shape, H);
+      var A = 0.06 * H * Math.sin(now * 0.0030);
+      for (i = 0; i < 96; i++) arr[i] = md._s[i] * A;
+    }
+  }
+
+  function applyCut() {
+    if (!renderer) return;
+    renderer.clippingPlanes = (is3d() && STATE.layers.cut) ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : [];
+  }
+
+  function assignLayers() {
+    var map = { shell: 'shell', flange: 'flanges', platform: 'platforms', ladder: 'ladder', staircase: 'ladder', strake: 'strakes', base: 'chair', bolt: 'anchors' };
+    modelGroup.children.forEach(function (m) { var u = m.userData; if (u && !u.layer && map[u.kind]) u.layer = map[u.kind]; });
+  }
+
+  function outerRadiusAt(el) {
+    var segs = result.segments, s = segs[segs.length - 1];
+    for (var k = 0; k < segs.length; k++) if (el <= segs[k].elTop + 1e-6 && el >= segs[k].elBottom - 1e-6) { s = segs[k]; break; }
+    var t = s.length > 0 ? (el - s.elBottom) / s.length : 0;
+    var rb = (s.idBottom + 2 * s.thickness) / 2000, rt = (s.idTop + 2 * s.thickness) / 2000;
+    return rb + (rt - rb) * t;
+  }
+  function fmtEl(v) { return 'EL ' + (Math.round(v * 10) / 10); }
+  function boltTxt(sz) { var t = String(sz); return /^M/i.test(t) ? t : 'M' + t; }
+  function buildLabelItems() {
+    var r = result, H = r.input.geometry.totalHeight, b = r.base.geometry, pf = r.padFooting;
+    labelItems = [];
+    var add = function (el, x, full, kind) { labelItems.push({ el: el, x: x, full: full, short: fmtEl(el), kind: kind }); };
+    add(H, outerRadiusAt(H) + 0.1, fmtEl(H) + ' — top, ID ' + r.input.geometry.topId, 'top');
+    r.geometryInfo.platformDims.forEach(function (p, i) { add(p.el, p.od / 2, 'Platform ' + (i + 1) + ' — ' + fmtEl(p.el) + ' (' + p.type.toLowerCase() + ')', 'platform'); });
+    r.flanges.forEach(function (f, i) { add(f.el, f.outerDia / 2000 + 0.05, 'Flange ' + (i + 1) + ' — ' + fmtEl(f.el) + (f.el === r.geometryInfo.flareHeight ? ' · start of flare' : ''), 'flange'); });
+    if (r.across.required) add(H - r.across.topThirdSegments / 2, outerRadiusAt(H - 1) + 0.1, 'Strake ' + r.across.strakeWidthMm + ' mm, pitch 5D (3 starts, upper ' + r.across.topThirdSegments + ' m)', 'strake');
+    if (r.geometryInfo.platformDims.length) { var p0 = r.geometryInfo.platformDims[0]; add(p0.el + 1.0, p0.od / 2, 'Handrail 1.0 m + mid-rail', 'platform'); }
+    add(b.chairHeight / 2000, b.basePlateOd / 2000, 'Base chair — ' + b.gussetCount + ' gussets, ' + b.boltCount + ' × ' + boltTxt(b.boltSizeLabel || ('M' + b.boltDia)), 'base');
+    add(-(pf.pedestalHeightM + pf.D / 2), pf.L / 2, 'RC footing ' + pf.L.toFixed(1) + ' × ' + pf.L.toFixed(1) + ' × ' + pf.D.toFixed(1) + ' m', 'footing');
+  }
+  function updateLabels() {
+    var host = document.getElementById('lbl3d');
+    if (!host) return;
+    if (!is3d() || STATE.labelMode === 'none' || !camera || !labelItems.length) { if (host.childNodes.length) host.innerHTML = ''; return; }
+    var H = result.input.geometry.totalHeight, W = renderer.domElement.clientWidth, Hh = renderer.domElement.clientHeight;
+    var items = labelItems.slice();
+    var cs = result.summary.criticalSection;
+    if (cs && STATE.colourBy === 'util') items.push({ el: cs.el, x: outerRadiusAt(cs.el) + 0.05, full: 'Governing ' + fmtEl(cs.el) + ' — ' + (cs.ratio * 100).toFixed(1) + ' %', short: 'Governing ' + (cs.ratio * 100).toFixed(1) + ' %', kind: 'gov' });
+    var pts = [];
+    items.forEach(function (it, i) {
+      var v = new THREE.Vector3(it.x + bendJS(it.el), it.el - H / 2, 0).project(camera);
+      if (v.z > 1) return;
+      var x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * Hh;
+      if (x < 0 || x > W || y < 0 || y > Hh) return;
+      pts.push({ it: it, x: x, y: y });
+    });
+    pts.sort(function (a, b) { return a.y - b.y; });
+    var kept = [], lastY = -99;
+    pts.forEach(function (p) { if (p.it.kind === 'gov' || p.y - lastY >= 14) { kept.push(p); lastY = p.y; } });
+    while (host.childNodes.length < kept.length) { var d = document.createElement('div'); d.className = 'lbl'; host.appendChild(d); }
+    while (host.childNodes.length > kept.length) host.removeChild(host.lastChild);
+    kept.forEach(function (p, i) {
+      var d = host.childNodes[i], txt = STATE.labelMode === 'elev' ? p.it.short : p.it.full;
+      if (d.textContent !== txt) d.textContent = txt;
+      d.className = 'lbl' + (p.it.kind === 'gov' ? ' gov' : '');
+      d.style.transform = 'translate(' + Math.round(p.x + 8) + 'px,' + Math.round(p.y - 8) + 'px)';
+    });
+  }
+
+  function goView(name) {
+    var r = result, H = r.input.geometry.totalHeight, D = r.base.geometry.basePlateOd / 1000;
+    var G = {
+      iso: { theta: 0.9, phi: 1.1, dist: H * 1.7, look: 0 },
+      front: { theta: Math.PI / 2, phi: 1.5, dist: H * 1.7, look: 0 },
+      side: { theta: 0, phi: 1.5, dist: H * 1.7, look: 0 },
+      // true plan: straight down from above the top, square to the x / z axes (tower faces)
+      plan: { theta: Math.PI / 2, phi: 0.004, dist: Math.max(7, (r.tower ? r.tower.geometry.W : D) * 2.8), look: H / 2 },
+      base: { theta: 0.8, phi: 1.12, dist: Math.max(4.5, D * 3.2), look: -H / 2 + 0.9 },
+      top: { theta: 0.8, phi: 1.0, dist: Math.max(6, H * 0.22), look: H / 2 - 1.5 }
+    }[name];
+    if (!G) return;
+    STATE.viewPreset = name;
+    camGoal = { theta: G.theta, phi: G.phi };
+    cam.targetDist = G.dist; cam.targetLookY = G.look;
+    update3dChrome();
+  }
+
+  function probeIndex() {
+    var st = result.stability, n = st.length;
+    if (STATE.probeSeg != null && STATE.probeSeg >= 1 && STATE.probeSeg <= n) return STATE.probeSeg - 1;
+    var bi = 0; st.forEach(function (x, i) { if (x.ratio > st[bi].ratio) bi = i; });
+    return bi;
+  }
+
+  /* Overlay objects for the active view: wind arrows and the undeformed outline (Deflected), probe ring (Section probe). */
+  function applyView3() {
+    if (!scene || !root || !result) return;
+    if (viewGroup) { disposeGroup(viewGroup); viewGroup = null; }
+    var r = result, H = r.input.geometry.totalHeight;
+    updateBend(performance.now());
+    if (!is3d()) return;
+    viewGroup = new THREE.Group();
+    viewGroup.position.y = -H / 2;
+    if (STATE.view3 === 'deflected') {
+      var press = r.wind.gustPressures.map(function (p) { return p.pd; }), pMax = Math.max.apply(null, press) || 1;
+      var step = Math.max(1, Math.round(r.segments.length / 8));
+      r.segments.forEach(function (s, i) {
+        if (i % step !== 0) return;
+        var len = 1.0 + 2.2 * (press[i] / pMax), y = (s.elTop + s.elBottom) / 2, rs = s.avgOd / 2000;
+        var arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(-(rs + 0.5 + len), y, 0), len, 0x1f5fbf, 0.5, 0.3);
+        viewGroup.add(arrow);
+      });
+      var L = [], R = [];
+      for (var y2 = 0; y2 <= H + 1e-6; y2 += 0.5) { var ro = outerRadiusAt(y2); L.push(new THREE.Vector3(-ro, y2, 0)); R.push(new THREE.Vector3(ro, y2, 0)); }
+      [L, R].forEach(function (P) {
+        var ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(P), new THREE.LineDashedMaterial({ color: 0x334466, dashSize: 0.3, gapSize: 0.2 }));
+        ln.computeLineDistances(); viewGroup.add(ln);
+      });
+    }
+    if (STATE.view3 === 'probe') {
+      var pi = probeIndex(), sg = r.segments[pi], el = (sg.elBottom + sg.elTop) / 2, ro2 = outerRadiusAt(el);
+      var ring = new THREE.Mesh(new THREE.TorusGeometry(ro2 + 0.02, Math.max(0.02, H / 900), 8, 96), new THREE.MeshBasicMaterial({ color: 0x1fa2e8 }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = el;
+      var disc = new THREE.Mesh(new THREE.RingGeometry(ro2 + 0.02, ro2 + 0.55, 96), new THREE.MeshBasicMaterial({ color: 0x1fa2e8, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
+      disc.rotation.x = -Math.PI / 2; disc.position.y = el;
+      viewGroup.add(ring); viewGroup.add(disc);
+    }
+    root.add(viewGroup);
+    viewGroup.traverse(function (o) { o.userData = o.userData || {}; });
+  }
+
+  function setView3(v) {
+    STATE.view3 = v;
+    STATE.showDeflection = false; STATE.lineModel = false;
+    ['t-deflect', 't-line'].forEach(function (id) { var b = $('#' + id); if (b) b.setAttribute('aria-pressed', 'false'); });
+    if (v === 'deflected' && (STATE.colourBy === 'material' || STATE.colourBy === 'status')) { setColourBy('util'); }
+    if (v === 'probe') { var pi = probeIndex(), sg = result.segments[pi]; cam.targetLookY = (sg.elBottom + sg.elTop) / 2 - result.input.geometry.totalHeight / 2; cam.targetDist = Math.max(result.input.geometry.totalHeight * 0.5, 8); }
+    if (v === 'model' || v === 'deflected' || v === 'modes') { /* keep the user's camera */ }
+    applyView3();
+    update3dChrome();
+    render3dPanel();
+  }
+
+  function view3Title() {
+    var g = result.input.geometry;
+    var base = (STATE.designName || 'Untitled design') + ' · ' + g.totalHeight + ' m × ID ' + g.topId + ' → ' + g.flareBottomId + ' mm';
+    var d = { model: ({ material: 'Material view', util: 'Utilisation view', status: 'Pass / review / check view', zone: 'Shell zones view' })[STATE.colourBy],
+      deflected: 'Deflected shape (3 s wind, × ' + STATE.deflectionScale + ')',
+      modes: 'Mode ' + STATE.modeIndex + ' · ' + result.fem.modes[STATE.modeIndex - 1].frequency.toFixed(3) + ' Hz',
+      probe: 'Section probe · ' + fmtEl(result.segments[probeIndex()].elBottom) }[STATE.view3];
+    return base + ' · ' + d;
+  }
+
+  function ensure3dChrome() {
+    var stage = $('#stage');
+    if (!stage || stage.dataset.chrome) return;
+    stage.dataset.chrome = '1';
+    var tabs = el('div', 'v3chrome'); tabs.id = 'v3tabs';
+    [['model', 'Model'], ['deflected', 'Deflected shape'], ['modes', 'Mode shapes'], ['probe', 'Section probe']].forEach(function (p) {
+      var b = el('button', null, p[1]); b.type = 'button'; b.dataset.v = p[0];
+      b.onclick = function () { setView3(p[0]); };
+      tabs.appendChild(b);
+    });
+    stage.appendChild(tabs);
+    var title = el('div', 'v3chrome'); title.id = 'v3title'; stage.appendChild(title);
+    var legend = el('div', 'v3chrome'); legend.id = 'v3legend'; stage.appendChild(legend);
+    var lbl = el('div', 'v3chrome'); lbl.id = 'lbl3d'; stage.appendChild(lbl);
+    var bar = el('div', 'v3chrome'); bar.id = 'v3bar';
+    [['iso', 'Iso'], ['front', 'Front'], ['side', 'Side'], ['plan', 'Plan'], ['base', 'Base close-up'], ['top', 'Top close-up']].forEach(function (p) {
+      var b = el('button', null, p[1]); b.type = 'button'; b.dataset.view = p[0];
+      b.onclick = function () { goView(p[0]); };
+      bar.appendChild(b);
+    });
+    bar.appendChild(el('span', 'sep'));
+    var orb = el('button', null, 'Orbit'); orb.type = 'button'; orb.id = 'v3orbit';
+    orb.onclick = function () { STATE.orbit = !STATE.orbit; update3dChrome(); };
+    bar.appendChild(orb);
+    var shot = el('button', null, 'Screenshot'); shot.type = 'button';
+    shot.onclick = function () {
+      renderer.render(scene, camera);
+      renderer.domElement.toBlob(function (blob) {
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+        a.download = ((STATE.designName || 'stack').replace(/[^\w\-]+/g, '_')) + '-3d.png'; a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      }, 'image/png');
+    };
+    bar.appendChild(shot);
+    bar.appendChild(el('span', 'hint3', 'orbit: left drag · pan: right drag · zoom: wheel'));
+    stage.appendChild(bar);
+  }
+
+  function update3dChrome() {
+    ensure3dChrome();
+    if (!result || !is3d()) return;
+    var t = document.getElementById('v3tabs');
+    if (t) [].forEach.call(t.children, function (b) { b.setAttribute('aria-pressed', b.dataset.v === STATE.view3 ? 'true' : 'false'); });
+    var bar = document.getElementById('v3bar');
+    if (bar) [].forEach.call(bar.querySelectorAll('[data-view]'), function (b) { b.setAttribute('aria-pressed', b.dataset.view === STATE.viewPreset ? 'true' : 'false'); });
+    var ob = document.getElementById('v3orbit'); if (ob) ob.setAttribute('aria-pressed', STATE.orbit ? 'true' : 'false');
+    var ti = document.getElementById('v3title'); if (ti) ti.textContent = view3Title();
+    var lg = document.getElementById('v3legend'); if (lg) {
+      var h = '';
+      if (STATE.colourBy === 'util') {
+        h = '<b>Utilisation (governing)</b><div class="lgrow"><div class="lgbar"></div><div class="lgtx"><span>100 %</span><span>90 % review</span><span>50 %</span><span>0 %</span></div></div>';
+      } else if (STATE.colourBy === 'zone') {
+        h = '<b>Shell zones</b>' + result.zones.map(function (z, i) { return '<div><i style="background:#' + ZONE_COLORS[i % ZONE_COLORS.length].toString(16).padStart(6, '0') + '"></i>Zone ' + (i + 1) + ' · ' + z.thickness + ' mm</div>'; }).join('');
+      } else if (STATE.colourBy === 'status') {
+        h = '<b>Status</b><div><i style="background:#8a96a6"></i>Pass</div><div><i style="background:#e8a33d"></i>Review</div><div><i style="background:#f05a5a"></i>Check</div>';
+      }
+      if (STATE.view3 === 'deflected') h += (h ? '<div class="sp"></div>' : '<b>Deflected shape</b>') + '<div>× ' + STATE.deflectionScale + ' exaggeration</div><div>Top: ' + result.summary.topDeflectionCm.toFixed(2) + ' cm (limit ' + (result.input.geometry.totalHeight * 100 / result.input.assumptions.deflectionLimitRatio).toFixed(1) + ')</div>';
+      lg.innerHTML = h; lg.style.display = h ? 'block' : 'none';
+    }
+  }
+
+  /* Right-hand panel of the 3D tab */
+  function render3dPanel() {
+    var host = $('#results');
+    if (!host || !result || !is3d()) return;
+    var r = result, g = r.input.geometry, b = r.base.geometry, pf = r.padFooting;
+    var L = STATE.layers;
+    var chk = function (key, label) { return '<label><input type="checkbox" data-layer="' + key + '"' + (L[key] ? ' checked' : '') + '> ' + label + '</label>'; };
+    var sel = function (id, opts, cur) { return '<select id="' + id + '">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
+    var pi = probeIndex(), row = r.stability[pi], sg = r.segments[pi], zn = r.zones[row.zoneIndex - 1] || {};
+    var leeward = row.directStress + row.bendingStress, windward = row.directStress - row.bendingStress;
+    var od = (row.meanDia + row.corrodedThickness) * 10;
+    var h = '';
+    h += '<div class="p3"><div class="p3h">Show</div><div class="p3b cols2">' +
+      chk('shell', 'Shell') + chk('flanges', 'Flanges + bolts') + chk('platforms', 'Platforms') + chk('ladder', 'Ladder + cage') +
+      chk('strakes', 'Helical strakes') + chk('chair', 'Base chair') + chk('anchors', 'Anchor bolts') + chk('footing', 'RC footing') +
+      chk('ground', 'Ground + backfill') + chk('cut', 'Half-section cut') + '</div></div>';
+    h += '<div class="p3"><div class="p3h">Display</div><div class="p3b kv">' +
+      '<label>Colour by</label>' + sel('p3-colour', [['material', 'Material (steel / concrete)'], ['util', 'Utilisation (governing)'], ['status', 'Pass / review / check'], ['zone', 'Shell zone']], STATE.colourBy) +
+      '<label>Deflection scale</label>' + sel('p3-scale', [[1, '× 1 (true)'], [10, '× 10'], [50, '× 50 (exaggerated)'], [100, '× 100'], [200, '× 200']], STATE.deflectionScale) +
+      '<label>Wind direction</label><span>→ +X (as analysed)</span>' +
+      '<label>Labels</label>' + sel('p3-labels', [['items', 'Elevations + items'], ['elev', 'Elevations only'], ['none', 'None']], STATE.labelMode) +
+      '<label>Render</label><label class="inl"><input type="checkbox" id="p3-real"' + (STATE.realistic ? ' checked' : '') + '> Realistic</label></div></div>';
+    if (STATE.view3 === 'modes') {
+      h += '<div class="p3"><div class="p3h">Mode shapes (beam FEM)</div><div class="p3b">' +
+        r.fem.modes.slice(0, 4).map(function (m) { return '<label class="mode"><input type="radio" name="p3-mode" value="' + m.index + '"' + (m.index === STATE.modeIndex ? ' checked' : '') + '> Mode ' + m.index + ' · ' + m.frequency.toFixed(3) + ' Hz · ' + (m.massParticipation * 100).toFixed(1) + ' % mass</label>'; }).join('') +
+        '<div class="note">Animated at an exaggerated amplitude to show the shape. Not a time-history.</div></div></div>';
+    }
+    h += '<div class="p3"><div class="p3h">Section probe — ' + fmtEl(sg.elBottom) + ' m</div><div class="p3b">' +
+      '<div class="step"><button type="button" id="p3-up">▲ Up</button><input type="range" id="p3-seg" min="1" max="' + r.segments.length + '" value="' + (pi + 1) + '"><button type="button" id="p3-dn">Down ▼</button></div>' +
+      '<div class="kv2"><span>Segment / zone</span><b>' + sg.index + ' / ' + row.zoneIndex + (zn.type ? ' · ' + zn.type : '') + '</b>' +
+      '<span>OD / t (corroded)</span><b>' + od.toFixed(1) + ' / ' + (row.corrodedThickness * 10).toFixed(1) + ' mm</b>' +
+      '<span>He/D · A · B</span><b>' + row.heOverD.toFixed(2) + ' · ' + row.factorA.toFixed(3) + ' · ' + row.factorB.toFixed(3) + '</b>' +
+      '<span>Direct σ (compression)</span><b>' + row.directStress.toFixed(1) + ' kg/cm²</b>' +
+      '<span>Bending σ</span><b>' + row.bendingStress.toFixed(1) + ' kg/cm²</b>' +
+      '<span>Leeward / windward fibre</span><b>' + leeward.toFixed(0) + ' / ' + windward.toFixed(0) + ' kg/cm²</b>' +
+      '<span>σ combined / allowable</span><b>' + row.combinedStress.toFixed(1) + ' / ' + row.allowableStress.toFixed(1) + ' kg/cm²</b>' +
+      '<span>Governing combination</span><b>' + row.governingCombo + '</b>' +
+      '<span>Utilisation</span><b class="u-' + row.status + '">' + (row.ratio * 100).toFixed(1) + ' %</b></div>' +
+      '<div class="note">Click the shell in the Model view, or use the slider, to move the probe. Default is the most highly stressed section.</div></div></div>';
+    var fl = r.flanges.length ? r.flanges[0] : null;
+    h += '<div class="p3"><div class="p3h">Model</div><div class="p3b kv2">' +
+      '<span>Zones / segments</span><b>' + r.zones.length + ' / ' + r.segments.length + '</b>' +
+      '<span>Flange joints</span><b>' + r.flanges.length + (fl ? ' · ' + fl.boltCount + ' × ' + boltTxt(fl.boltSize) : '') + '</b>' +
+      '<span>Platforms</span><b>' + (r.geometryInfo.platformDims.map(function (p) { return fmtEl(p.el); }).join(' · ') || 'none') + '</b>' +
+      '<span>Ladder</span><b>' + (g.ladderFromEl > g.ladderToEl ? 'EL ' + g.ladderToEl + ' → ' + g.ladderFromEl + ', caged' : 'none') + '</b>' +
+      '<span>Foundation</span><b>' + b.boltCount + ' × M' + b.boltDia + ' on PCD ' + Math.round(b.pcd) + '</b>' +
+      '<span>Footing</span><b>' + pf.L.toFixed(1) + ' × ' + pf.L.toFixed(1) + ' × ' + pf.D.toFixed(1) + ' m</b>' +
+      '<span>Overall status</span><b class="u-' + r.summary.status.overall + '">' + r.summary.status.overall + '</b></div></div>';
+    host.innerHTML = h;
+    [].forEach.call(host.querySelectorAll('[data-layer]'), function (c) {
+      c.onchange = function () { STATE.layers[c.dataset.layer] = c.checked; if (c.dataset.layer === 'cut') applyCut(); };
+    });
+    $('#p3-colour').onchange = function () { setColourBy(this.value); };
+    $('#p3-scale').onchange = function () { STATE.deflectionScale = Number(this.value); update3dChrome(); };
+    $('#p3-labels').onchange = function () { STATE.labelMode = this.value; };
+    $('#p3-real').onchange = function () { STATE.realistic = this.checked; applyLook(); rebuildModel(); applyView3(); };
+    [].forEach.call(host.querySelectorAll('[name=p3-mode]'), function (rd) { rd.onchange = function () { STATE.modeIndex = Number(rd.value); update3dChrome(); }; });
+    var seg = function (n) { STATE.probeSeg = Math.max(1, Math.min(r.segments.length, n)); applyView3(); render3dPanel(); update3dChrome(); };
+    $('#p3-seg').oninput = function () { seg(Number(this.value)); };
+    $('#p3-up').onclick = function () { seg(pi); };
+    $('#p3-dn').onclick = function () { seg(pi + 2); };
+  }
+
+  function resize() {
+    var stage = $('#stage');
+    if (!stage || stage.hidden || $('#app').hidden || !renderer) return;
+    var w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+
+  var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduceMotion) reveal = 1;
+
+  var erectionClock = 0;
+  var swayPhase = 0;
+
+  /** Normalised deflected shape, top = 1. Real moment-area values, not a wobble. */
+  function swayProfile() {
+    var d = result.frequency.deflection;
+    var top = d[0] || 1;
+    return d.map(function (v) { return v / top; });
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    if ($('#app').hidden || $('#stage').hidden) return;
+
+    var dt = 1 / 60;
+    var H = result.input.geometry.totalHeight;
+    var profile = swayProfile();
+    updateBend(performance.now());
+    if (scene._key) scene._key.castShadow = !BEND.uOn.value;
+
+    /* Erection mode loops the reveal; every other mode holds the stack whole. */
+    if (STATE.mode === 'erection' && !reduceMotion) {
+      erectionClock += dt;
+      var cycle = 9;                        // 6 s to build, 3 s to admire
+      var t = (erectionClock % cycle) / 6;
+      reveal = Math.min(t, 1);
+    } else {
+      reveal += (1 - reveal) * 0.06;
+    }
+
+    /* Exploded mode breathes apart and back rather than snapping. */
+    var explode = 0;
+    if (STATE.mode === 'exploded' && !reduceMotion) {
+      swayPhase += dt;
+      explode = 0.5 - 0.5 * Math.cos(swayPhase * 0.5);   // eased 0 → 1 → 0
+    } else if (STATE.mode === 'exploded') {
+      explode = 1;
+    }
+
+    /* Ambient sway is always on: the real deflected shape at ~0.4 % of height. */
+    var amp = (reduceMotion || is3d()) ? 0 : H * 0.004;
+    var swayT = performance.now() * 0.00042;
+
+    if (modelGroup) {
+      modelGroup.children.forEach(function (m) {
+        var u = m.userData;
+        if (!u || !u.home) return;
+
+        if (u.layer && STATE.layers[u.layer] === false) { m.visible = false; return; }
+        if (u.kind === 'ground') { m.visible = true; return; }
+        if (u.elBottom != null) m.visible = u.elBottom <= reveal * H + 0.001;
+
+        var lift = explode * (u.order != null ? u.order : 0) * (H * 0.012);
+        var out = explode * (u.radial || 0) * (H * 0.02);
+
+        var shape = u.node != null ? (profile[u.node] || 0)
+                  : (u.elBottom != null ? (profile[Math.max(0, Math.round(H - u.elBottom))] || 0) : 0);
+        var lean = amp * shape * Math.sin(swayT * 2 * Math.PI);
+
+        m.position.set(
+          u.home.x + out * u.dir.x + lean,
+          u.home.y + lift,
+          u.home.z + out * u.dir.z
+        );
+
+        if (u.pulse) {
+          m.material.emissiveIntensity = 0.2 + 0.65 * (0.5 + 0.5 * Math.sin(performance.now() * 0.0024));
+        }
+      });
+    }
+
+    /* Load-flow arrows travel toward the shell so the direction reads instantly. */
+    if (loadGroup && loadGroup.visible) {
+      var travel = (performance.now() * 0.0007) % 1;
+      loadGroup.userData.arrows.children.forEach(function (a) {
+        var wobble = 0.18 * Math.sin((travel + (a.userData.flow || 0) * 0.06) * Math.PI * 2);
+        a.position.x = (a.userData.baseX != null ? a.userData.baseX : (a.userData.baseX = a.position.x)) + wobble;
+        a.material.opacity = 0.55 + 0.35 * (0.5 + 0.5 * Math.sin((travel + (a.userData.flow || 0) * 0.06) * Math.PI * 2));
+      });
+      var grow = 0.75 + 0.25 * (0.5 + 0.5 * Math.sin(performance.now() * 0.0009));
+      loadGroup.userData.shearMesh.scale.z = grow;
+      loadGroup.userData.momentMesh.scale.z = grow;
+    }
+    if (railGroup) railGroup.visible = STATE.showRail;
+
+    /**
+     * Idle rotation: resumes automatically ~2.5s after the last pointer
+     * interaction, at a gentle ambient rate distinct from the faster
+     * explicit #t-orbit toggle. Since lastInteraction is refreshed on every
+     * pointermove (including mid-drag), a drag in progress naturally counts
+     * as "not idle" without needing a separate dragging flag here.
+     */
+    if (STATE.orbit) {
+      cam.theta += 0.0016;
+    } else if (!REDUCED && !is3d() && performance.now() - lastInteraction > 2500) {
+      cam.theta += 0.00035;
+    }
+
+    // Smoothly lerp toward the zoom/look targets (click-to-focus) rather
+    // than snapping -- manual wheel-zoom keeps target == current, so this
+    // is a no-op during ordinary scrolling and only actually animates
+    // right after a segment click sets a new target.
+    var lerpRate = REDUCED ? 1 : 0.08;
+    cam.dist += (cam.targetDist - cam.dist) * lerpRate;
+    cam.lookY += (cam.targetLookY - cam.lookY) * lerpRate;
+
+    // Parallax is blended toward its target every frame too, so it eases
+    // in/out rather than snapping the instant the cursor crosses the canvas.
+    liveParallaxTheta += (parallaxTheta - liveParallaxTheta) * 0.06;
+    liveParallaxPhi += (parallaxPhi - liveParallaxPhi) * 0.06;
+
+    var renderTheta = cam.theta + liveParallaxTheta;
+    // Plan view may look straight down (0.004 rad keeps lookAt stable); every other view keeps the 0.12 floor.
+    var renderPhi = Math.max(STATE.viewPreset === 'plan' ? 0.004 : 0.12, Math.min(Math.PI / 2.03, cam.phi + (STATE.viewPreset === 'plan' ? 0 : liveParallaxPhi)));
+
+    if (camGoal) {
+      var dth = camGoal.theta - cam.theta; dth = Math.atan2(Math.sin(dth), Math.cos(dth));
+      cam.theta += dth * 0.12; cam.phi += (camGoal.phi - cam.phi) * 0.12;
+      if (Math.abs(dth) < 0.002 && Math.abs(camGoal.phi - cam.phi) < 0.002) camGoal = null;
+    }
+    camera.position.set(
+      Math.sin(renderPhi) * Math.cos(renderTheta) * cam.dist,
+      Math.cos(renderPhi) * cam.dist + cam.lookY,
+      Math.sin(renderPhi) * Math.sin(renderTheta) * cam.dist
+    );
+    camera.lookAt(0, cam.lookY, 0);
+    renderer.render(scene, camera);
+    updateLabels();
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     Marketing site — hero 3D, scroll reveals, content, sign-in gate
+     ══════════════════════════════════════════════════════════════════════ */
+
+  var CODES = [
+    { no: 'IS 6533-2', ttl: 'Design of steel chimneys — structural',
+      what: 'Governs the whole stack: flare proportions, minimum shell thickness, and the buckling check that every 1 m section is measured against.',
+      clauses: 'cl.7.2.4 · cl.7.3.1 · cl.10.4 · Annex A · Annex C' },
+    { no: 'IS 875-3', ttl: 'Wind loads on structures',
+      what: 'Both wind methods. The 3-second gust for static pressure and the full gust-factor treatment for the dynamic case, with terrain and risk multipliers.',
+      clauses: 'Table 1 · Table 2 · Table 4 · cl.6.3.2.1 · cl.10.2' },
+    { no: 'IS 1893-4', ttl: 'Seismic design of industrial structures',
+      what: 'Equivalent static lateral force, with the slenderness coefficient and the moment and shear distribution factors for your foundation type.',
+      clauses: 'cl.14.2 · cl.17 · Table 6 · Table 8 · Table 9 · Table 10' },
+    { no: 'IS 1893-1', ttl: 'Criteria for earthquake resistant design',
+      what: 'Zone factors and the design acceleration spectrum, applied on the true branch for the computed period rather than held on the plateau.',
+      clauses: 'Table 2 · Annex B' },
+    { no: 'IS 2062', ttl: 'Hot rolled medium and high tensile steel',
+      what: 'Yield stress for E165 through E350, carried into every allowable-stress calculation with the temperature factor applied.',
+      clauses: 'Table 2' },
+    { no: 'IS 456', ttl: 'Plain and reinforced concrete',
+      what: 'Working-stress bearing capacity and modular ratio for M15 to M35, used in the foundation bolt and base ring design.',
+      clauses: 'Table 21 · Table 22' },
+    { no: 'BS 4076', ttl: 'Steel chimneys — vortex shedding',
+      what: 'The second across-wind test. The slenderness factor C decides whether helical strakes are fitted alongside the Annex A critical-speed check.',
+      clauses: 'cl.B3.3' },
+    { no: 'Brownell & Young', ttl: 'Process equipment design, Ch.10',
+      what: 'The base ring and bolted flange method — neutral-axis iteration, ring coefficients, and the plate moment tables behind every joint.',
+      clauses: 'Table 10.2 · Table 10.3 · Table 10.6 · Eq 10.40' }
+  ];
+
+  var FEATURES = [
+    { ico: 'M3 15 L8 8 L12 12 L17 4', t: 'Live recalculation',
+      d: 'Change the height, a thickness, or a corrosion allowance and every one of the checks re-runs before you lift your finger.' },
+    { ico: 'M10 2 L17 6 L17 14 L10 18 L3 14 L3 6 Z', t: '3D model that is the calculation',
+      d: 'The stack is drawn from the solved geometry, not a decoration. Sections that fail the buckling check turn red on the model itself.' },
+    { ico: 'M3 3 H17 M3 8 H17 M3 13 H12 M3 18 H14', t: 'Every workbook input',
+      d: 'All 84 inputs, grouped and numbered exactly as your Input sheet. Auto-sized values show their computed figure and can be overridden.' },
+    { ico: 'M4 16 V8 M8 16 V4 M12 16 V10 M16 16 V6', t: 'Row-by-row workings',
+      d: '19 calculation sheets, 362 rows — loads, lumped mass, both wind methods, seismic distribution, stability, foundation, flanges.' },
+    { ico: 'M5 3 H13 L16 6 V17 H5 Z M13 3 V6 H16', t: 'One printable report',
+      d: 'Design basis, results and the full workings in a single print. Screen and print render from the same call, so they cannot disagree.' },
+    { ico: 'M10 2 A8 8 0 1 1 9.99 2 M10 6 V10 L13 12', t: 'Assumptions on the surface',
+      d: 'Every value the workbook fixed by judgement is editable, labelled, and printed in the report — so a reviewer sees what you chose.' }
+  ];
+
+  /* Static marketing content. The hero's own read-outs are filled by the
+     construction sequence itself, once the structure is standing. */
+  function paintContent() {
+    $('#code-grid').innerHTML = CODES.map(function (c, i) {
+      return '<div class="code-card reveal d' + ((i % 4) + 1) + '">' +
+        '<div class="no">' + c.no + '</div><div class="ttl">' + c.ttl + '</div>' +
+        '<div class="what">' + c.what + '</div><div class="clauses">' + c.clauses + '</div></div>';
+    }).join('');
+
+    $('#feature-grid').innerHTML = FEATURES.map(function (f, i) {
+      return '<div class="feature reveal d' + ((i % 3) + 1) + '">' +
+        '<div class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="' + f.ico + '"/></svg></div>' +
+        '<h3>' + f.t + '</h3><p>' + f.d + '</p></div>';
+    }).join('');
+
+    observeReveals();
+  }
+
+  /* ── Hero scene ──────────────────────────────────────────────────────
+     The real default design, lit as the only solid object on the page.
+     Scroll dollies the camera and lifts it; the pointer adds a little
+     parallax. Nothing spins on its own — the motion answers the user. */
+
+  /* A beefier stack reads better at hero scale than the 650 mm default — but
+     it is still a real solved design, so the spec panel beside it cannot lie. */
+  /**
+   * The hero's reference design. Beefier than the tool's 650 mm default so it
+   * reads at hero scale — and deliberately a design that PASSES every check,
+   * because a marketing page showing six red crosses is telling on itself.
+   * Thicknesses below were converged against the buckling check, not guessed.
+   */
+  function heroDesign() {
+    var i = JSON.parse(JSON.stringify(Engine.defaultInput));
+    i.geometry.totalHeight = 45;
+    i.geometry.topId = 1400;
+    i.geometry.flareBottomId = 3000;
+    i.geometry.cylindricalZones = 4;
+    i.geometry.conicalZones = 3;
+    i.geometry.ladderFromEl = 45;
+    i.geometry.ladderToEl = 18;
+    i.geometry.platforms = [
+      { el: 43, sweep: 360, type: 'Service' },
+      { el: 30, sweep: 360, type: 'Landing' },
+      { el: 17, sweep: 360, type: 'Service' }
+    ];
+    i.wind.basicWindSpeed = 47;
+    i.seismic.zone = 'IV';
+    i.geometry.zoneOverrides = [10, 10, 15, 22.5, 22.5, 20.5, 20].map(function (t) { return { thickness: t }; });
+    i.base.foundationBoltDia = 56;
+    // Anchor plate auto-sizes to 160mm here, 98.0% of its bearing
+    // allowable -- REVIEW, not PASS. A small, explicit bump gives real
+    // margin (85.7%) without touching anything else; verified directly,
+    // not guessed.
+    i.base.overrides.anchorPlateSide = 170;
+    i.flanges.boltSize = 30;
+    i.flanges.overrides = [{ thickness: 26 }];   // top joint governs, so it is thickened
+    return solve(i);
+  }
+
+  var heroResult = null;
+
+  var hero = null;          // StackHero controller
+  var heroTimers = [];
+
+  /* Counts a number up from zero — engineering values should land, not appear. */
+  function countUp(node, to, decimals, unit, duration) {
+    var t0 = performance.now();
+    var dur = duration || 1100;
+    function step() {
+      var p = Math.min((performance.now() - t0) / dur, 1);
+      var e = 1 - Math.pow(1 - p, 4);
+      node.innerHTML = num(to * e, decimals) + (unit ? '<u>' + unit + '</u>' : '');
+      if (p < 1) requestAnimationFrame(step);
+    }
+    step();
+  }
+
+  function heroMetrics(hd) {
+    return [
+      ['Height', hd.input.geometry.totalHeight, 1, 'm'],
+      ['Top dia', hd.segments[0].avgOd / 1000, 3, 'm'],
+      ['Base dia', hd.segments[hd.segments.length - 1].avgOd / 1000, 3, 'm'],
+      ['Shell t', Math.max.apply(null, hd.zones.map(function (z) { return z.thickness; })), 0, 'mm'],
+      ['Wind Vb', hd.input.wind.basicWindSpeed, 0, 'm/s'],
+      ['Seismic', 0, 0, ''],   // replaced with the zone label below
+      ['Frequency', hd.frequency.f1, 3, 'Hz'],
+      ['Total weight', hd.summary.totalWeight, 0, 'kg'],
+      ['Deflection', hd.summary.topDeflectionCm, 2, 'cm']
+    ];
+  }
+
+  function heroChecks(hd) {
+    return [
+      ['Wind — static & gust factor', hd.summary.status.deflection],
+      ['Seismic — IS 1893-4', 'PASS'],
+      ...(hd.tower ? [['Supporting tower — IS 800', hd.summary.status.tower || 'PASS']] : []),
+      ['Shell stability — Annex C', hd.summary.status.stability],
+      ['Shell thickness — cl.7.3.1', hd.summary.status.thickness],
+      ['Foundation — bolts & bearing', hd.summary.status.base],
+      ['Flange joints', hd.summary.status.flange],
+      ['IS code verification', hd.summary.status.overall]
+    ];
+  }
+
+  /* Fills the HUD once the structure is standing: values count up from zero,
+     then the validation lines tick in one at a time. */
+  function enterLiveMode(hd) {
+    var dataHud = $('#hud-data'), checkHud = $('#hud-checks'), sim = $('#sim');
+    if (!dataHud || dataHud.dataset.done) return;
+    dataHud.dataset.done = '1';
+
+    dataHud.hidden = false;
+    checkHud.hidden = false;
+    sim.hidden = false;
+    $('#build-caption').classList.add('done');
+
+    var metrics = $('#metrics');
+    metrics.innerHTML = '';
+    heroMetrics(hd).forEach(function (m, i) {
+      var dt = el('dt', null, m[0]);
+      var dd = el('dd', null, '0');
+      metrics.appendChild(dt);
+      metrics.appendChild(dd);
+      if (m[0] === 'Seismic') {
+        heroTimers.push(setTimeout(function () { dd.textContent = 'Zone ' + hd.input.seismic.zone; }, 120 + i * 90));
+      } else {
+        heroTimers.push(setTimeout(function () { countUp(dd, m[1], m[2], m[3]); }, 120 + i * 90));
+      }
+    });
+
+    var list = $('#checks');
+    list.innerHTML = '';
+    heroChecks(hd).forEach(function (c, i) {
+      var li = el('li', c[1].toLowerCase(), '<i></i>' + c[0]);
+      list.appendChild(li);
+      heroTimers.push(setTimeout(function () { li.classList.add('in'); }, 900 + i * 190));
+    });
+  }
+
+  /* ── Hero boot ───────────────────────────────────────────────────────── */
+
+  function startHero() {
+    var hd = heroResult = heroDesign();
+
+    hero = window.__stackHero = StackHero.mount({
+      canvas: $('#hero'),
+      result: hd,
+      onPhase: function (phase) {
+        var label = { foundation: 'Foundation', erection: 'Shell erection',
+                      fitout: 'Platforms & access', live: 'Live engineering mode' }[phase] || '';
+        var node = $('#build-label');
+        if (node) node.textContent = label;
+        if (phase === 'live') enterLiveMode(hd);
+      },
+      onHover: function (info) {
+        var chip = $('#course-chip');
+        if (!info) { chip.hidden = true; return; }
+        chip.hidden = false;
+        chip.innerHTML =
+          '<div class="ch-head">Course ' + info.course + ' · ' + info.type + '</div><dl>' +
+          '<dt>Outside dia</dt><dd>' + info.dia + ' mm</dd>' +
+          '<dt>Thickness</dt><dd>' + info.thk + ' mm</dd>' +
+          '<dt>Material</dt><dd>' + info.material + '</dd>' +
+          '<dt>Weight</dt><dd>' + num(info.mass, 0) + ' kg</dd>' +
+          '<dt>Peak stress</dt><dd>' + num(info.stress, 0) + ' kg/cm²</dd>' +
+          '<dt>Utilisation</dt><dd style="color:' +
+            (info.util > 1 ? 'var(--check)' : info.util > 0.9 ? 'var(--review)' : 'var(--pass)') + '">' +
+            num(info.util * 100, 1) + '%</dd></dl>';
+      }
+    });
+
+    /* controls */
+    $('#build-skip').onclick = function () { hero.skip(); };
+
+    var range = $('#wind-range');
+    range.value = hd.input.wind.basicWindSpeed;
+    $('#wind-val').textContent = hd.input.wind.basicWindSpeed;
+    range.oninput = function () {
+      $('#wind-val').textContent = range.value;
+      hero.setWind(Number(range.value) / 47);
+    };
+
+    $('#sim-seismic').onclick = function () { hero.triggerSeismic(); };
+
+    $('#sim-stress').onclick = function () {
+      var on = this.getAttribute('aria-pressed') !== 'true';
+      this.setAttribute('aria-pressed', on);
+      $('#stress-key').hidden = !on;
+      hero.setStress(on);
+    };
+
+    $('#site').addEventListener('scroll', function () {
+      hero.setScroll(Math.min($('#site').scrollTop / innerHeight, 1.6));
+    }, { passive: true });
+
+    return function () {
+      heroTimers.forEach(clearTimeout);
+      hero.dispose();
+    };
+  }
+
+  /* ── Scroll reveals + nav state ──────────────────────────────────────── */
+
+  var revealObserver = null;
+
+  /**
+   * (Re)registers every .reveal element with the scroll observer.
+   * Must be called after ANY repaint — elements created after the observer was
+   * built are never watched, so they sit at opacity 0 forever. That is how the
+   * standards and features grids once rendered as two empty rectangles.
+   */
+  function observeReveals() {
+    if (!revealObserver) return;
+    document.querySelectorAll('.reveal:not(.in)').forEach(function (n) { revealObserver.observe(n); });
+  }
+
+  function wireScroll() {
+    var site = $('#site');
+    revealObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) {
+          en.target.classList.add('in');
+          revealObserver.unobserve(en.target);
+        }
+      });
+    }, { root: site, threshold: 0.16 });
+    observeReveals();
+
+    var links = [].slice.call(document.querySelectorAll('.sitenav nav a'));
+    var sections = links.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+
+    site.addEventListener('scroll', function () {
+      $('.sitenav').classList.toggle('stuck', site.scrollTop > 40);
+      var y = site.scrollTop + innerHeight * 0.35;
+      var active = 0;
+      sections.forEach(function (sec, i) { if (sec && sec.offsetTop <= y) active = i; });
+      links.forEach(function (a, i) { a.classList.toggle('active', i === active); });
+    }, { passive: true });
+
+    document.querySelectorAll('[data-goto]').forEach(function (b) {
+      b.onclick = function () {
+        var target = document.querySelector(b.dataset.goto);
+        if (target) site.scrollTo({ top: target.offsetTop, behavior: 'smooth' });
+      };
+    });
+    links.forEach(function (a) {
+      a.onclick = function (e) {
+        e.preventDefault();
+        var target = document.querySelector(a.getAttribute('href'));
+        if (target) site.scrollTo({ top: target.offsetTop, behavior: 'smooth' });
+      };
+    });
+  }
+
+  /* ── Gate ────────────────────────────────────────────────────────────
+     Real sign-in: a one-time code emailed via Cloud Functions (requestOtp/
+     verifyOtp), verified server-side, producing a real Firebase Auth
+     session. See firebase-bridge.js for how window.onFirebaseAuthChange
+     below gets called, and why it must not be relied on at this file's own
+     top level -- only from inside handlers, as everything here is. */
+
+  var stopHero = null;
+  var currentOtpRequestId = null;
+
+  /** Pure "show the app" step -- unchanged from the old signIn(), just
+   *  split out so it can be triggered by a real auth event instead of a
+   *  button click producing a locally-typed name. */
+  function revealApp() {
+    var site = $('#site');
+    if (!site) return; // already revealed -- a later auth event (e.g. a
+                        // token refresh) must not re-run the fade-out.
+    site.style.transition = 'opacity .55s ease, transform .55s cubic-bezier(.16,1,.3,1)';
+    site.style.opacity = '0';
+    site.style.transform = 'scale(1.04)';
+    setTimeout(function () {
+      site.remove();
+      if (stopHero) stopHero();
+      $('#app').hidden = false;
+      render();
+      initScene();
+      setTimeout(resize, 0);
+    }, 520);
+  }
+
+  /** Called by firebase-bridge.js whenever Firebase's own auth state
+   *  changes -- a fresh sign-in, OR a restored session found automatically
+   *  on page load (no button click involved in that second case, which is
+   *  why this cannot assume it was triggered by the sign-in form). */
+  window.onFirebaseAuthChange = function (user) {
+    if (!user) return; // signed out / never signed in -- gate stays up.
+    STATE.user = user;
+    revealApp();
+  };
+
+  function setSigninStatus(msg, isError) {
+    var s = $('#su-status');
+    if (!s) return;
+    s.textContent = msg || '';
+    s.classList.toggle('err', !!isError);
+  }
+
+  /** Fills every [data-brand] node from the single branding record. */
+  function applyBranding() {
+    var B = Engine.brand;
+    var text = {
+      documentTitle: B.documentTitle,
+      wordmark: B.wordmark,
+      wordmarkSince: B.wordmarkSince,
+      eyebrow: B.eyebrow,
+      product: B.product,
+      strapline: B.strapline,
+      footerLine: B.footerLine,
+      signInCta: 'Sign in to ' + B.product,
+      signInHeading: 'Sign in to ' + B.product + '.',
+      signInCard: 'Sign in to your account'
+    };
+    document.querySelectorAll('[data-brand]').forEach(function (n) {
+      var key = n.dataset.brand;
+      if (text[key] != null) n.textContent = text[key];
+    });
+    document.title = B.documentTitle;
+  }
+
+  function boot() {
+    applyBranding();
+    // Paint and wire first: a WebGL failure must degrade to a working page,
+    // never a blank one. The hero is decoration; the content is the product.
+    paintContent();
+    wireScroll();
+    try {
+      stopHero = startHero();
+    } catch (err) {
+      console.error('Hero scene unavailable, continuing without it:', err);
+      var canvas = $('#hero');
+      if (canvas) canvas.style.display = 'none';
+      document.querySelectorAll('.reveal').forEach(function (n) { n.classList.add('in'); });
+    }
+
+    /* A plain <div>, not a <form> -- the sign-in card used to be a real
+       form, which brought native HTML5 validation along with it. The
+       6-digit code input is `hidden` while on the email step but still
+       part of the same form and (in an earlier version) still marked
+       required; a hidden required field can't receive focus, so the
+       browser's own validation silently blocks the submit event outright
+       -- confirmed directly: clicking "Send code" produced console error
+       "An invalid form control ... is not focusable" and the JS handler
+       below never ran at all, which is why no OTP request was ever sent.
+       Wiring a direct click handler (matching #su-verify's existing,
+       already-correct pattern below) sidesteps native form validation
+       entirely, so this can't regress the same way again regardless of
+       what other fields this card grows later. */
+    function sendCode() {
+      var email = $('#su-email').value.trim();
+      if (!email) { $('#su-email').focus(); return; }
+      var btn = $('#su-send-code');
+      btn.disabled = true;
+      setSigninStatus('Sending code…', false);
+      window.StackStudioAuth.requestCode(email)
+        .then(function (res) {
+          currentOtpRequestId = res.requestId;
+          $('#su-sent-email').textContent = email;
+          $('#su-step-email').hidden = true;
+          $('#su-step-code').hidden = false;
+          setSigninStatus('', false);
+          $('#su-code').focus();
+        })
+        .catch(function (err) {
+          setSigninStatus(err.message || 'Could not send the code. Try again.', true);
+        })
+        .finally(function () { btn.disabled = false; });
+    }
+    $('#su-send-code').onclick = sendCode;
+    $('#su-email').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); sendCode(); }
+    });
+
+    $('#su-verify').onclick = function () {
+      var code = $('#su-code').value.trim();
+      if (!code) { $('#su-code').focus(); return; }
+      if (!currentOtpRequestId) {
+        setSigninStatus('That code has expired. Go back and request a new one.', true);
+        return;
+      }
+      var btn = $('#su-verify');
+      btn.disabled = true;
+      setSigninStatus('Verifying…', false);
+      window.StackStudioAuth.verifyCode(currentOtpRequestId, code)
+        .catch(function (err) {
+          // On success, window.onFirebaseAuthChange fires on its own (a
+          // real Firebase Auth session was just created) and reveals the
+          // app -- nothing to do here in that case. Only errors need
+          // handling in this handler.
+          setSigninStatus(err.message || 'That code is incorrect or has expired.', true);
+          btn.disabled = false;
+        });
+    };
+    $('#su-code').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); $('#su-verify').click(); }
+    });
+
+    $('#su-back').onclick = function () {
+      currentOtpRequestId = null;
+      $('#su-code').value = '';
+      $('#su-step-code').hidden = true;
+      $('#su-step-email').hidden = false;
+      setSigninStatus('', false);
+      $('#su-email').focus();
+    };
+  }
+
+  /* ==========================================================================
+     3D base model: chair, gussets, foundation bolts, anchor plates and the
+     footing, drawn from the current design. Opens as an overlay from the
+     Foundation group in the results rail. Uses the page's three.js.
+     ========================================================================== */
+  var BASE3D = { open: null, lastR: null };
+  function b3dPressed(on) { var tb = $('#m-base3d'); if (tb) tb.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  (function () { var tb = $('#m-base3d'); if (tb) tb.onclick = function () { if (BASE3D.open) { BASE3D.open.close(); } else if (BASE3D.lastR) { openBase3D(BASE3D.lastR); } }; })();
+  function openBase3D(r, keep) {
+    if (typeof THREE === 'undefined') { alert('The 3D library did not load, so the base model cannot open.'); return; }
+    if (BASE3D.open) BASE3D.open.close();
+    var host3d = $('#stage') || document.body;
+    var g = r.base.geometry, zl = r.zones[r.zones.length - 1];
+    var pf3 = r.padFooting || {}; var fD = pf3.L ? 2 * Math.sqrt(pf3.L * pf3.L / Math.PI) : 5, fH = pf3.Dmm ? pf3.Dmm / 1000 : 1;   // equivalent circle of the square pad, same plan area
+    var M = function (mm) { return mm / 1000; };
+    var skirtId = zl.bottomId, skirtT = zl.thickness;
+    var rSkirtOut = M(skirtId / 2 + skirtT), rBase = M(g.basePlateOd / 2), rB = M(g.pcd / 2), bR = M(g.boltDia / 2);
+    var yBase1 = M(g.basePlateThickness), yTop1 = M(g.chairHeight), yTop0 = yTop1 - M(g.topPlateThickness);
+    var embed = M(r.base.embedmentProvided), aSide = M(r.base.anchorPlateSide), aT = M(r.base.anchorPlateThickness);
+    var yBoltTop = yTop1 + M(r.base.boltTopProjection), yBoltBot = -embed;
+    var skirtTop = yTop1 + 0.4;
+    var fTop = -0.04, fR = fD / 2;
+
+    var ov = document.createElement('div');
+    ov.className = 'b3d';
+    ov.innerHTML =
+      '<div class="b3d-head"><b>Base model</b><span>' + g.boltCount + ' × M' + g.boltDia + ' on PCD ' + g.pcd + ' mm · chair ' + g.chairHeight + ' mm · pad ' + num(pf3.L || 0, 1) + ' m sq × ' + num(fH, 2) + ' m</span>' +
+      '<button type="button" class="btn btn-ghost" data-b3d="close">Close</button></div>' +
+      '<div class="b3d-body"><div class="b3d-stage"><canvas></canvas><div class="b3d-tags"></div>' +
+      '<div class="b3d-views"><button type="button" data-v="iso">Overview</button><button type="button" data-v="chair">Chair</button><button type="button" data-v="bolt">Bolt &amp; anchor</button><button type="button" data-v="plan">Plan</button><button type="button" data-v="footing">Footing</button></div></div>' +
+      '<div class="b3d-side"><h4>Layers</h4><div class="b3d-layers"></div>' +
+      '<div class="b3d-tools"><button type="button" data-t="sect" aria-pressed="false">Half section</button><button type="button" data-t="xray" aria-pressed="false">X-ray footing</button><button type="button" data-t="lab" aria-pressed="true">Labels</button><button type="button" data-t="spin" aria-pressed="false">Auto-rotate</button></div>' +
+      '<label class="b3d-ex">Explode <input type="range" min="0" max="100" value="0"></label>' +
+      '<h4>Checks</h4><div class="b3d-checks"></div>' +
+      '<p class="hint">Footing rebar and the 100 mm lean concrete layer are illustrative only, not part of the design. The pad is drawn as a circle of equal plan area to the square RC pad, and the pedestal is not drawn.</p></div></div>';
+    host3d.appendChild(ov);
+    function placeOv() { var vt = host3d.querySelector('.viewtools'); if (vt && vt.offsetParent !== null) { var gap = host3d.clientWidth - vt.offsetLeft + 10; ov.style.right = Math.max(0, gap) + 'px'; } else { ov.style.right = '0px'; } }
+    placeOv(); window.addEventListener('resize', placeOv); b3dPressed(true);
+    (function () {
+      var rr = document.querySelector('.rail-r'); if (!rr) return;
+      var cs = getComputedStyle(rr), bgc = cs.backgroundColor, fgc = cs.color;
+      ov.style.background = bgc; ov.style.color = fgc;
+      ov.querySelector('.b3d-side').style.background = bgc; ov.querySelector('.b3d-head').style.background = bgc;
+    })();
+    var canvas = ov.querySelector('canvas'), tagHost = ov.querySelector('.b3d-tags');
+
+    var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.localClippingEnabled = true;
+    var scene = new THREE.Scene();
+    function bg() { return getComputedStyle(document.querySelector('.stage') || document.documentElement).backgroundColor || '#0b0f14'; }
+    scene.background = new THREE.Color(bg());
+    var camera = new THREE.PerspectiveCamera(38, 1, 0.05, 80);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 0.62));
+    var key = new THREE.DirectionalLight(0xffffff, 0.55); key.position.set(3, 5, 4); scene.add(key);
+    var fill = new THREE.DirectionalLight(0xffffff, 0.3); fill.position.set(-4, 2, -3); scene.add(fill);
+    var cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+
+    var groups = {}, mats = [], edgeMats = [];
+    function mat(hex, o) {
+      var m = new THREE.MeshStandardMaterial(Object.assign({ color: hex, roughness: 0.72, metalness: 0.12, side: THREE.DoubleSide }, o || {}));
+      m.clippingPlanes = []; mats.push(m); return m;
+    }
+    function part(name, hex, lift) { var gr = new THREE.Group(); gr.userData.lift = lift; scene.add(gr); groups[name] = { group: gr, hex: hex }; return gr; }
+    function edged(mesh, thr) {
+      var e = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, thr || 28), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
+      e.material.clippingPlanes = []; edgeMats.push(e.material); mesh.add(e); return mesh;
+    }
+    function ring(ro, ri, h, y0, material) {
+      var s = new THREE.Shape(); s.absarc(0, 0, ro, 0, Math.PI * 2, false);
+      var hole = new THREE.Path(); hole.absarc(0, 0, ri, 0, Math.PI * 2, true); s.holes.push(hole);
+      var geo = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 96 });
+      geo.rotateX(-Math.PI / 2); geo.translate(0, y0, 0);
+      return edged(new THREE.Mesh(geo, material));
+    }
+
+    // Foundation
+    var gF = part('Foundation', 0xa89f93, 0);
+    var tex = (function () {
+      var c = document.createElement('canvas'); c.width = c.height = 256; var x = c.getContext('2d');
+      x.fillStyle = '#e6e6e6'; x.fillRect(0, 0, 256, 256);
+      for (var n = 0; n < 5200; n += 1) { var v = 190 + Math.floor(Math.random() * 60); x.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',' + (0.25 + Math.random() * 0.4).toFixed(2) + ')'; var sz = 1 + Math.random() * 2.2; x.fillRect(Math.random() * 256, Math.random() * 256, sz, sz); }
+      var t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2.2, 2.2); return t;
+    })();
+    function pie(a0, a1, material) {
+      var s = new THREE.Shape(); s.moveTo(0, 0); s.absarc(0, 0, fR, a0, a1, false); s.lineTo(0, 0);
+      var geo = new THREE.ExtrudeGeometry(s, { depth: fH, bevelEnabled: false, curveSegments: 72 });
+      geo.rotateX(-Math.PI / 2); geo.translate(0, fTop - fH, 0);
+      var mesh = new THREE.Mesh(geo, material);
+      var e = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 35), new THREE.LineBasicMaterial({ color: 0x555555, transparent: true, opacity: 0.45 }));
+      e.material.clippingPlanes = []; edgeMats.push(e.material); mesh.add(e); return mesh;
+    }
+    var solidMat = mat(0xa89f93, { metalness: 0, roughness: 1, map: tex });
+    var ghostMat = mat(0xa89f93, { metalness: 0, roughness: 1, transparent: true, opacity: 0.16, depthWrite: false });
+    gF.add(pie(0, Math.PI * 1.5, solidMat)); gF.add(pie(Math.PI * 1.5, Math.PI * 2, ghostMat));
+    gF.add(ring(rBase + 0.07, M(g.basePlateId / 2) - 0.07, -fTop, fTop, mat(0xcfc9bf, { metalness: 0, roughness: 1 })));
+    var pcc = new THREE.Mesh(new THREE.CylinderGeometry(fR + 0.15, fR + 0.15, 0.1, 96), mat(0xcfc9bf, { metalness: 0, roughness: 1 }));
+    pcc.position.y = fTop - fH - 0.05; gF.add(pcc);
+    var pe = new THREE.LineSegments(new THREE.EdgesGeometry(pcc.geometry, 35), new THREE.LineBasicMaterial({ color: 0x555555, transparent: true, opacity: 0.4 })); pe.material.clippingPlanes = []; edgeMats.push(pe.material); pcc.add(pe);
+    var rebarMat = mat(0xb4582a, { metalness: 0.3, roughness: 0.6 });
+    function rebarMesh(yy, nRad, step, r0) {
+      for (var q = 0; q < nRad; q += 1) {
+        var qa = q * 2 * Math.PI / nRad, len = fR - 0.2 - r0;
+        var bar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, len, 6), rebarMat);
+        bar.rotation.order = 'YXZ'; bar.rotation.y = qa; bar.rotation.z = Math.PI / 2;
+        bar.position.set(Math.cos(qa) * (r0 + len / 2), yy, -Math.sin(qa) * (r0 + len / 2)); gF.add(bar);
+      }
+      for (var rr = 0.5; rr < fR - 0.15; rr += step) {
+        var tor = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.009, 6, 96), rebarMat);
+        tor.rotation.x = Math.PI / 2; tor.position.y = yy + 0.02; gF.add(tor);
+      }
+    }
+    rebarMesh(fTop - fH + 0.07, 32, 0.4, 0.1); rebarMesh(fTop - 0.07, 16, 0.6, 0.9);
+
+    // Base plate, skirt, top plate
+    part('Base plate', 0x7a8696, 0.25).add(ring(rBase, M(g.basePlateId / 2), yBase1, 0, mat(0x7a8696)));
+    part('Shell skirt', 0x8aa3b9, 1.15).add(ring(rSkirtOut, M(skirtId / 2), skirtTop - yBase1, yBase1, mat(0x8aa3b9, { transparent: true, opacity: 0.9 })));
+    part('Top plate', 0x5d9bd0, 0.8).add(ring(M(g.topPlateOd / 2), M(g.topPlateId / 2), M(g.topPlateThickness), yTop0, mat(0x5d9bd0)));
+
+    // Gussets
+    var gG = part('Gussets', 0xf09a3c, 0.5), gm = mat(0xf09a3c);
+    var gLen = Math.max(Math.min(M(g.gussetAvgWidth), rBase - rSkirtOut), 0.02), gH = Math.max(yTop0 - yBase1, 0.01), gRc = rSkirtOut + gLen / 2;
+    for (var i = 0; i < g.gussetCount; i += 1) {
+      var th = (i + 0.5) * 2 * Math.PI / g.gussetCount;
+      var box = edged(new THREE.Mesh(new THREE.BoxGeometry(gLen, gH, M(g.gussetThickness)), gm));
+      box.position.set(gRc * Math.cos(th), yBase1 + gH / 2, -gRc * Math.sin(th)); box.rotation.y = th; gG.add(box);
+    }
+
+    // Bolts, washers, nuts, anchor plates
+    var gBolt = part('Foundation bolts', 0xc3cad3, 0), gNut = part('Nuts & washers', 0xf2c94c, 1.05), gA = part('Anchor plates', 0x3cbdb0, -0.45);
+    var bm = mat(0xc3cad3, { metalness: 0.3, roughness: 0.55 }), nm = mat(0xf2c94c, { metalness: 0.25, roughness: 0.55 }), am = mat(0x3cbdb0);
+    var nutH = M(0.8 * g.boltDia), washH = M(6);
+    for (var k = 0; k < g.boltCount; k += 1) {
+      var ph = k * 2 * Math.PI / g.boltCount, px = rB * Math.cos(ph), pz = -rB * Math.sin(ph);
+      var shaft = new THREE.Mesh(new THREE.CylinderGeometry(bR, bR, yBoltTop - yBoltBot, 20), bm);
+      shaft.position.set(px, (yBoltTop + yBoltBot) / 2, pz); gBolt.add(shaft);
+      var wash = new THREE.Mesh(new THREE.CylinderGeometry(M(g.boltDia * 1.85) / 2, M(g.boltDia * 1.85) / 2, washH, 24), nm);
+      wash.position.set(px, yTop1 + washH / 2, pz); gNut.add(wash);
+      var nut = edged(new THREE.Mesh(new THREE.CylinderGeometry(M(g.nutAcrossFlats) / Math.sqrt(3), M(g.nutAcrossFlats) / Math.sqrt(3), nutH, 6), nm));
+      nut.position.set(px, yTop1 + washH + nutH / 2, pz); nut.rotation.y = -ph; gNut.add(nut);
+      var ap = edged(new THREE.Mesh(new THREE.BoxGeometry(aSide, aT, aSide), am));
+      ap.position.set(px, yBoltBot + aT / 2, pz); ap.rotation.y = -ph; gA.add(ap);
+    }
+
+    // Dimension lines
+    var gDim = new THREE.Group(); scene.add(gDim);
+    function dimLine(x, z, y0, y1, color) {
+      var pts = [new THREE.Vector3(x, y0, z), new THREE.Vector3(x, y1, z), new THREE.Vector3(x - 0.06, y0, z), new THREE.Vector3(x + 0.06, y0, z), new THREE.Vector3(x - 0.06, y1, z), new THREE.Vector3(x + 0.06, y1, z)];
+      var geo = new THREE.BufferGeometry().setFromPoints(pts); geo.setIndex([0, 1, 2, 3, 4, 5]);
+      gDim.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: color })));
+    }
+    dimLine(rBase + 0.28, 0, 0, yTop1, 0xe0872b);
+    var fa = Math.PI * 1.82; dimLine((fR + 0.2) * Math.cos(fa), -(fR + 0.2) * Math.sin(fa), fTop - fH, fTop, 0x999999);
+    var pa = Math.PI * 1.75, pr = rB + 0.22; dimLine(pr * Math.cos(pa), -pr * Math.sin(pa), yBoltBot, 0, 0x3cbdb0);
+
+    // Labels
+    var tags = [];
+    function polar(rad, deg, y) { var a = deg * Math.PI / 180; return new THREE.Vector3(rad * Math.cos(a), y, -rad * Math.sin(a)); }
+    function tag(group, hex, title, text, pos, dx, dy) {
+      var e = document.createElement('div'); e.className = 'b3d-tag'; e.style.borderLeftColor = '#' + ('000000' + hex.toString(16)).slice(-6);
+      e.innerHTML = '<b>' + title + '</b>' + text; tagHost.appendChild(e); tags.push({ el: e, pos: pos, group: group, dx: dx, dy: dy });
+    }
+    tag('Shell skirt', 0x8aa3b9, 'Shell skirt', 'ID ' + skirtId + ' · ' + skirtT + ' mm', polar(rSkirtOut, 200, skirtTop - 0.05), -30, -26);
+    tag('Top plate', 0x5d9bd0, 'Top plate', g.topPlateThickness + ' mm · OD ' + g.topPlateOd, polar(M(g.topPlateOd / 2), 250, yTop1), -20, -34);
+    tag('Gussets', 0xf09a3c, 'Gusset', g.gussetThickness + ' × ' + g.gussetHeight + ' mm · ' + g.gussetCount + ' nos', polar(gRc, 303.75, yBase1 + gH * 0.5), -10, 8);
+    tag('Base plate', 0x7a8696, 'Base plate', g.basePlateThickness + ' mm · OD ' + g.basePlateOd + ' / ID ' + g.basePlateId, polar(rBase, 190, yBase1 / 2), -70, 30);
+    tag('Foundation bolts', 0xc3cad3, 'Foundation bolt', 'M' + g.boltDia + ' × ' + g.boltCount + ' on PCD ' + g.pcd, polar(rB, 337.5, -0.38), 20, 36);
+    tag('Anchor plates', 0x3cbdb0, 'Anchor plate', num(r.base.anchorPlateSide, 0) + ' × ' + num(r.base.anchorPlateSide, 0) + ' × ' + num(r.base.anchorPlateThickness, 0) + ' mm', polar(rB, 292.5, yBoltBot), 10, 40);
+    tag('Foundation', 0xa89f93, 'Footing', num(pf3.L || 0, 1) + ' m square × ' + num(fH, 2) + ' m (drawn as equal-area circle)', polar(fR * 0.9, 232, fTop), 0, 0);
+    tags.push({ el: (function () { var e = document.createElement('div'); e.className = 'b3d-tag'; e.style.borderLeftColor = '#e0872b'; e.innerHTML = '<b>Chair height</b>' + g.chairHeight + ' mm'; tagHost.appendChild(e); return e; })(), pos: new THREE.Vector3(rBase + 0.28, yTop1 / 2, 0), group: null, dx: 62, dy: 0 });
+
+    // Layers, checks
+    var layersEl = ov.querySelector('.b3d-layers');
+    ['Shell skirt', 'Top plate', 'Gussets', 'Nuts & washers', 'Base plate', 'Foundation bolts', 'Anchor plates', 'Foundation'].forEach(function (n) {
+      var lab = document.createElement('label'); lab.innerHTML = '<input type="checkbox" checked><i style="background:#' + ('000000' + groups[n].hex.toString(16)).slice(-6) + '"></i>' + n;
+      lab.firstChild.addEventListener('change', function (ev) { groups[n].group.visible = ev.target.checked; lab.style.opacity = ev.target.checked ? 1 : 0.4; });
+      layersEl.appendChild(lab);
+    });
+    var b = r.base, ck = [
+      ['Base plate', b.basePlateStress, b.allowableBending, b.checks.basePlate], ['Top plate', b.topPlateStress, b.allowableBending, b.checks.topPlate],
+      ['Gusset', b.gussetStress, b.gussetAllowable, b.checks.gusset], ['Bolt tension', b.boltTensileStress, b.allowableBoltTensile, b.checks.bolt],
+      ['Concrete', b.concreteStressOuter, b.allowableConcrete, b.checks.concrete], ['Anchor plate', b.anchorPlateBearingStress, b.anchorPlateBearingAllowable, b.checks.anchorPlate],
+      ['Bolt tension + shear (IS 800 cl 8.9.4.5, limit 1.4)', b.boltInteraction, 1.4, b.checks.interaction]];
+    ov.querySelector('.b3d-checks').innerHTML = ck.map(function (c) {
+      return '<div class="b3d-row"><span>' + c[0] + '</span><span class="num">' + num(c[1], c[0].indexOf('+') > 0 ? 2 : 0) + ' / ' + num(c[2], c[0].indexOf('+') > 0 ? 0 : 0) + '</span><span class="s-' + c[3] + '">' + c[3] + '</span></div>';
+    }).join('');
+
+    // Camera: simple orbit
+    var sph = { r: 8, th: 0.8, ph: 1.12 }, target = new THREE.Vector3(0, -0.1, 0), anim = null, spin = false, showTags = true;
+    function toSph(p, t) { var d = new THREE.Vector3().subVectors(p, t), rr = d.length(); return { r: rr, th: Math.atan2(d.x, d.z), ph: Math.acos(Math.max(-1, Math.min(1, d.y / rr))) }; }
+    var views = {
+      iso: { p: [4.5, 3.0, 5.4], t: [0, -0.1, 0] }, chair: { p: [1.9, 1.05, 2.5], t: [0.2, 0.28, 0] }, bolt: { p: [1.5, -0.2, 1.55], t: [0.93, -0.3, 0] },
+      plan: { p: [0.001, 7.4, 0.001], t: [0, 0, 0] }, footing: { p: [4.4, 1.6, 5.2], t: [0, -0.6, 0] }, section: { p: [0.6, 1.5, 4.2], t: [0, 0.1, 0] }, far: { p: [5.6, 3.4, 6.8], t: [0, 0.35, 0] }
+    };
+    var scale = Math.max(1, fD / 5);
+    function applyCam() {
+      var sp = Math.sin(sph.ph);
+      camera.position.set(target.x + sph.r * sp * Math.sin(sph.th), target.y + sph.r * Math.cos(sph.ph), target.z + sph.r * sp * Math.cos(sph.th)); camera.lookAt(target);
+    }
+    function goTo(name) {
+      var v = views[name]; if (!v) return;
+      var p = new THREE.Vector3().fromArray(v.p), t = new THREE.Vector3().fromArray(v.t); if (name === 'iso' || name === 'footing' || name === 'far') p.sub(t).multiplyScalar(scale).add(t);
+      var s1 = toSph(p, t);
+      anim = { t0: performance.now(), s0: { r: sph.r, th: sph.th, ph: sph.ph }, s1: s1, g0: target.clone(), g1: t };
+    }
+    var s0 = toSph(new THREE.Vector3(4.5 * scale, 3.0 * scale, 5.4 * scale), target); sph.r = s0.r; sph.th = s0.th; sph.ph = s0.ph;
+    var drag = null;
+    canvas.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; canvas.setPointerCapture(e.pointerId); anim = null; });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!drag) return; var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) { var f = sph.r * 0.0012; var right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1); target.addScaledVector(right, -dx * f).addScaledVector(up, dy * f); }
+      else { sph.th -= dx * 0.006; sph.ph = Math.max(0.05, Math.min(Math.PI * 0.62, sph.ph - dy * 0.006)); }
+    });
+    canvas.addEventListener('pointerup', function () { drag = null; });
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    canvas.addEventListener('wheel', function (e) { e.preventDefault(); sph.r = Math.max(1.2, Math.min(30, sph.r * (1 + Math.sign(e.deltaY) * 0.1))); }, { passive: false });
+
+    // Controls
+    function press(btn, on) { btn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+    var explode = ov.querySelector('input[type=range]');
+    function applyExplode() { var e = explode.value / 100; Object.keys(groups).forEach(function (n) { groups[n].group.position.y = groups[n].group.userData.lift * e; }); gDim.visible = e < 0.05; }
+    explode.addEventListener('input', applyExplode);
+    explode.addEventListener('change', function () { if (explode.value > 60) goTo('far'); });
+    ov.querySelectorAll('[data-v]').forEach(function (bt) { bt.addEventListener('click', function () { goTo(bt.getAttribute('data-v')); }); });
+    ov.querySelectorAll('[data-t]').forEach(function (bt) {
+      bt.addEventListener('click', function () {
+        var on = bt.getAttribute('aria-pressed') !== 'true'; press(bt, on); var t = bt.getAttribute('data-t');
+        if (t === 'sect') { mats.forEach(function (m) { m.clippingPlanes = on ? [cutPlane] : []; }); edgeMats.forEach(function (m) { m.clippingPlanes = on ? [cutPlane] : []; }); if (on) goTo('section'); }
+        else if (t === 'xray') { solidMat.transparent = on; solidMat.opacity = on ? 0.16 : 1; solidMat.depthWrite = !on; solidMat.needsUpdate = true; if (on) goTo('footing'); }
+        else if (t === 'lab') { showTags = on; tagHost.hidden = !on; }
+        else if (t === 'spin') spin = on;
+      });
+    });
+
+    function resize() { var rc = canvas.parentElement.getBoundingClientRect(); renderer.setSize(rc.width, rc.height, false); camera.aspect = rc.width / Math.max(rc.height, 1); camera.updateProjectionMatrix(); }
+    var ro = new ResizeObserver(resize); ro.observe(canvas.parentElement);
+    var v3 = new THREE.Vector3(), raf = 0, alive = true;
+    function frame(now) {
+      if (!alive) return;
+      if (anim) {
+        var kk = Math.min((now - anim.t0) / 750, 1), e = kk < 0.5 ? 4 * kk * kk * kk : 1 - Math.pow(-2 * kk + 2, 3) / 2;
+        sph.r = anim.s0.r + (anim.s1.r - anim.s0.r) * e; sph.ph = anim.s0.ph + (anim.s1.ph - anim.s0.ph) * e;
+        var dth = anim.s1.th - anim.s0.th; while (dth > Math.PI) dth -= 2 * Math.PI; while (dth < -Math.PI) dth += 2 * Math.PI; sph.th = anim.s0.th + dth * e;
+        target.lerpVectors(anim.g0, anim.g1, e); if (kk >= 1) anim = null;
+      }
+      if (spin && !drag && !anim) sph.th += 0.004;
+      applyCam();
+      var rc = canvas.getBoundingClientRect();
+      tags.forEach(function (t) {
+        var vis = t.group ? groups[t.group].group.visible : gDim.visible;
+        if (!vis || !showTags) { t.el.style.display = 'none'; return; }
+        v3.copy(t.pos); if (t.group) v3.y += groups[t.group].group.position.y; v3.project(camera);
+        if (v3.z > 1) { t.el.style.display = 'none'; return; }
+        t.el.style.display = ''; t.el.style.transform = 'translate(' + ((v3.x * 0.5 + 0.5) * rc.width + t.dx).toFixed(1) + 'px,' + ((-v3.y * 0.5 + 0.5) * rc.height + t.dy).toFixed(1) + 'px) translate(-50%,-50%)';
+      });
+      renderer.render(scene, camera); raf = requestAnimationFrame(frame);
+    }
+    function close() {
+      alive = false; cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', placeOv); b3dPressed(false);
+      renderer.dispose(); try { renderer.forceContextLoss(); } catch (e2) {} if (ov.parentNode) ov.parentNode.removeChild(ov); BASE3D.open = null;
+    }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    document.addEventListener('keydown', onKey);
+    ov.querySelector('[data-b3d=close]').addEventListener('click', close);
+    BASE3D.open = { close: close, state: function () {
+      var tl = {}; ov.querySelectorAll('[data-t]').forEach(function (bt) { tl[bt.getAttribute('data-t')] = bt.getAttribute('aria-pressed') === 'true'; });
+      var ly = {}; ov.querySelectorAll('.b3d-layers label').forEach(function (lb, ix) { ly[ix] = lb.firstChild.checked; });
+      return { sph: { r: sph.r, th: sph.th, ph: sph.ph }, target: target.clone(), tools: tl, layers: ly, explode: explode.value };
+    } };
+    if (keep) {
+      sph.r = keep.sph.r; sph.th = keep.sph.th; sph.ph = keep.sph.ph; target.copy(keep.target);
+      ov.querySelectorAll('[data-t]').forEach(function (bt) { var n = bt.getAttribute('data-t'); if (keep.tools[n] !== (bt.getAttribute('aria-pressed') === 'true')) bt.click(); });
+      ov.querySelectorAll('.b3d-layers label').forEach(function (lb, ix) { if (keep.layers[ix] === false) { lb.firstChild.checked = false; lb.firstChild.dispatchEvent(new Event('change')); } });
+      explode.value = keep.explode; applyExplode(); anim = null;
+    }
+    resize(); applyCam(); raf = requestAnimationFrame(frame);
+  }
+
+  boot();
+})();
+

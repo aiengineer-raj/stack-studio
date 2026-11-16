@@ -1,0 +1,6736 @@
+
+"use strict";
+var Engine = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // src/engine/index.ts
+  var engine_exports = {};
+  __export(engine_exports, {
+    ACI: () => ACI,
+    BOLT_GRADES: () => BOLT_GRADES,
+    COMMERCIAL_PLATES: () => COMMERCIAL_PLATES,
+    CONCRETE_GRADES: () => CONCRETE_GRADES,
+    CV_K: () => CV_K,
+    CV_VALUES: () => CV_VALUES,
+    DIST_XH: () => DIST_XH,
+    DM_FIXED: () => DM_FIXED,
+    DM_PILE: () => DM_PILE,
+    DV_FIXED: () => DV_FIXED,
+    DV_PILE: () => DV_PILE,
+    DxfWriter: () => DxfWriter,
+    ENGINE_CHANGELOG: () => ENGINE_CHANGELOG,
+    ENGINE_DATE: () => ENGINE_DATE,
+    ENGINE_VERSION: () => ENGINE_VERSION,
+    E_STEEL: () => E_STEEL,
+    FILE_VERSION: () => FILE_VERSION,
+    G_ACCEL: () => G_ACCEL,
+    K1_LIVES: () => K1_LIVES,
+    K1_TABLE: () => K1_TABLE,
+    K1_VB_COLS: () => K1_VB_COLS,
+    K2_BY_TERRAIN: () => K2_BY_TERRAIN,
+    K2_HEIGHTS: () => K2_HEIGHTS,
+    KT_TEMPS: () => KT_TEMPS,
+    KT_VALUES: () => KT_VALUES,
+    MKS: () => MKS,
+    PRIMARY_CASES: () => PRIMARY_CASES,
+    SA_1984_T: () => SA_1984_T,
+    SA_1984_VALUE: () => SA_1984_VALUE,
+    SHAPE_FACTOR_PRESETS: () => SHAPE_FACTOR_PRESETS,
+    STEEL_GRADES: () => STEEL_GRADES,
+    THREAD_PITCH: () => THREAD_PITCH,
+    Z0_BY_TERRAIN: () => Z0_BY_TERRAIN,
+    ZONE_FACTORS: () => ZONE_FACTORS,
+    acrossWind: () => acrossWind,
+    activeCombinations: () => activeCombinations,
+    areaAveragingKa: () => areaAveragingKa,
+    assembleCase: () => assembleCase,
+    autoFlareHeight: () => autoFlareHeight,
+    baseDesign: () => baseDesign,
+    baseGeometry: () => baseGeometry,
+    baseRingCoefficients: () => baseRingCoefficients,
+    billOfMaterials: () => billOfMaterials,
+    boltSchedule: () => boltSchedule,
+    brand: () => brand,
+    buildSegments: () => buildSegments,
+    buildSheets: () => buildSheets,
+    buildZones: () => buildZones,
+    cantilever: () => cantilever,
+    codeFloorThickness: () => codeFloorThickness,
+    coefficientCv: () => coefficientCv,
+    comboAxial: () => comboAxial,
+    comboExpression: () => comboExpression,
+    comboMoment: () => comboMoment,
+    comboShear: () => comboShear,
+    compareStrakeOptions: () => compareStrakeOptions,
+    computeLoads: () => computeLoads,
+    countBySeverity: () => countBySeverity,
+    curvature: () => curvature,
+    defaultAssumptions: () => defaultAssumptions,
+    defaultCombinations: () => defaultCombinations,
+    defaultInput: () => defaultInput,
+    defaultOptimiseOptions: () => defaultOptimiseOptions,
+    deflections: () => deflections,
+    deleteDesign: () => deleteDesign,
+    designPressures: () => designPressures,
+    developAll: () => developAll,
+    developZone: () => developZone,
+    fileName: () => fileName,
+    flangeDesign: () => flangeDesign,
+    flangeRingMassKg: () => flangeRingMassKg,
+    flareHeight: () => flareHeight,
+    fromFile: () => fromFile,
+    gamma1: () => gamma1,
+    generateFabricationDrawing: () => generateFabricationDrawing,
+    gustFactor: () => gustFactor,
+    interp: () => interp,
+    k2Gust: () => k2Gust,
+    k2HourlyMean: () => k2HourlyMean,
+    lateralForceComponents: () => lateralForceComponents,
+    lateralForces: () => lateralForces,
+    listDesigns: () => listDesigns,
+    lumpedMasses: () => lumpedMasses,
+    minimumFlareBottomId: () => minimumFlareBottomId,
+    modalAnalysis: () => modalAnalysis,
+    momentFactorDm: () => momentFactorDm,
+    naturalFrequency: () => naturalFrequency,
+    odAtElevation: () => odAtElevation,
+    openDesign: () => openDesign,
+    optimiseBaseChair: () => optimiseBaseChair,
+    optimiseAnchorBolts: () => optimiseAnchorBolts,
+    optimiseFlanges: () => optimiseFlanges,
+    optimiseThicknesses: () => optimiseThicknesses,
+    plateMomentCoefficients: () => plateMomentCoefficients,
+    platformArea: () => platformArea,
+    projectedArea: () => projectedArea,
+    reconcileBom: () => reconcileBom,
+    resolveBasePartsWeight: () => resolveBasePartsWeight,
+    riskCoefficientK1: () => riskCoefficientK1,
+    sanitizeDxfText: () => sanitizeDxfText,
+    saveDesign: () => saveDesign,
+    seismicLoads: () => seismicLoads,
+    shearFactorDv: () => shearFactorDv,
+    shellInertia: () => shellInertia,
+    snapToPlate: () => snapToPlate,
+    solve: () => solve,
+    spectralAcceleration: () => spectralAcceleration,
+    spectralAcceleration1984: () => spectralAcceleration1984,
+    stabilityCheck: () => stabilityCheck,
+    sumLoads: () => sumLoads,
+    temperatureFactorKtReference: () => temperatureFactorKtReference,
+    threadPitch: () => threadPitch,
+    toFile: () => toFile,
+    topDeflection: () => topDeflection,
+    units: () => units,
+    validate: () => validate,
+    towerAnalysis: () => towerAnalysis,
+    towerSectionList: () => towerSectionList,
+    towerSection: () => towerSection,
+    buildTower: () => buildTower,
+    frameAnalyse: () => frameAnalyse,
+    defaultTower: () => defaultTower,
+    memberCheckWS: () => memberCheckWS,
+    memberCheckLS: () => memberCheckLS,
+    weldSchedule: () => weldSchedule,
+    windFactors: () => windFactors
+  });
+
+  // src/engine/tables.ts
+  function interp(x, xs, ys) {
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+    let i = 0;
+    while (i < xs.length - 2 && xs[i + 1] < x) i += 1;
+    const t = (x - xs[i]) / (xs[i + 1] - xs[i]);
+    return ys[i] + t * (ys[i + 1] - ys[i]);
+  }
+  var K2_HEIGHTS = [10, 15, 20, 30, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+  var K2_BY_TERRAIN = {
+    1: [1.05, 1.09, 1.12, 1.15, 1.2, 1.26, 1.3, 1.32, 1.34, 1.35, 1.35, 1.35, 1.35, 1.35],
+    2: [1, 1.05, 1.07, 1.12, 1.17, 1.24, 1.28, 1.3, 1.32, 1.34, 1.35, 1.35, 1.35, 1.35],
+    3: [0.91, 0.97, 1.01, 1.06, 1.12, 1.2, 1.24, 1.27, 1.29, 1.31, 1.32, 1.34, 1.35, 1.35],
+    4: [0.8, 0.8, 0.8, 0.97, 1.1, 1.2, 1.24, 1.27, 1.28, 1.3, 1.31, 1.32, 1.33, 1.34]
+  };
+  function k2Gust(zMid, terrain) {
+    return interp(Math.min(Math.max(zMid, 10), 500), K2_HEIGHTS, K2_BY_TERRAIN[terrain]);
+  }
+  var K1_LIVES = [5, 25, 50, 100];
+  var K1_VB_COLS = [33, 39, 44, 47, 50, 55];
+  var K1_TABLE = [
+    [0.82, 0.76, 0.73, 0.71, 0.7, 0.67],
+    [0.94, 0.92, 0.91, 0.9, 0.9, 0.89],
+    [1, 1, 1, 1, 1, 1],
+    [1.05, 1.06, 1.07, 1.07, 1.08, 1.08]
+  ];
+  function riskCoefficientK1(vb, designLife) {
+    const nearestIdx = (arr, v) => arr.reduce((best, x, i) => Math.abs(x - v) < Math.abs(arr[best] - v) ? i : best, 0);
+    const row = K1_LIVES.includes(designLife) ? K1_LIVES.indexOf(designLife) : nearestIdx(K1_LIVES, designLife);
+    return K1_TABLE[row][nearestIdx(K1_VB_COLS, vb)];
+  }
+  var Z0_BY_TERRAIN = { 1: 2e-3, 2: 0.02, 3: 0.2, 4: 2 };
+  function k2HourlyMean(z, terrain) {
+    const z0 = Z0_BY_TERRAIN[terrain];
+    return 0.1423 * Math.log(z / z0) * Math.pow(z0, 0.0706);
+  }
+  var ZONE_FACTORS = { II: 0.1, III: 0.16, IV: 0.24, V: 0.36 };
+  var SA_1984_T = [
+    0,
+    0.0273,
+    0.06,
+    0.1,
+    0.1227,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.577,
+    0.7,
+    0.9,
+    1.2,
+    1.5,
+    2,
+    2.5,
+    3
+  ];
+  var SA_1984_VALUE = [
+    0,
+    0.093,
+    0.165,
+    0.196,
+    0.204,
+    0.2,
+    0.19,
+    0.18,
+    0.174,
+    0.17,
+    0.16,
+    0.14,
+    0.115,
+    0.098,
+    0.078,
+    0.066,
+    0.058
+  ];
+  var spectralAcceleration1984 = (T) => interp(T, SA_1984_T, SA_1984_VALUE);
+  var CV_K = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
+  var CV_VALUES = [1.02, 1.12, 1.19, 1.25, 1.3, 1.35, 1.39, 1.43, 1.47, 1.5];
+  var coefficientCv = (lambda) => lambda >= 50 ? 1.5 : interp(lambda, CV_K, CV_VALUES);
+  var DIST_XH = [0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1];
+  var DM_FIXED = [0, 0.09, 0.13, 0.18, 0.22, 0.27, 0.32, 0.39, 0.48, 0.6, 0.77, 0.88, 1];
+  var DM_PILE = [0, 0.11, 0.16, 0.22, 0.28, 0.33, 0.38, 0.45, 0.54, 0.65, 0.8, 0.89, 1];   // IS 1893 (Part 4):2015 Table 11, pile foundation, x/h = 0.9 -> 0.80
+  var DV_FIXED = [0, 0.28, 0.42, 0.64, 0.83, 1, 1, 1, 1, 1, 1, 1, 1];
+  var DV_PILE = [0, 0.14, 0.19, 0.26, 0.31, 0.35, 0.4, 0.46, 0.54, 0.65, 0.8, 0.89, 1];
+  function momentFactorDm(xOverH, foundation) {
+    if (foundation === "Raft on Soil") return 0.6 * Math.sqrt(xOverH) + 0.4 * Math.pow(xOverH, 4);
+    return interp(xOverH, DIST_XH, foundation === "Pile Foundation" ? DM_PILE : DM_FIXED);
+  }
+  function shearFactorDv(xOverH, foundation) {
+    if (foundation === "Raft on Soil") return 1.1 * Math.sqrt(xOverH) - 0.75 * xOverH + 0.65 * Math.pow(xOverH, 4);
+    return interp(xOverH, DIST_XH, foundation === "Pile Foundation" ? DV_PILE : DV_FIXED);
+  }
+  var KT_TEMPS = [200, 250, 300, 350, 400];
+  var KT_VALUES = [1, 0.75, 0.67, 0.6, 0.5];
+  var temperatureFactorKtReference = (tempC) => tempC <= 200 ? 1 : interp(tempC, KT_TEMPS, KT_VALUES);
+  var STEEL_GRADES = { E165: 1683, E250: 2551, E300: 3061, E350: 3571 };
+  // Class 4.6: IS 800:1984 Table 8.1, bolts in clearance holes: 120 MPa tension, 80 MPa shear (1223 / 815 kg/cm2).
+  var BOLT_GRADES = {
+    "4.6": { tensile: 1223, shear: 815 },
+    "4.8": { tensile: 1458, shear: 972 },   // IS 800:1984 cl 8.9.4.3: 4.6 values x 280/235 (143 / 95 MPa)
+    "8.8": { tensile: 2916, shear: 1943 }   // IS 800:1984 cl 8.9.4.3: 4.6 values x 560/235 (286 / 190.6 MPa)
+  };
+  var E_STEEL = 2e6;
+  var G_ACCEL = 980;
+  var BY_102_K = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6];
+  var BY_102_CC = [0.6, 0.852, 1.049, 1.218, 1.37, 1.51, 1.64, 1.765, 1.884, 2, 2.113, 2.224];
+  var BY_102_CT = [3.008, 2.887, 2.772, 2.661, 2.551, 2.442, 2.333, 2.224, 2.113, 2, 1.884, 1.765];
+  var BY_102_Z = [0.49, 0.48, 0.469, 0.459, 0.448, 0.438, 0.427, 0.416, 0.404, 0.393, 0.381, 0.369];
+  var BY_102_J = [0.76, 0.766, 0.771, 0.776, 0.779, 0.781, 0.783, 0.784, 0.785, 0.786, 0.785, 0.784];
+  var baseRingCoefficients = (k) => ({
+    Cc: interp(k, BY_102_K, BY_102_CC),
+    Ct: interp(k, BY_102_K, BY_102_CT),
+    z: interp(k, BY_102_K, BY_102_Z),
+    j: interp(k, BY_102_K, BY_102_J)
+  });
+  var BY_106_R = [1, 1.2, 1.4, 1.6, 1.8, 2, 100];
+  var BY_106_G1 = [0.565, 0.35, 0.211, 0.125, 0.073, 0.042, 0];
+  var gamma1 = (ratio) => interp(ratio, BY_106_R, BY_106_G1);
+  var BY_103_R = [0, 0.333, 0.5, 0.667, 1, 1.5, 2, 3, 100];
+  var BY_103_MX = [0, 78e-4, 0.0293, 0.0558, 0.0972, 0.123, 0.131, 0.133, 0.133];
+  var BY_103_MY = [-0.5, -0.428, -0.319, -0.227, -0.119, -0.124, -0.125, -0.125, -0.125];
+  var plateMomentCoefficients = (lOverB) => ({
+    mx: interp(lOverB, BY_103_R, BY_103_MX),
+    my: interp(lOverB, BY_103_R, BY_103_MY)
+  });
+  var CONCRETE_GRADES = {
+    M15: { allowableCompressive: 40, bond: 6, modularRatio: 18 },
+    M20: { allowableCompressive: 50, bond: 6, modularRatio: 13 },
+    M25: { allowableCompressive: 60, bond: 7, modularRatio: 10 },
+    M30: { allowableCompressive: 70, bond: 8, modularRatio: 9 },
+    M35: { allowableCompressive: 80, bond: 9, modularRatio: 8 }
+  };
+  var THREAD_PITCH = {
+    16: 2,
+    20: 2.5,
+    24: 3,
+    27: 3,
+    30: 3.5,
+    33: 3.5,
+    36: 4,
+    39: 4,
+    42: 4.5,
+    45: 4.5,
+    48: 5,
+    52: 5,
+    56: 5.5,
+    60: 5.5,
+    64: 6
+  };
+  function threadPitch(nominalDia) {
+    if (THREAD_PITCH[nominalDia]) return THREAD_PITCH[nominalDia];
+    const keys = Object.keys(THREAD_PITCH).map(Number);
+    const nearest = keys.reduce((b, v) => Math.abs(v - nominalDia) < Math.abs(b - nominalDia) ? v : b, keys[0]);
+    return THREAD_PITCH[nearest];
+  }
+
+  // src/engine/geometry.ts
+  var round = (v, d = 0) => {
+    const f2 = Math.pow(10, d);
+    return Math.round(v * f2) / f2;
+  };
+  function autoFlareHeight(input) {
+    const { totalHeight, topId } = input.geometry;
+    const lined = input.allowances.liningDensity > 0;
+    return round(Math.max(totalHeight / 3, totalHeight - (lined ? 25 : 20) * (topId / 1e3)), 2);
+  }
+  function codeFloorThickness(diameterMm, input) {
+    return round(Math.max(6, diameterMm / 498), 1);
+  }
+  function minimumFlareBottomId(input) {
+    const { topId } = input.geometry;
+    const t = codeFloorThickness(topId, input);
+    const topOd = topId + 2 * t;
+    const guess = 1.6 * topOd;
+    return round(guess - 2 * codeFloorThickness(guess, input), 0);
+  }
+  var flareHeight = (input) => input.geometry.flareHeightOverride ?? autoFlareHeight(input);
+  function buildZones(input) {
+    const { totalHeight, topId, flareBottomId, zoneOverrides } = input.geometry;
+    const flareH = flareHeight(input);
+    const cylH = Math.max(totalHeight - flareH, 0);
+    const flareStartEl = flareH;
+    const idAtElevation = (el2) => {
+      if (flareH <= 0) return topId;
+      const clamped = Math.min(Math.max(el2, 0), flareStartEl);
+      return topId + (flareBottomId - topId) * ((flareStartEl - clamped) / flareH);
+    };
+    const nCyl = cylH > 0 ? Math.max(1, Math.round(input.geometry.cylindricalZones || 1)) : 0;
+    const nCone = flareH > 0 ? Math.max(1, Math.round(input.geometry.conicalZones || 1)) : 0;
+    const cylEach = nCyl > 0 ? cylH / nCyl : 0;
+    const coneEach = nCone > 0 ? flareH / nCone : 0;
+    const zones = [];
+    let cum = 0;
+    for (let i = 1; i <= nCyl + nCone; i += 1) {
+      const isCyl = i <= nCyl;
+      const override = zoneOverrides[i - 1] ?? {};
+      let length;
+      if (isCyl) {
+        length = i === nCyl ? round(cylH - cum, 4) : round(cylEach, 3);
+      } else {
+        const coneCum = cum - cylH;
+        length = i - nCone === nCyl ? round(flareH - coneCum, 4) : round(coneEach, 3);
+      }
+      if (override.length !== void 0) length = override.length;
+      if (length <= 0) continue;
+      const elTopNow = totalHeight - cum;
+      const elBottomNow = totalHeight - cum - length;
+      const zTop = idAtElevation(elTopNow);
+      const zBot = idAtElevation(elBottomNow);
+      const floor = codeFloorThickness(zBot, input);
+      zones.push({
+        index: i,
+        type: isCyl ? "cyl" : "cone",
+        length,
+        topId: zTop,
+        bottomId: zBot,
+        thickness: override.thickness ?? floor,
+        codeFloorThickness: floor,
+        governingThickness: override.thickness ?? floor,
+        status: "PASS",
+        elTop: totalHeight - cum,
+        elBottom: totalHeight - cum - length
+      });
+      cum += length;
+    }
+    const total = zones.reduce((s, z) => s + z.length, 0);
+    const residue = round(totalHeight - total, 4);
+    if (Math.abs(residue) > 1e-6 && zones.length) {
+      const last = zones[zones.length - 1];
+      last.length = round(last.length + residue, 4);
+    }
+    let el = totalHeight;
+    for (const z of zones) {
+      z.elTop = round(el, 4);
+      el -= z.length;
+      z.elBottom = round(el, 4);
+    }
+    return zones;
+  }
+  function buildSegments(input, zones) {
+    const { totalHeight } = input.geometry;
+    const { corrosionInternal, corrosionExternal } = input.materials;
+    const zoneSum = zones.reduce((s, z) => s + z.length, 0);
+    const n2 = Math.floor(Math.min(totalHeight, zoneSum) + 1e-9);
+    const cumBottom = [];
+    let acc = 0;
+    for (const z of zones) {
+      acc += z.length;
+      cumBottom.push(acc);
+    }
+    const segments = [];
+    for (let i = 1; i <= n2; i += 1) {
+      const zi = cumBottom.filter((c) => c < i - 1e-9).length;
+      const zone = zones[Math.min(zi, zones.length - 1)];
+      const zoneTop = zi === 0 ? 0 : cumBottom[zi - 1];
+      const f2 = (d) => zone.topId + (zone.bottomId - zone.topId) * (d - zoneTop) / zone.length;
+      const idTop = f2(i - 1);
+      const idBottom = f2(i);
+      const avgId = (idTop + idBottom) / 2;
+      segments.push({
+        index: i,
+        elTop: totalHeight - (i - 1),
+        elBottom: totalHeight - i,
+        zoneIndex: zone.index,
+        thickness: zone.thickness,
+        corrodedThickness: Math.max(zone.thickness - corrosionInternal - corrosionExternal, 0),
+        idTop,
+        idBottom,
+        avgId,
+        avgOd: avgId + 2 * zone.thickness,
+        length: 1
+      });
+    }
+    return segments;
+  }
+  function odAtElevation(zones, totalHeight, el) {
+    let cum = 0;
+    for (const z of zones) {
+      const d = totalHeight - el;
+      if (d <= cum + z.length + 1e-9) {
+        const id = z.topId + (z.bottomId - z.topId) * (d - cum) / z.length;
+        return id + 2 * z.thickness;
+      }
+      cum += z.length;
+    }
+    const last = zones[zones.length - 1];
+    return last.bottomId + 2 * last.thickness;
+  }
+
+  // src/engine/loads.ts
+  var overlap = (segTop, segBottom, from, to) => Math.max(0, Math.min(segTop, from) - Math.max(segBottom, to));
+  function platformsIn(input, seg) {
+    const eps = seg.index === 1 ? 1e-4 : 0;
+    return input.geometry.platforms.filter((p) => p.el >= seg.elBottom && p.el < seg.elTop + eps);
+  }
+  function platformArea(input, zones, p) {
+    const id = p.id ?? odAtElevation(zones, input.geometry.totalHeight, p.el) / 1e3;
+    const od = p.od ?? id + 2 * 0.8;
+    return Math.PI / 4 * (od * od - id * id) * (p.sweep / 360);
+  }
+  function computeLoads(input, zones, segments, strakes) {
+    const a = input.allowances;
+    const g = input.geometry;
+    const density = input.materials.steelDensity * 1e3;
+    return segments.map((s) => {
+      const L = s.length;
+      const shellUncorroded = Math.PI * ((s.avgOd - s.thickness) / 1e3) * (s.thickness / 1e3) * L * density;
+      const shellCorroded = Math.PI * ((s.avgOd - s.corrodedThickness) / 1e3) * (s.corrodedThickness / 1e3) * L * density;
+      const ladderStair = overlap(s.elTop, s.elBottom, g.ladderFromEl, g.ladderToEl) * a.ladderUnitWeight + overlap(s.elTop, s.elBottom, g.staircaseFromEl, g.staircaseToEl) * a.staircaseUnitWeight;
+      const here = platformsIn(input, s);
+      const platformSteel = here.reduce((sum, p) => sum + platformArea(input, zones, p) * a.platformUnitWeight, 0);
+      const platformLive = here.reduce(
+        (sum, p) => sum + platformArea(input, zones, p) * (p.type === "Service" ? a.liveLoadService : a.liveLoadLanding),
+        0
+      );
+      const lining = a.liningDensity > 0 ? Math.PI * (s.avgId / 1e3) * (a.liningThickness / 1e3) * L * a.liningDensity : 0;
+      const insulation = a.insulationDensity > 0 ? Math.PI * (s.avgOd / 1e3) * (a.insulationThickness / 1e3) * L * a.insulationDensity : 0;
+      const misc = a.miscAllowance / g.totalHeight;
+      const totalMass = shellUncorroded + ladderStair + platformSteel + lining + insulation + misc;
+      const strakeWeight = strakes.required && s.index <= strakes.topSegments ? 3 * (strakes.widthMm / 1e3) * (a.strakeThickness / 1e3) * L * density : 0;
+      return {
+        shellUncorroded,
+        shellCorroded,
+        ladderStair,
+        platformSteel,
+        platformLive,
+        lining,
+        insulation,
+        misc,
+        totalMass,
+        imposed: platformLive,
+        strakes: strakeWeight,
+        totalWithStrakes: totalMass + strakeWeight
+      };
+    });
+  }
+  var sumLoads = (loads, key) => loads.reduce((s, l) => s + l[key], 0);
+
+  // src/engine/dynamics.ts
+  function lumpedMasses(input, segments, loads) {
+    const n2 = segments.length;
+    const H = input.geometry.totalHeight;
+    const basePartsKg = input.assumptions.assumedBasePartsKg;
+    const nodes = [];
+    for (let i = 1; i <= n2 + 1; i += 1) {
+      const above = i === 1 ? 0 : 0.5 * (loads[i - 2]?.totalMass ?? 0);
+      const below = i === n2 + 1 ? 0 : 0.5 * (loads[i - 1]?.totalMass ?? 0);
+      const base = i === n2 + 1 ? basePartsKg : 0;
+      nodes.push({ index: i, el: H - (i - 1), mass: above + below + base });
+    }
+    return nodes;
+  }
+  function cantilever(forces) {
+    const shear = [];
+    const moment = [];
+    let v = 0;
+    let m = 0;
+    for (let i = 0; i < forces.length + 1; i += 1) {
+      if (i > 0) m += shear[i - 1] * 1;
+      v += forces[i] ?? 0;
+      shear.push(v);
+      moment.push(m);
+    }
+    return { shear, moment };
+  }
+  var shellInertia = (meanDiaCm, tCm) => Math.PI * Math.pow(meanDiaCm / 2, 3) * tCm;
+  function curvature(segments, nodeMoment) {
+    const phi = [];
+    const x = [];
+    const inertia = [];
+    segments.forEach((s, i) => {
+      const meanDiaCm = (s.avgOd - s.corrodedThickness) / 10;
+      const tCm = s.corrodedThickness / 10;
+      const I = shellInertia(meanDiaCm, tCm);
+      const bmAvg = ((nodeMoment[i] ?? 0) + (nodeMoment[i + 1] ?? 0)) / 2;
+      inertia.push(I);
+      phi.push(I > 0 ? bmAvg * 100 / (E_ACTIVE * I) : 0);
+      x.push((i + 0.5) * 100);
+    });
+    return { phi, x, inertia };
+  }
+  function deflections(field, nodeCount) {
+    const out = [];
+    for (let n2 = 1; n2 <= nodeCount; n2 += 1) {
+      let d = 0;
+      for (let s = n2 - 1; s < field.phi.length; s += 1) {
+        d += field.phi[s] * 100 * (field.x[s] - (n2 - 1) * 100);
+      }
+      out.push(d);
+    }
+    return out;
+  }
+  function naturalFrequency(segments, nodes) {
+    const shear = [];
+    const nodeMoment = [];
+    let v = 0;
+    let m = 0;
+    nodes.forEach((n2, i) => {
+      if (i > 0) m += shear[i - 1] * 1;
+      v += n2.mass;
+      shear.push(v);
+      nodeMoment.push(m);
+    });
+    const field = curvature(segments, nodeMoment);
+    const delta = deflections(field, nodes.length);
+    const sumMd = nodes.reduce((s, n2, i) => s + n2.mass * delta[i], 0);
+    const sumMd2 = nodes.reduce((s, n2, i) => s + n2.mass * delta[i] * delta[i], 0);
+    const f1 = sumMd2 > 0 ? 1 / (2 * Math.PI) * Math.sqrt(G_ACCEL * sumMd / sumMd2) : 0;
+    const totalWeight = nodes.reduce((s, n2) => s + n2.mass, 0);
+    const sumHM = nodes.reduce((s, n2) => s + n2.el * n2.mass, 0);
+    return {
+      f1,
+      period: f1 > 0 ? 1 / f1 : 0,
+      deflection: delta,
+      cgHeight: totalWeight > 0 ? sumHM / totalWeight : 0,
+      totalWeight,
+      curvature: field,
+      nodeShear: shear,
+      nodeMoment,
+      sumMd,
+      sumMd2
+    };
+  }
+
+  // src/engine/wind.ts
+  var overlap2 = (top, bottom, from, to) => Math.max(0, Math.min(top, from) - Math.max(bottom, to));
+  var platformsIn2 = (input, s) => input.geometry.platforms.filter((p) => p.el >= s.elBottom && p.el < s.elTop + (s.index === 1 ? 1e-4 : 0));
+  function windFactors(input) {
+    const w = input.wind;
+    const hWind = input.geometry.totalHeight + input.geometry.baseElevation;
+    const k1 = riskCoefficientK1(w.basicWindSpeed, w.designLife);
+    // IS 875-3:2015 cl 6.3.3: k3 = 1.0 where the upwind slope is 3 deg or less; above that it comes from Annex C (range 1.0 to 1.36), entered by the user.
+    const k3 = Number.isFinite(Number(w.k3)) && Number(w.k3) > 0 ? Number(w.k3) : 1;
+    const k4 = w.cyclonic ? 1.15 : 1;
+    const ks = 1;
+    const k2h = k2HourlyMean(hWind, w.terrainCategory);
+    return { k1, k3, k4, ks, hWind, z0: Z0_BY_TERRAIN[w.terrainCategory], vMax: w.basicWindSpeed * k1 * k2h * k3 * k4 * ks };
+  }
+  function projectedArea(input, segments) {
+    const g = input.geometry;
+    const sf = input.assumptions.shapeFactors;
+    const shell = segments.reduce((s, seg) => s + seg.avgOd / 1e3 * seg.length, 0);
+    return shell + sf.ladderAreaPerM * (g.ladderFromEl - g.ladderToEl) + sf.staircaseAreaPerM * (g.staircaseFromEl - g.staircaseToEl) + g.platforms.filter((p) => p.el > 0).length * sf.platformArea;
+  }
+  function areaAveragingKa(area) {
+    if (area <= 10) return 1;
+    if (area >= 100) return 0.8;
+    if (area <= 25) return 1 + (0.9 - 1) * (area - 10) / 15;
+    return 0.9 + (0.8 - 0.9) * (area - 25) / 75;
+  }
+  function designPressures(input, segments, ka, mode) {
+    const f2 = windFactors(input);
+    const kd = input.wind.interferenceNearby ? 0.9 : 1;
+    return segments.map((s) => {
+      const elMid = (s.elTop + s.elBottom) / 2;
+      const k2 = mode === "gust" ? k2Gust(elMid, input.wind.terrainCategory) : k2HourlyMean(elMid, input.wind.terrainCategory);
+      const vz = input.wind.basicWindSpeed * f2.k1 * k2 * f2.k3 * f2.k4;
+      const pz = 0.6 * vz * vz / 9.80665;
+      return { segment: s.index, elMid, k2, vz, pz, pd: pz * ka * kd };
+    });
+  }
+  function lateralForceComponents(input, zones, segments, pd, opts = {}) {
+    const sf = input.assumptions.shapeFactors;
+    const g = input.geometry;
+    const gain = opts.gain ?? 1;
+    return segments.map((s, i) => {
+      const p = pd[i];
+      const straked = !!opts.strakes?.required && s.index <= (opts.strakes?.topSegments ?? 0);
+      const shellCf = opts.uniform ?? (straked ? sf.shellStraked : sf.shellPlain);
+      const dia = s.avgOd / 1e3 * (straked ? sf.strakedDiameterFactor : 1);
+      const shell = p * shellCf * dia * s.length;
+      const ladderCf = opts.uniform ?? sf.ladder;
+      const stairCf = opts.uniform ?? sf.staircase;
+      const ladder = p * ladderCf * sf.ladderAreaPerM * overlap2(s.elTop, s.elBottom, g.ladderFromEl, g.ladderToEl) + p * stairCf * sf.staircaseAreaPerM * overlap2(s.elTop, s.elBottom, g.staircaseFromEl, g.staircaseToEl);
+      const platformCf = opts.uniform ?? sf.platform;
+      const platform = platformsIn2(input, s).length * p * platformCf * sf.platformArea;
+      const duct = opts.includeDuct && input.assumptions.ductLoadKg > 0 && input.assumptions.ductLoadElevation >= s.elBottom && input.assumptions.ductLoadElevation < s.elTop + (s.index === 1 ? 1e-4 : 0) ? input.assumptions.ductLoadKg : 0;
+      return {
+        shell: gain * shell,
+        platform: gain * platform,
+        ladderStair: gain * ladder,
+        duct,
+        total: gain * (shell + ladder + platform) + duct
+      };
+    });
+  }
+  function lateralForces(input, zones, segments, pd, opts = {}) {
+    return lateralForceComponents(input, zones, segments, pd, opts).map((f2) => f2.total);
+  }
+  function assembleCase(forces) {
+    const shear = [];
+    const moment = [];
+    let v = 0;
+    let m = 0;
+    forces.forEach((f2, i) => {
+      if (i > 0) m += shear[i - 1] * 1;
+      v += f2;
+      shear.push(v);
+      // Section moment at the BOTTOM of segment i, with each segment force acting at its mid-height:
+      // running sum of the shear plus half a segment of the current cumulative shear. (The earlier
+      // version stopped at the top of the segment, understating every section by half a segment of shear,
+      // 3.4 % at the base of a 30 m stack in 1 m segments.)
+      moment.push(m + 0.5 * v);
+    });
+    return {
+      force: forces,
+      shear,
+      moment,
+      baseShear: shear[shear.length - 1] ?? 0,
+      baseMoment: moment[moment.length - 1] ?? 0
+    };
+  }
+  function topDeflection(segments, forces) {
+    const nodeMoment = [];
+    let v = 0;
+    let m = 0;
+    for (let i = 0; i <= forces.length; i += 1) {
+      if (i > 0) m += v * 1;
+      v += forces[i] ?? 0;
+      nodeMoment.push(m);
+    }
+    return deflections(curvature(segments, nodeMoment), 1)[0];
+  }
+
+  // ── P-delta (second-order) effect ──
+  // Vertical weight acting through the sway deflection adds moment: dM_i = sum over nodes j above i of W_j * (d_j - d_i).
+  // Iterated with the same moment-area stiffness (E_ACTIVE, corroded section) the deflection check uses until the top
+  // deflection settles. Starts from the first-order moment profile of a load case.
+  function pDeltaSolve(segments, loads, momentArr, shearArr) {
+    const n = segments.length;
+    if (n < 2 || !momentArr || !momentArr.length) return null;
+    const W = new Array(n + 1).fill(0);
+    for (let i = 0; i < n; i += 1) {
+      const w = loads[i].totalWithStrakes;
+      W[i] += w / 2;
+      W[i + 1] += w / 2;
+    }
+    const m0 = momentArr.slice();
+    const baseNode = (momentArr[n - 1] ?? 0) + (shearArr?.[n - 1] ?? 0);
+    const nodeM = (extra) => {
+      const out = [];
+      for (let i = 0; i < n; i += 1) out.push((m0[i] ?? 0) + (extra ? extra[i] : 0));
+      out.push(baseNode + (extra ? extra[n] : 0));
+      return out;
+    };
+    const defl = (nm) => {
+      const d = deflections(curvature(segments, nm), n);
+      d.push(0);
+      return d;
+    };
+    const first = defl(nodeM(null));
+    let d = first;
+    let extra = new Array(n + 1).fill(0);
+    let converged = false, diverged = false, it = 0;
+    for (it = 1; it <= 40; it += 1) {
+      const e2 = new Array(n + 1).fill(0);
+      for (let i = 0; i <= n; i += 1) {
+        let sum = 0;
+        for (let j = 0; j < i; j += 1) sum += W[j] * (d[j] - d[i]);
+        e2[i] = sum / 100;
+      }
+      extra = e2;
+      const dn = defl(nodeM(extra));
+      if (!Number.isFinite(dn[0]) || Math.abs(dn[0]) > 20 * Math.abs(first[0]) + 1e-9) { diverged = true; break; }
+      const change = Math.abs(dn[0] - d[0]);
+      d = dn;
+      if (change <= 1e-5 * Math.max(1e-9, Math.abs(d[0]))) { converged = true; break; }
+    }
+    const moment2 = m0.map((m, i) => m + extra[i]);
+    const base1 = m0[n - 1] ?? 0;
+    const base2 = moment2[n - 1] ?? 0;
+    return {
+      moment2, extra, iterations: it, converged, diverged,
+      topDeflection1Cm: first[0], topDeflection2Cm: d[0],
+      baseMoment1: base1, baseMoment2: base2,
+      increasePct: base1 > 0 ? (base2 / base1 - 1) * 100 : 0,
+      deflectionIncreasePct: first[0] ? (d[0] / first[0] - 1) * 100 : 0,
+      amplification: first[0] ? d[0] / first[0] : 1
+    };
+  }
+
+  // ── Beam finite-element solver (Timoshenko beam, stiffness-matrix method) ──
+  // Same maths STAAD uses for a stick model: every 1 m segment is a beam element
+  // built from the SAME corroded section the rest of the engine uses, so every
+  // geometry, thickness, corrosion, mass and load input flows through it.
+  var E_ACTIVE = 2e6;
+  function femElasticModulus(input) {
+    const e = input.assumptions?.elasticModulus;
+    return Number.isFinite(e) && e > 0 ? e : E_STEEL;
+  }
+  function femSolveDense(A, B) {
+    const n2 = A.length, m = B[0].length;
+    const M = A.map((row, i) => [...row, ...B[i]]);
+    for (let c = 0; c < n2; c += 1) {
+      let p = c;
+      for (let r = c + 1; r < n2; r += 1) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      if (Math.abs(M[p][c]) < 1e-30) throw new Error("singular stiffness");
+      [M[c], M[p]] = [M[p], M[c]];
+      for (let r = 0; r < n2; r += 1) {
+        if (r === c) continue;
+        const f2 = M[r][c] / M[c][c];
+        if (f2 === 0) continue;
+        for (let k = c; k < n2 + m; k += 1) M[r][k] -= f2 * M[c][k];
+      }
+    }
+    return M.map((row, i) => row.slice(n2).map((v) => v / M[i][i]));
+  }
+  function femAssemble(input, segments) {
+    const E = femElasticModulus(input);
+    const G = E / (2 * (1 + 0.3));
+    const n2 = segments.length;
+    const dof = 2 * (n2 + 1);
+    const K = Array.from({ length: dof }, () => new Array(dof).fill(0));
+    segments.forEach((s, e) => {
+      const D = (s.avgOd - s.corrodedThickness) / 10;
+      const t = s.corrodedThickness / 10;
+      const A = Math.PI * D * t;
+      const I = shellInertia(D, t);
+      const As = 0.5 * A;
+      const L = (s.length ?? 1) * 100;
+      const phi = 12 * E * I / (G * As * L * L);
+      const c = E * I / (L * L * L * (1 + phi));
+      const k = [
+        [12, 6 * L, -12, 6 * L],
+        [6 * L, (4 + phi) * L * L, -6 * L, (2 - phi) * L * L],
+        [-12, -6 * L, 12, -6 * L],
+        [6 * L, (2 - phi) * L * L, -6 * L, (4 + phi) * L * L]
+      ];
+      const idx = [2 * e, 2 * e + 1, 2 * (e + 1), 2 * (e + 1) + 1];
+      for (let a = 0; a < 4; a += 1) for (let b = 0; b < 4; b += 1) K[idx[a]][idx[b]] += c * k[a][b];
+    });
+    return { K, n: n2, E };
+  }
+  /** Static solve. forces[i] (kg) acts sideways at node i, node 0 = top, last node fixed. Returns top deflection (cm) and node displacements. */
+  function femStatic(input, segments, forces) {
+    const { K, n: n2, E } = femAssemble(input, segments);
+    const free = 2 * n2;
+    const Kf = K.slice(0, free).map((r) => r.slice(0, free));
+    const F = Array.from({ length: free }, (_, i) => [i % 2 === 0 ? forces[i / 2] ?? 0 : 0]);
+    const u = femSolveDense(Kf, F).map((r) => r[0]);
+    return { E, topDeflectionCm: u[0], displacement: Array.from({ length: n2 }, (_, i) => u[2 * i]).concat([0]), rotation: Array.from({ length: n2 }, (_, i) => u[2 * i + 1]).concat([0]) };
+  }
+  /** Modal solve with lumped translational masses; massless rotations are condensed out. */
+  function femModal(input, segments, nodes, maxModes = 3) {
+    const { K, n: n2, E } = femAssemble(input, segments);
+    const w = [], th = [];
+    for (let i = 0; i < n2; i += 1) { w.push(2 * i); th.push(2 * i + 1); }
+    const sub = (rows, cols) => rows.map((r) => cols.map((c) => K[r][c]));
+    const Kww = sub(w, w), Kwt = sub(w, th), Ktt = sub(th, th);
+    const X = femSolveDense(Ktt, th.map((tj) => w.map((wi) => K[tj][wi])));
+    // Kred = Kww - Kwt * Ktt^-1 * Ktw
+    const Kred = Kww.map((row, i) => row.map((v, j) => {
+      let s = 0;
+      for (let k = 0; k < n2; k += 1) s += Kwt[i][k] * X[k][j];
+      return v - s;
+    }));
+    const m = nodes.slice(0, n2).map((x) => Math.max(x.mass, 1e-9) / G_ACCEL);
+    const A = Kred.map((row, i) => row.map((v, j) => v / Math.sqrt(m[i] * m[j])));
+    for (let i = 0; i < n2; i += 1) for (let j = i + 1; j < n2; j += 1) { const a = (A[i][j] + A[j][i]) / 2; A[i][j] = a; A[j][i] = a; }
+    const V = Array.from({ length: n2 }, (_, i) => Array.from({ length: n2 }, (_2, j) => i === j ? 1 : 0));
+    for (let sweep = 0; sweep < 100; sweep += 1) {
+      let off = 0;
+      for (let i = 0; i < n2; i += 1) for (let j = i + 1; j < n2; j += 1) off += A[i][j] * A[i][j];
+      if (off < 1e-22) break;
+      for (let p = 0; p < n2 - 1; p += 1) {
+        for (let q = p + 1; q < n2; q += 1) {
+          if (Math.abs(A[p][q]) < 1e-300) continue;
+          const theta = (A[q][q] - A[p][p]) / (2 * A[p][q]);
+          const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+          const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+          for (let k = 0; k < n2; k += 1) { const akp = A[k][p], akq = A[k][q]; A[k][p] = c * akp - s * akq; A[k][q] = s * akp + c * akq; }
+          for (let k = 0; k < n2; k += 1) { const apk = A[p][k], aqk = A[q][k]; A[p][k] = c * apk - s * aqk; A[q][k] = s * apk + c * aqk; }
+          for (let k = 0; k < n2; k += 1) { const vkp = V[k][p], vkq = V[k][q]; V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq; }
+        }
+      }
+    }
+    const order = Array.from({ length: n2 }, (_, i) => i).sort((a, b) => A[a][a] - A[b][b]);
+    const totalMass = m.reduce((s, x) => s + x, 0);
+    const modes = order.slice(0, maxModes).map((k, idx) => {
+      const lambda = Math.max(A[k][k], 0);
+      const omega = Math.sqrt(lambda);
+      const phi = m.map((mi, i) => V[i][k] / Math.sqrt(mi));
+      const top = phi[0] || 1;
+      const shape = phi.map((x) => x / top).concat([0]);
+      const sMphi = m.reduce((s, mi, i) => s + mi * phi[i], 0);
+      const sMphi2 = m.reduce((s, mi, i) => s + mi * phi[i] * phi[i], 0);
+      return {
+        index: idx + 1,
+        frequency: omega / (2 * Math.PI),
+        period: omega > 0 ? 2 * Math.PI / omega : 0,
+        shape,
+        massParticipation: sMphi2 > 0 ? sMphi * sMphi / (sMphi2 * totalMass) : 0
+      };
+    });
+    return { E, modes };
+  }
+
+  function acrossWind(input, zones, segments, loads, f1, deflectionOverrideCm) {
+    const H = input.geometry.totalHeight;
+    const n3 = Math.ceil(H / 3);
+    const f2 = windFactors(input);
+    const topSegs = segments.slice(0, n3);
+    const avgTopOd = topSegs.reduce((s, x) => s + x.avgOd, 0) / n3 / 1e3;
+    const criticalSpeed = 5 * avgTopOd * f1;
+    const lined = input.allowances.liningDensity > 0;
+    const dangerLow = (lined ? 0.5 : 0.33) * f2.vMax;
+    const dangerHigh = 0.8 * f2.vMax;
+    const check1 = criticalSpeed >= dangerLow && criticalSpeed <= dangerHigh;
+    const dt = segments[0].avgOd / 1e3;
+    const massPerMetre = loads.slice(0, n3).reduce((s, l) => s + l.totalMass, 0) / n3;
+    const refPressure = segments.map(() => 101.9716);
+    const refForces = lateralForces(input, zones, segments, refPressure, {});
+    // Structurally supported: top deflection of the stack in the stack + tower frame under the same reference load
+    const deltaCm = Number.isFinite(deflectionOverrideCm) ? deflectionOverrideCm : topDeflection(segments, refForces);
+    const deltaM = deltaCm / 100;
+    const k = input.assumptions.bs4076K;
+    const slendernessC = 0.6 + k * (10 * dt * dt / massPerMetre + 1.5 * deltaM / dt);
+    const allowableC = input.assumptions.allowableC;
+    const check2 = slendernessC > allowableC;
+    const computed = check1 || check2 ? "Yes" : "No";
+    const decision = input.strakesOverride ?? computed;
+    return {
+      topThirdSegments: n3,
+      vMax: f2.vMax,
+      criticalSpeed,
+      dangerLow,
+      dangerHigh,
+      check1,
+      slendernessC,
+      allowableC,
+      check2,
+      computed,
+      required: decision === "Yes",
+      // IS 6533-2 Annex A-2.2: projection = 0.10 × top OD (code range 0.10–0.12 D)
+      strakeWidthMm: input.allowances.strakeWidthOverride ?? Math.round(0.1 * segments[0].avgOd),
+      avgTopOd,
+      massPerMetre,
+      referenceDeflection: deltaCm
+    };
+  }
+  function gustFactor(input, segments, f1) {
+    const h = input.geometry.totalHeight + input.geometry.baseElevation;
+    const cat = input.wind.terrainCategory;
+    const vhd = windFactors(input).vMax;
+    const iCat1 = 0.3507 - 0.0535 * Math.log10(h / 2e-3);
+    const iCat4 = 0.466 - 0.1358 * Math.log10(h / 2);
+    const Ih = cat === 1 ? iCat1 : cat === 4 ? iCat4 : iCat1 + (iCat4 - iCat1) * (cat === 2 ? 1 / 7 : 3 / 7);
+    const r = 2 * Ih;
+    const gv = cat <= 2 ? 3 : 4;
+    const Lh = (cat <= 3 ? 85 : 70) * Math.pow(h / 10, 0.25);
+    const breadth = projectedArea(input, segments) / h;
+    const Bs = 1 / (1 + Math.sqrt(0.26 * h * h + 0.46 * breadth * breadth) / Lh);
+    const phi = gv * Ih * Math.sqrt(Bs) / 2;
+    const N = f1 * Lh / vhd;
+    const E = Math.PI * N / Math.pow(1 + 70.8 * N * N, 5 / 6);
+    const S = 1 / ((1 + 3.5 * f1 * h / vhd) * (1 + 4 * f1 * breadth / vhd));
+    // IS 875 (Part 3):2015 cl.10.2: Hs = 1 + (s/h)^2, with s taken as zero for base moment and top deflection, so Hs = 1.0. Fixed, not an input.
+    const Hs = 1;
+    const gR = Math.sqrt(2 * Math.log(3600 * f1));
+    const beta = input.dynamics.dampingBeta;
+    const G2 = 1 + r * Math.sqrt(gv * gv * Bs * Math.pow(1 + phi, 2) + Hs * gR * gR * S * E / beta);
+    return { G: G2, Ih, r, gv, Lh, breadth, Bs, phi, N, E, S, Hs, gR, beta };
+  }
+
+  // src/engine/seismic.ts
+  function spectralAcceleration(T, soil) {
+    if (T <= 0.1) return 1 + 15 * T;
+    if (soil === "Hard/Rock") return T <= 0.4 ? 2.5 : 1 / T;
+    if (soil === "Medium") return T <= 0.55 ? 2.5 : 1.36 / T;
+    return T <= 0.67 ? 2.5 : 1.67 / T;
+  }
+  /** IS 1893:1984 cl 3.4.2.3 multiplier on Sa/g for damping other than 5 %.
+      2 % -> 1.4 is confirmed by the HLL Bhuj report (Sa/g 0.208 = 0.1485 x 1.4). The other points are from memory: LOOKUP before relying on them. */
+  /** IS 1893 (Part 4):2015 Table 15: multiplying factor for damping ratios other than 5 % (0, 0.5, 1, 2, 5, 7, 10, 15, 20, 25, 30 %), interpolated as Fig. 1 note 3 directs. */
+  function dampingFactorPart4(pct) {
+    const pts = [[0, 3.2], [0.5, 1.9], [1, 1.6], [2, 1.4], [5, 1], [7, 0.9], [10, 0.8], [15, 0.7], [20, 0.6], [25, 0.55], [30, 0.5]];
+    const x = Math.min(Math.max(pct ?? 5, 0), 30);
+    for (let k = 0; k < pts.length - 1; k += 1) if (x <= pts[k + 1][0]) return pts[k][1] + (pts[k + 1][1] - pts[k][1]) * (x - pts[k][0]) / (pts[k + 1][0] - pts[k][0]);
+    return pts[pts.length - 1][1];
+  }
+  function dampingFactor1984(pct) {
+    const pts = [[0, 3.2], [2, 1.4], [5, 1], [7, 0.9], [10, 0.8], [15, 0.7], [20, 0.6]];
+    const x = Math.min(Math.max(pct ?? 5, 0), 20);
+    for (let k = 0; k < pts.length - 1; k += 1) if (x <= pts[k + 1][0]) return pts[k][1] + (pts[k + 1][1] - pts[k][1]) * (x - pts[k][0]) / (pts[k + 1][0] - pts[k][0]);
+    return pts[pts.length - 1][1];
+  }
+  /** Response-spectrum seismic (IS 1893 spectrum, SRSS modal combination, missing-mass term) on the beam-FEM modes.
+      Same sequence as STAAD's SPECTRUM SRSS command: modal force = Ah_k * Gamma_k * phi_ik * W_i, shear and moment
+      per mode, combined per section by SRSS, plus the rigid residual (missing mass) at the zero-period acceleration. */
+  function seismicSpectrum(input, segments, nodes, modal, st) {
+    const n2 = segments.length;
+    const modes = modal.modes.slice(0, Math.min(10, modal.modes.length));
+    const W = nodes.slice(0, n2).map((x) => x.mass);
+    const elOf = (j) => nodes[j].el;
+    const legacy = st.edition === "IS 1893:1984";
+    const ahOf = (sa) => legacy ? (st.K ?? 1) * (st.beta ?? 1.5) * st.I * st.Z * sa : st.Z / 2 * sa * (st.I / st.R) * (st.dampingFactor ?? 1);
+    const perMode = modes.map((md) => {
+      const sh = md.shape;
+      let a = 0, b = 0;
+      for (let i = 0; i < n2; i += 1) { a += W[i] * sh[i]; b += W[i] * sh[i] * sh[i]; }
+      const gamma = b > 0 ? a / b : 0;
+      const sa = legacy ? spectralAcceleration1984(md.period) * dampingFactor1984(input.seismic.dampingPct) : spectralAcceleration(md.period, input.seismic.soil);
+      const Ah = ahOf(sa);
+      const Q = W.map((w, i) => Ah * gamma * sh[i] * w);
+      return { index: md.index, period: md.period, frequency: md.frequency, sa, Ah, gamma, massParticipation: md.massParticipation, modalWeight: gamma * a, Q };
+    });
+    const saZpa = legacy ? spectralAcceleration1984(0.0001) * dampingFactor1984(input.seismic.dampingPct) : spectralAcceleration(0.0001, input.seismic.soil);
+    const AhZpa = ahOf(saZpa);
+    const residual = W.map((w, i) => w * (1 - perMode.reduce((s, m) => s + m.gamma * modes[m.index - 1].shape[i], 0)));
+    const sets = perMode.map((m) => m.Q).concat([residual.map((r) => AhZpa * r)]);
+    const shearAt = (Q, j) => { let v = 0; for (let i = 0; i < j; i += 1) v += Q[i]; return v; };
+    const momAt = (Q, j) => { let m = 0; for (let i = 0; i < j; i += 1) m += Q[i] * (elOf(i) - elOf(j)); return m; };
+    const H = input.geometry.totalHeight;
+    const distribution = [];
+    for (let j = 0; j <= n2; j += 1) {
+      const v = Math.sqrt(sets.reduce((s, Q) => s + shearAt(Q, j) ** 2, 0));
+      const m = Math.sqrt(sets.reduce((s, Q) => s + momAt(Q, j) ** 2, 0));
+      distribution.push({ node: nodes[j].index, el: elOf(j), xOverH: (H - elOf(j)) / H, Dm: 0, moment: m, Dv: 0, shear: v });
+    }
+    const baseV = distribution[n2].shear, baseM = distribution[n2].moment;
+    distribution.forEach((d) => { d.Dm = baseM > 0 ? d.moment / baseM : 0; d.Dv = baseV > 0 ? d.shear / baseV : 0; });
+    perMode.forEach((m) => { m.baseShear = shearAt(m.Q, n2); m.baseMoment = momAt(m.Q, n2); delete m.Q; });
+    const captured = perMode.reduce((s, m) => s + m.massParticipation, 0);
+    return {
+      method: "Response spectrum (SRSS + missing mass)",
+      modes: perMode, modesUsed: perMode.length, massCaptured: captured,
+      zpaSa: saZpa, zpaBaseShear: Math.sqrt(shearAt(sets[sets.length - 1], n2) ** 2),
+      baseShear: baseV, baseMoment: baseM, distribution
+    };
+  }
+  function seismicLoads(input, segments, nodes, totalWeight, period, cgHeight) {
+    const H = input.geometry.totalHeight;
+    const Z = input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone];
+    const I = input.assumptions.importanceFactorI;
+    const R = input.assumptions.responseReductionR;
+    const edition = input.seismic.codeEdition ?? "IS 1893:2002";
+    const legacy = edition === "IS 1893:1984";
+    const beta = input.seismic.soilFoundationBeta ?? 1.5;
+    const K = input.seismic.performanceK ?? 1;
+    const saOverG = legacy ? spectralAcceleration1984(period) * dampingFactor1984(input.seismic.dampingPct) : spectralAcceleration(period, input.seismic.soil);
+    const dampingFactor = legacy ? 1 : dampingFactorPart4(input.seismic.dampingPct);
+    const Ah = legacy ? K * beta * I * Z * saOverG : Z / 2 * saOverG * (I / R) * dampingFactor;
+    const last = segments[segments.length - 1];
+    const baseOd = (last.idBottom + 2 * last.thickness) / 10;
+    const baseIdCorroded = (last.idBottom + 2 * input.materials.corrosionInternal) / 10;
+    const momentOfInertia = Math.PI / 64 * (Math.pow(baseOd, 4) - Math.pow(baseIdCorroded, 4));
+    const area = Math.PI / 4 * (baseOd * baseOd - baseIdCorroded * baseIdCorroded);
+    const radiusOfGyration = Math.sqrt(momentOfInertia / area);
+    const slenderness = H * 100 / radiusOfGyration;
+    const Cv = coefficientCv(slenderness);
+    const baseShear = Cv * Ah * totalWeight;
+    // IS 1893 (Part 4):2015 cl 17.1: V = Cv Ah Wt Dv but M = Ah Wt h Dm, with no Cv in the moment. The 1984 branch keeps its earlier form.
+    const baseMoment = legacy ? baseShear * cgHeight : Ah * totalWeight * cgHeight;
+    const distribution = nodes.map((n2) => {
+      const x = H - n2.el;
+      const xOverH = x / H;
+      const Dm = momentFactorDm(xOverH, input.seismic.foundation);
+      const Dv = shearFactorDv(xOverH, input.seismic.foundation);
+      return { node: n2.index, el: n2.el, xOverH, Dm, moment: baseMoment * Dm, Dv, shear: baseShear * Dv };
+    });
+    return {
+      edition,
+      beta: legacy ? beta : void 0,
+      K: legacy ? K : void 0,
+      Z,
+      I,
+      R,
+      T: period,
+      saOverG,
+      dampingFactor,
+      Ah,
+      baseOd,
+      baseIdCorroded,
+      momentOfInertia,
+      area,
+      radiusOfGyration,
+      slenderness,
+      Cv,
+      baseShear,
+      cgHeight,
+      baseMoment,
+      distribution
+    };
+  }
+
+  // src/engine/combinations.ts
+  var PRIMARY_CASES = [
+    { id: "DL", name: "Dead load \u2014 shell, platforms, ladder, lining, strakes", kind: "axial" },
+    { id: "LL", name: "Imposed load \u2014 platform live load", kind: "axial" },
+    { id: "WLS", name: "Wind \u2014 static, 3-second gust (IS 875-3)", kind: "lateral" },
+    { id: "WLG", name: "Wind \u2014 gust factor method (IS 875-3 cl.10.2)", kind: "lateral" },
+    { id: "EQ", name: "Seismic \u2014 equivalent static (IS 1893-4 cl.17)", kind: "lateral" },
+    { id: "EQV", name: "Seismic \u2014 vertical component, 2/3 of horizontal Ah acting on dead load (as in the Hyderabad report)", kind: "axial" }
+  ];
+  /* Default set = IS 6533 (Part 2):1989 cl 6.5 (a)-(d): dead + wind, dead + earthquake, and each with the imposed load on the
+     platforms. Wind and earthquake are never combined. Lining is part of DL here. The combinations without imposed load matter
+     for the foundation (less weight resisting uplift); the shell, which works in compression, is governed by those with it.
+     cl 7.10 allows a stress increase only for combinations with earthquake (C7, off by default = conservative).
+     C8/C9 add the IS 1893 vertical component (2/3 Ah on dead load) -- an addition beyond IS 6533, kept because it never
+     reduces safety. C6 is the limit-state uplift case (0.9 DL + 1.5 WL) from IS 875-5 / IS 800:2007; it has no IS 6533 basis
+     and is off by default since 2.3.0 -- cl 9.1.1 is the code's own stability check of that kind. */
+  /* ---- Design method: working stress (WS, default) or limit state (LS) --------------------------------------------------
+     WS: IS 800:1984 allowable stresses on unfactored loads (the basis of the reference reports).
+     LS: IS 800:2007 design strengths on factored loads. Applies to the foundation bolts, base / top / anchor plate, gussets,
+     bolt interaction, concrete bearing and bond, cone breakout, and the shell flange joints. NOT changed in LS mode: the shell
+     stability check (IS 6533-2 cl 9.1.1, which has its own 1.6 / 0.9 / 1.8 factors and no limit-state form), deflection, frequency,
+     global stability and footing stability (IS 456 cl 20, factors of safety on unfactored loads), the RC footing design (already
+     IS 456:2000 limit state, factors its own loads) and lifting lugs (IS 800:1984 with the 1.5 dynamic factor). */
+  var isLimitState = (input) => !!input && !!input.design && input.design.method === "LS";
+  var LS_GAMMA_M0 = 1.10;   // IS 800:2007 Table 5, resistance governed by yielding
+  var LS_GAMMA_MB = 1.25;   // IS 800:2007 Table 5, bolts, bearing type
+  var KGCM2_PER_MPA = 10.19716;
+  var BOLT_FUB_MPA = { "4.6": 400, "4.8": 400, "8.8": 800 };   // IS 1367 / IS 800:2007 Table 1 (min ultimate tensile strength)
+  var BOLT_FYB_MPA = { "4.6": 240, "4.8": 320, "8.8": 640 };
+  /** IS 800:2007 cl 10.3.5: Tnb = min(0.9 fub An, fyb Asb gmb/gm0), Tdb = Tnb / gmb. Returned as stress on An, kg/cm2. */
+  function lsBoltTensionStress(grade, nominalDiaMm, netAreaMm2) {
+    const fub = BOLT_FUB_MPA[grade] ?? 400, fyb = BOLT_FYB_MPA[grade] ?? 240;
+    const asb = Math.PI / 4 * nominalDiaMm * nominalDiaMm;
+    const tnb = Math.min(0.9 * fub, fyb * (asb / Math.max(netAreaMm2, 1e-6)) * (LS_GAMMA_MB / LS_GAMMA_M0));
+    return tnb / LS_GAMMA_MB * KGCM2_PER_MPA;
+  }
+  /** IS 800:2007 cl 10.3.3: Vnsb = fub/sqrt(3) * An (threads in the shear plane), Vdsb = Vnsb / gmb. Stress on An, kg/cm2. */
+  function lsBoltShearStress(grade) {
+    const fub = BOLT_FUB_MPA[grade] ?? 400;
+    return fub / Math.sqrt(3) / LS_GAMMA_MB * KGCM2_PER_MPA;
+  }
+  /** IS 456:2000 cl 26.2.1.1 design bond stress, plain bars in tension (anchor bolts are plain), kg/cm2. */
+  var LS_BOND_MPA = { 15: 1.0, 20: 1.2, 25: 1.4, 30: 1.5, 35: 1.7, 40: 1.9 };
+  function lsBondStress(fck) {
+    const keys = Object.keys(LS_BOND_MPA).map(Number).sort((a, b) => a - b);
+    let v = LS_BOND_MPA[keys[0]];
+    for (const k of keys) if (fck >= k) v = LS_BOND_MPA[k];
+    return v * KGCM2_PER_MPA;
+  }
+  /** Limit-state load combinations for the foundation-level checks. IS 800:2007 Table 4 / IS 875 Part 5 cl 6.3.1 / IS 1893 Part 1 cl 6.3.4.
+      Wind and earthquake are never combined (as in IS 6533). 0.9 DL cases use the minimum (corroded) dead weight for uplift. */
+  var lsCombinations = [
+    { id: "L1", name: "1.2 DL + 1.2 LL + 1.2 WL (static)", clause: "IS 800:2007 Table 4", factors: { DL: 1.2, LL: 1.2, WLS: 1.2 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L2", name: "1.2 DL + 1.2 LL + 1.2 WL (gust factor)", clause: "IS 800:2007 Table 4", factors: { DL: 1.2, LL: 1.2, WLG: 1.2 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L3", name: "1.5 DL + 1.5 WL (static)", clause: "IS 800:2007 Table 4", factors: { DL: 1.5, WLS: 1.5 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L4", name: "1.5 DL + 1.5 WL (gust factor)", clause: "IS 800:2007 Table 4", factors: { DL: 1.5, WLG: 1.5 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L5", name: "0.9 DL + 1.5 WL (static), uplift", clause: "IS 800:2007 Table 4, stabilising DL", factors: { DL: 0.9, WLS: 1.5 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L6", name: "0.9 DL + 1.5 WL (gust factor), uplift", clause: "IS 800:2007 Table 4, stabilising DL", factors: { DL: 0.9, WLG: 1.5 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L7", name: "1.2 DL + 1.2 LL + 1.2 EQ", clause: "IS 1893 (Part 1) cl 6.3.4", factors: { DL: 1.2, LL: 1.2, EQ: 1.2 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L8", name: "1.5 DL + 1.5 EQ", clause: "IS 1893 (Part 1) cl 6.3.4", factors: { DL: 1.5, EQ: 1.5 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L9", name: "0.9 DL + 1.5 EQ, uplift", clause: "IS 1893 (Part 1) cl 6.3.4", factors: { DL: 0.9, EQ: 1.5 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L10", name: "1.2 DL + 1.2 LL + 1.2 EQ + 1.2 vertical seismic down", clause: "cl 6.3.4 + IS 1893 vertical (2/3 Ah)", factors: { DL: 1.2, LL: 1.2, EQ: 1.2, EQV: 1.2 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "L11", name: "1.2 DL + 1.2 LL + 1.2 EQ \u2212 1.2 vertical seismic up", clause: "cl 6.3.4 + IS 1893 vertical (2/3 Ah)", factors: { DL: 1.2, LL: 1.2, EQ: 1.2, EQV: -1.2 }, allowableFactor: 1, enabled: true, foundation: true }
+  ];
+  var defaultCombinations = [
+    { id: "C1", name: "DL + LL + WL (static)", clause: "IS 6533-2 cl 6.5(c)", factors: { DL: 1, LL: 1, WLS: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C2", name: "DL + LL + WL (gust factor)", clause: "IS 6533-2 cl 6.5(c)", factors: { DL: 1, LL: 1, WLG: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C3", name: "DL + LL + EQ", clause: "IS 6533-2 cl 6.5(d)", factors: { DL: 1, LL: 1, EQ: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C10", name: "DL + WL (static), no imposed load", clause: "IS 6533-2 cl 6.5(a)", factors: { DL: 1, WLS: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C11", name: "DL + WL (gust factor), no imposed load", clause: "IS 6533-2 cl 6.5(a)", factors: { DL: 1, WLG: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C12", name: "DL + EQ, no imposed load", clause: "IS 6533-2 cl 6.5(b)", factors: { DL: 1, EQ: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C8", name: "DL + LL + EQ + vertical seismic acting down", clause: "cl 6.5(d) + IS 1893 vertical (2/3 Ah)", factors: { DL: 1, LL: 1, EQ: 1, EQV: 1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C9", name: "DL + LL + EQ \u2212 vertical seismic acting up", clause: "cl 6.5(d) + IS 1893 vertical (2/3 Ah)", factors: { DL: 1, LL: 1, EQ: 1, EQV: -1 }, allowableFactor: 1, enabled: true, foundation: true },
+    { id: "C4", name: "DL + LL (no lateral)", clause: "IS 875-5 (gravity only)", factors: { DL: 1, LL: 1 }, allowableFactor: 1, enabled: false, foundation: false },
+    { id: "C7", name: "DL + LL + EQ, 33 % stress increase", clause: "IS 6533-2 cl 6.5(d) with cl 7.10", factors: { DL: 1, LL: 1, EQ: 1 }, allowableFactor: 1.33, enabled: false, foundation: false },
+    { id: "C6", name: "0.9 DL + 1.5 WL (static) \u2014 optional, not IS 6533", clause: "IS 875-5 / IS 800:2007 limit-state uplift (no IS 6533 basis)", factors: { DL: 0.9, WLS: 1.5 }, allowableFactor: 1, enabled: false, foundation: false }
+  ];
+  /** The pre-2.3.0 default list, used only to recognise and upgrade old design files. */
+  var LEGACY_COMBO_IDS = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"];
+  var activeCombinations = (all) => all.filter((c) => c.enabled);
+  function comboAxial(c, f2, i) {
+    return (c.factors.DL ?? 0) * (f2.DL[i] ?? 0) + (c.factors.LL ?? 0) * (f2.LL[i] ?? 0) + (c.factors.EQV ?? 0) * (f2.EQV?.[i] ?? 0);
+  }
+  function comboMoment(c, f2, i) {
+    return (c.factors.WLS ?? 0) * (f2.moment.WLS[i] ?? 0) + (c.factors.WLG ?? 0) * (f2.moment.WLG[i] ?? 0) + (c.factors.EQ ?? 0) * (f2.moment.EQ[i] ?? 0);
+  }
+  function comboShear(c, f2, i) {
+    return (c.factors.WLS ?? 0) * (f2.shear.WLS[i] ?? 0) + (c.factors.WLG ?? 0) * (f2.shear.WLG[i] ?? 0) + (c.factors.EQ ?? 0) * (f2.shear.EQ[i] ?? 0);
+  }
+  function comboExpression(c) {
+    return Object.keys(c.factors).map((k) => `${c.factors[k].toFixed(2).replace(/\.00$/, ".0")} ${k}`).join(" + ");
+  }
+
+  // src/engine/stability.ts
+  function requiredThicknessFor(p) {
+    const ratioAt = (tNomMm) => {
+      const tcMm = tNomMm - p.caMm;
+      if (tcMm <= 0) return Infinity;
+      const idCm = p.idMm / 10, tcCm = tcMm / 10, tNomCm = tNomMm / 10;
+      const odCm = idCm + 2 * tNomCm;
+      const meanDiaCm = p.thin ? idCm + tNomCm : odCm - tcCm;
+      const area = p.thin ? Math.PI * meanDiaCm * tcCm : Math.PI / 4 * (odCm * odCm - Math.pow(odCm - 2 * tcCm, 2));
+      const Z = p.thin ? Math.PI / 4 * meanDiaCm * meanDiaCm * tcCm : odCm > 0 ? Math.PI / 64 * (Math.pow(odCm, 4) - Math.pow(odCm - 2 * tcCm, 4)) / (odCm / 2) : 0;
+      const heOverD = p.He / (meanDiaCm / 100);
+      const A = heOverD <= p.factorAThreshold ? 1 : 1 / (0.84 + Math.pow(0.019 * heOverD, 2));
+      const dOverT = tcCm > 0 ? meanDiaCm / tcCm : Infinity;
+      const tOverD = meanDiaCm > 0 ? tcCm / meanDiaCm : 0;
+      const B = dOverT <= 130 ? 1 : Math.max(0, 270 * tOverD * (1 - 67 * tOverD));
+      const allow = 0.5 * p.fyo * p.Kt * A * B * p.allowableFactor;
+      const combined = (area > 0 ? p.axial / area : 0) + (Z > 0 ? p.moment * 100 / Z : 0);
+      return allow > 0 ? combined / allow : Infinity;
+    };
+    let lo = Math.max(1, p.startMm * 0.3), hi = p.startMm * 6, guard = 0;
+    while (ratioAt(hi) > 1 && guard < 8) {
+      hi *= 1.5;
+      guard += 1;
+    }
+    if (ratioAt(hi) > 1) return NaN;
+    for (let k = 0; k < 40; k += 1) {
+      const mid = (lo + hi) / 2;
+      if (ratioAt(mid) > 1) lo = mid;
+      else hi = mid;
+    }
+    return Math.round(hi * 10) / 10;
+  }
+  function diagnose(p) {
+    const total = p.combinedStress || 1e-9;
+    const directShare = p.directStress / total;
+    const bendingShare = p.bendingStress / total;
+    const dominantStress = p.bendingStress >= p.directStress ? "bending" : "direct";
+    const aLimiting = p.factorA < 0.999;
+    const bLimiting = p.factorB < 0.999;
+    const limitingFactor = aLimiting && bLimiting ? "both" : aLimiting ? "A" : bLimiting ? "B" : "none";
+    if (p.tooThin) {
+      return {
+        dominantStress,
+        directShare,
+        bendingShare,
+        limitingFactor,
+        requiredThicknessMm: NaN,
+        note: "The corrosion allowance leaves no sound wall at this thickness \u2014 raise the nominal thickness above the allowance before anything else."
+      };
+    }
+    if (p.ratio <= 1) {
+      return { dominantStress, directShare, bendingShare, limitingFactor, requiredThicknessMm: p.s.thickness, note: "" };
+    }
+    const idMm = p.s.avgId;
+    const caMm = p.s.thickness - p.s.corrodedThickness;
+    const requiredThicknessMm = requiredThicknessFor({
+      idMm,
+      caMm,
+      He: p.He,
+      axial: p.axial,
+      moment: p.moment,
+      fyo: p.fyo,
+      Kt: p.Kt,
+      factorAThreshold: p.factorAThreshold,
+      allowableFactor: p.allowableFactor,
+      thin: p.thin,
+      startMm: p.s.thickness
+    });
+    const stressWord = dominantStress === "bending" ? `bending stress from the governing wind/seismic moment (${Math.round(bendingShare * 100)} % of the combined stress)` : `direct axial stress from the weight above (${Math.round(directShare * 100)} % of the combined stress)`;
+    const factorWords = [];
+    if (aLimiting) factorWords.push(`slenderness \u2014 He/D = ${p.heOverD.toFixed(1)} cuts the allowable by ${Math.round((1 - p.factorA) * 100)} %`);
+    if (bLimiting) factorWords.push(`shell thinness \u2014 D/t = ${p.dOverT.toFixed(0)} cuts the allowable by ${Math.round((1 - p.factorB) * 100)} %`);
+    const fixSentence = Number.isFinite(requiredThicknessMm) ? `Increasing this zone's nominal thickness from ${p.s.thickness} to ${requiredThicknessMm} mm would satisfy the check (loads held at their current governing value \u2014 re-run after applying it, since a heavier shell shifts the wind and seismic loads slightly).` : "Thickness alone cannot resolve this within a practical range \u2014 the governing load needs to come down (fewer/lighter platforms above, a revised load combination), or a lower shell design temperature would raise Kt.";
+    const note = `Governed by ${stressWord}` + (factorWords.length ? `, reduced further by ${factorWords.join(" and ")}` : "") + `. ${fixSentence}`;
+    return { dominantStress, directShare, bendingShare, limitingFactor, requiredThicknessMm, note };
+  }
+  function stabilityCheck(input, segments, fields) {
+    const totalHeight = input.geometry.totalHeight;
+    const a = input.assumptions;
+    const fyo = STEEL_GRADES[input.materials.shellGrade];
+    const Kt = a.ktMode === "manual" ? a.ktAnnexC : temperatureFactorKtReference(input.materials.shellDesignTemp);
+    const combos = activeCombinations(input.combinations);
+    return segments.map((s, i) => {
+      const odCm = s.avgOd / 10;
+      const tcCm = s.corrodedThickness / 10;
+      const idCm = (s.avgOd - 2 * s.corrodedThickness) / 10;
+      const thin = a.sectionPropertyBasis === "thin-shell";
+      const meanDiaCm = thin ? (s.avgId + s.thickness) / 10 : (s.avgOd - s.corrodedThickness) / 10;
+      const area = thin ? Math.PI * meanDiaCm * tcCm : Math.PI / 4 * (odCm * odCm - idCm * idCm);
+      const sectionModulus = thin ? Math.PI / 4 * meanDiaCm * meanDiaCm * tcCm : odCm > 0 ? Math.PI / 64 * (Math.pow(odCm, 4) - Math.pow(idCm, 4)) / (odCm / 2) : 0;
+      const He = totalHeight - s.elBottom;
+      const heOverD = He / (meanDiaCm / 100);
+      const factorA = heOverD <= a.factorAThreshold ? 1 : 1 / (0.84 + Math.pow(0.019 * heOverD, 2));
+      const dOverT = tcCm > 0 ? meanDiaCm / tcCm : Infinity;
+      const tOverD = meanDiaCm > 0 ? tcCm / meanDiaCm : 0;
+      const factorB = dOverT <= 130 ? 1 : Math.max(0, 270 * tOverD * (1 - 67 * tOverD));
+      const allowableStress = 0.5 * fyo * Kt * factorA * factorB;
+      const tooThin = factorB <= 0;
+      const comboRatios = {};
+      let governingCombo = combos[0]?.id ?? "\u2014";
+      let ratio = 0;
+      let axial = 0;
+      let designMoment = 0;
+      let directStress = 0;
+      let bendingStress = 0;
+      let combinedStress = 0;
+      for (const c of combos) {
+        const cAxial = comboAxial(c, fields, i);
+        const cMoment = comboMoment(c, fields, i);
+        const cDirect = area > 0 ? cAxial / area : 0;
+        const cBending = sectionModulus > 0 ? cMoment * 100 / sectionModulus : 0;
+        const cCombined = cDirect + cBending;
+        const allow = allowableStress * c.allowableFactor;
+        const cRatio = allow > 0 ? cCombined / allow : Infinity;
+        comboRatios[c.id] = cRatio;
+        if (cRatio > ratio) {
+          ratio = cRatio;
+          governingCombo = c.id;
+          axial = cAxial;
+          designMoment = cMoment;
+          directStress = cDirect;
+          bendingStress = cBending;
+          combinedStress = cCombined;
+        }
+      }
+      const status = tooThin || ratio > 1 ? "CHECK" : ratio <= 0.9 ? "PASS" : "REVIEW";
+      const governingAllowableFactor = combos.find((c) => c.id === governingCombo)?.allowableFactor ?? 1;
+      const diagnosis = diagnose({
+        s,
+        He,
+        ratio,
+        tooThin,
+        directStress,
+        bendingStress,
+        combinedStress,
+        factorA,
+        factorB,
+        heOverD,
+        dOverT,
+        axial,
+        moment: designMoment,
+        fyo,
+        Kt,
+        factorAThreshold: a.factorAThreshold,
+        allowableFactor: governingAllowableFactor,
+        thin
+      });
+      return {
+        segment: s.index,
+        el: s.elBottom,
+        zoneIndex: s.zoneIndex,
+        governingCombo,
+        comboRatios,
+        diagnosis,
+        meanDia: meanDiaCm,
+        corrodedThickness: tcCm,
+        He,
+        heOverD,
+        dOverT,
+        axialLoad: axial,
+        area,
+        directStress,
+        designMoment,
+        sectionModulus,
+        bendingStress,
+        combinedStress,
+        factorA,
+        factorB,
+        allowableStress,
+        ratio,
+        status
+      };
+    });
+  }
+
+
+  // IS 6533 (Part 2):1989 Annex A cl. A-9 -- ovalling of high D/t shells.
+  // Gross (nominal) thickness below D/300 on an unlined, unencased shell needs stiffening rings at the top
+  // (and lower down if H > 20 D), at most 1500 t apart, each giving circumferential stiffness at least that of a
+  // uniform shell of thickness D/200. Rings are not modelled in this tool, so the check reports whether they are needed.
+  // Ring design: composite section of a flat-bar ring and an effective strip of shell, 1.56*sqrt(R*t) long
+  // (effective-width rule of ring-stiffened cylinders; the IS code does not give one, so this is flagged as an assumption).
+  // Required: I_composite >= s * (D/200)^3 / 12, i.e. the ring-stiffened shell is at least as stiff in circumferential
+  // bending as a uniform shell D/200 thick (cl. A-9). Smallest flat bar that satisfies it is chosen.
+  function designStiffeningRing(D, t, spacing) {
+    const R = D / 2;
+    const le = 1.56 * Math.sqrt(R * t);
+    const iReq = spacing * Math.pow(D / 200, 3) / 12;
+    const compositeI = (tr, h) => {
+      const aS = le * t, aF = tr * h;
+      const yS = t / 2, yF = t + h / 2;
+      const yBar = (aS * yS + aF * yF) / (aS + aF);
+      return le * Math.pow(t, 3) / 12 + aS * Math.pow(yS - yBar, 2) + tr * Math.pow(h, 3) / 12 + aF * Math.pow(yF - yBar, 2);
+    };
+    let best = null;
+    for (const tr of [8, 10, 12, 16, 20, 25]) {
+      for (let h = 40; h <= 400; h += 10) {
+        const I = compositeI(tr, h);
+        if (I >= iReq) {
+          const a = tr * h;
+          if (!best || a < best.area) best = { barThicknessMm: tr, barDepthMm: h, area: a, compositeIMm4: I };
+          break;
+        }
+      }
+    }
+    return { effectiveShellLengthMm: le, requiredIMm4: iReq, ...(best || { barThicknessMm: null, barDepthMm: null, area: null, compositeIMm4: null }) };
+  }
+
+  function ovallingCheck(input, zones) {
+    const lined = (input.allowances?.liningDensity ?? 0) > 0;
+    const H = input.geometry.totalHeight;
+    const rows = zones.map((z, zi) => {
+      const D = Math.max(z.topId, z.bottomId) + 2 * z.thickness;
+      const limit = D / 300;
+      const ringsNeeded = !lined && z.thickness < limit;
+      const spacing = 1500 * z.thickness;
+      let ring = null;
+      if (ringsNeeded) {
+        const d = designStiffeningRing(D, z.thickness, spacing);
+        const count = Math.max(1, Math.ceil(z.length * 1000 / spacing));
+        const circumferenceMm = Math.PI * (D + (d.barDepthMm ?? 0));
+        const weightEachKg = d.area ? d.area * circumferenceMm * 7850 / 1e9 : 0;
+        ring = { ...d, spacingMm: spacing, count, weightEachKg, weightKg: weightEachKg * count };
+      }
+      return { index: z.index, elTop: z.elTop, elBottom: z.elBottom, lengthM: z.length, outerDiaMm: D, thicknessMm: z.thickness, minThicknessMm: limit, dOverT: D / z.thickness, ringsNeeded, maxRingSpacingMm: spacing, ringEquivThicknessMm: D / 200, ring };
+    });
+    const topD = rows.length ? rows[0].outerDiaMm : 0;
+    const needed = rows.some((x) => x.ringsNeeded);
+    const ringWeightKg = rows.reduce((a, x) => a + (x.ring ? x.ring.weightKg : 0), 0);
+    return { clause: "IS 6533 (Part 2):1989 Annex A cl. A-9", lined, rows, anyNeeded: needed, ringsLowerDown: needed && H > 20 * topD / 1e3, ringWeightKg, status: needed ? "CHECK" : "PASS", worstDOverT: Math.max(0, ...rows.map((x) => x.dOverT)) };
+  }
+
+
+
+  // src/engine/clause-9-1-1.ts
+  /** IS 6533 (Part 2):1989 cl. 9.1.1 stability stress check: 1.6(sw + sm) - 0.9 sd <= 1.8 sa, where sw is the stress from wind, sm the
+      stress from other loads that increase the combined stress, sd the stress from the minimum dead load (stress-reducing),
+      and sa the maximum permissible stress at the operating temperature. sw is the wind bending stress (the larger of the 3 s static and gust
+      factor cases); sm is taken as zero (the tool carries no stress-increasing imposed load besides wind); sd is the axial dead stress
+      (imposed load left out). sa is the shell allowable from the stability check (0.5 fyo Kt A B), so the check is conservative where the net
+      stress is tensile. Seismic is not part of this clause and is covered by the load combinations. */
+  function clause911Check(stability, fields) {
+    const rows = stability.map((s, i) => {
+      const mW = Math.max(fields.moment.WLS[i] ?? 0, fields.moment.WLG[i] ?? 0);
+      const sw = s.sectionModulus > 0 ? mW * 100 / s.sectionModulus : 0;
+      const sm = 0;
+      const sd = s.area > 0 ? (fields.DL[i] ?? 0) / s.area : 0;
+      const lhs = 1.6 * (sw + sm) - 0.9 * sd;
+      const rhs = 1.8 * s.allowableStress;
+      const ratio = rhs > 0 ? lhs / rhs : Infinity;
+      return { segment: s.segment, zoneIndex: s.zoneIndex, el: s.el, sw, sm, sd, lhs, rhs, ratio, status: ratio > 1 ? "CHECK" : ratio > 0.9 ? "REVIEW" : "PASS" };
+    });
+    const worst = rows.reduce((m, r) => (r.ratio > m.ratio ? r : m), rows[0] || { ratio: 0, status: "PASS" });
+    const status = rows.reduce((a, r) => (r.status === "CHECK" ? "CHECK" : r.status === "REVIEW" && a !== "CHECK" ? "REVIEW" : a), "PASS");
+    return { clause: "IS 6533 (Part 2):1989 cl. 9.1.1", rows, worst, status };
+  }
+
+  // src/engine/lifting-lugs.ts
+  /** Lifting lug check for each erection piece (the stack between bolted flange joints; the whole
+      stack if there are none). IS 6533 gives no lug clause (cl. 10.3 only asks for attachment
+      provisions), so this follows IS 800:1984 working-stress limits, the same basis the tool uses
+      elsewhere (e.g. 0.66 fy in base plate bending). Every assumed value is reported, and the lug is
+      sized by trial: the thinnest standard plate that passes. Shackle pin sizes are approximate
+      catalogue values (LOOKUP): confirm against the shackle actually used. */
+  var SHACKLES = [[0.5, 8], [0.75, 10], [1, 11], [1.5, 13], [2, 16], [3.25, 19], [4.75, 22], [6.5, 25], [8.5, 28], [9.5, 32], [12, 35], [13.5, 38], [17, 41], [25, 51], [35, 57], [55, 70]];
+  function liftingLugCheck(input, segments, loads, flanges) {
+    const a = input.assumptions;
+    const daf = a.lugDynamicFactor ?? 1.5;
+    const sling = (a.lugSlingAngleDeg ?? 60) * Math.PI / 180;
+    const nLug = Math.max(1, Math.round(a.lugCount ?? 2));
+    const tMin = a.lugMinThicknessMm ?? 10;
+    const weldAllow = a.lugWeldAllowableMpa ?? 110;
+    const fyLug = STEEL_GRADES[input.materials.basePartsGrade] * 0.0980665;
+    const g = 9.80665;
+    const els = flanges.map((f) => f.el).sort((x, y) => y - x);
+    const top = segments.length ? segments[0].elTop : 0;
+    const bottom = segments.length ? segments[segments.length - 1].elBottom : 0;
+    const bounds = [top, ...els, bottom];
+    const rows = [];
+    for (let p = 0; p + 1 < bounds.length; p++) {
+      const hi = bounds[p], lo = bounds[p + 1];
+      let mass = 0, shellT = 0;
+      segments.forEach((s, i) => {
+        const mid = (s.elTop + s.elBottom) / 2;
+        if (mid <= hi && mid > lo) {
+          mass += loads[i].totalWithStrakes - (loads[i].lining || 0) - (loads[i].imposed || 0);
+          shellT = shellT || s.thickness;
+        }
+      });
+      const topSeg = segments.find((s) => (s.elTop + s.elBottom) / 2 <= hi);
+      shellT = topSeg ? topSeg.thickness : 0;
+      const F = mass * g * daf / (nLug * Math.sin(sling));
+      const V = mass * g * daf / nLug;
+      const H = V / Math.tan(sling);
+      const wllT = F / (g * 1000);
+      const sh = SHACKLES.find((x) => x[0] >= wllT) || SHACKLES[SHACKLES.length - 1];
+      const dp = sh[1], dh = dp + 2;
+      const e = 1.5 * dh;                  // hole centre to plate end
+      const b = Math.max(3 * dh, 60);      // plate width at the hole and weld length on the shell
+      const arm = 2 * dh;                  // hole centre above the weld
+      let res = null;
+      for (const t of [10, 12, 16, 20, 25, 32, 40, 50]) {
+        if (t < tMin) continue;
+        const bearing = F / (dp * t);
+        const net = F / ((b - dh) * t);
+        const tear = F / (2 * (e - dh / 2) * t);
+        let s = t <= 10 ? 4 : t <= 20 ? 6 : t <= 32 ? 8 : 10;
+        let weld = null;
+        for (; s <= Math.max(t, 6) + 4; s += 1) {
+          const throat = 0.7 * s;
+          const fV = V / (throat * b);
+          const M = H * arm;
+          const fM = M / (throat * b * b / 3);
+          const fH = H / (throat * b);
+          const fw = Math.sqrt((fV + fM) ** 2 + fH ** 2);
+          if (fw <= weldAllow) { weld = { s, fw }; break; }
+        }
+        if (!weld) { const throat = 0.7 * s; const fV = V / (throat * b), fM = H * arm / (throat * b * b / 3), fH = H / (throat * b); weld = { s, fw: Math.sqrt((fV + fM) ** 2 + fH ** 2) }; }
+        const shellShear = shellT ? V / (b * shellT) : Infinity;
+        const ok = bearing <= 0.75 * fyLug && net <= 0.6 * fyLug && tear <= 0.4 * fyLug && weld.fw <= weldAllow && shellShear <= 0.4 * fyLug;
+        res = { t, bearing, net, tear, weld, shellShear, ok };
+        if (ok) break;
+      }
+      const status = res && res.ok ? "PASS" : "CHECK";
+      rows.push({ piece: p + 1, elTop: hi, elBottom: lo, massKg: mass, lugCount: nLug, loadPerLugKN: F / 1000, shackleWllT: sh[0], pinDiaMm: dp, holeDiaMm: dh, plateWidthMm: b, edgeDistMm: e, holeHeightMm: arm, shellThicknessMm: shellT, ...res, allowBearing: 0.75 * fyLug, allowTension: 0.6 * fyLug, allowShear: 0.4 * fyLug, allowWeld: weldAllow, status });
+    }
+    const heaviest = rows.reduce((m, r) => (m && m.massKg >= r.massKg ? m : r), null);
+    return { clause: "IS 800:1984 working stress (IS 6533 has no lug clause)", dynamicFactor: daf, slingAngleDeg: a.lugSlingAngleDeg ?? 60, lugsPerPiece: nLug, fyMpa: fyLug, rows, heaviest, status: rows.reduce((s, r) => (r.status === "CHECK" ? "CHECK" : s), "PASS") };
+  }
+
+  // src/engine/global-stability.ts
+  /** Rigid-body overturning and sliding checks at the chimney base --
+      distinct from stabilityCheck() above, which is a shell-wall stress
+      check at each section. This answers "will the structure tip over or
+      slide" rather than "is the plate thick enough". No footing/raft
+      geometry is modelled in this tool (only the base-plate assembly), so
+      the resisting moment uses the structure's own weight acting at the
+      base-plate edge -- a standard first-pass check before a full
+      soil-bearing foundation design, not a substitute for one. Sliding
+      resistance is shown two ways: anchor-bolt shear (already checked in
+      base.checks.shear) carries it in a bolted base; the friction figure
+      here is the conventional supplementary check at the plate/pedestal
+      interface, assuming grout-to-concrete bearing. FOS thresholds (1.5
+      overturning, 1.5 sliding) follow common EPC practice for stacks --
+      no single IS clause mandates a chimney-specific value, so these are
+      flagged as assumptions rather than cited to a clause. */
+  function globalStabilityCheck(weightKg, basePlateOdMm, overturningMomentKgM, baseShearKg, frictionCoefficient, overturningRequired, slidingRequired) {
+    const leverArmM = basePlateOdMm / 2e3;
+    const resistingMomentKgM = weightKg * leverArmM;
+    const fosOverturning = overturningMomentKgM > 0 ? resistingMomentKgM / overturningMomentKgM : Infinity;
+    const resistingForceKg = frictionCoefficient * weightKg;
+    const fosSliding = baseShearKg > 0 ? resistingForceKg / baseShearKg : Infinity;
+    const fosStatus = (fos, required) => fos < required ? "CHECK" : fos < required * 1.1 ? "REVIEW" : "PASS";
+    return {
+      weightKg,
+      leverArmM,
+      resistingMomentKgM,
+      overturningMomentKgM,
+      fosOverturning,
+      overturningRequired,
+      // The stack alone cannot resist overturning; in a bolted base the anchor bolts do (checked in Base design).
+      // The stack-only figures are therefore shown for information and do not fail the design.
+      anchoredByBolts: true,
+      overturningStatus: "PASS",
+      overturningStatusStackAlone: fosStatus(fosOverturning, overturningRequired),
+      frictionCoefficient,
+      resistingForceKg,
+      slidingForceKg: baseShearKg,
+      fosSliding,
+      slidingRequired,
+      slidingStatus: "PASS",
+      slidingStatusStackAlone: fosStatus(fosSliding, slidingRequired)
+    };
+  }
+
+  /** RC pad footing + pedestal design, IS 456:2000 limit state method.
+      Square pad of side L and thickness D under a central square pedestal of side c.
+      Service loads (steel weight, base moment M, base shear V) give the soil pressure; factored loads (x1.5, IS 456 Table 18)
+      give the structural checks. Side L and thickness D are chosen automatically when left at 0.
+        Soil:    q = W/L^2 +/- 6M/L^3, W includes pad, pedestal and backfill; needs e <= L/6 (no tension), q_max <= SBC, FOS >= required.
+        Flexure: cl 34.2.3.1, critical section at the pedestal face; steel from Annex G.1.1(b): Mu = 0.87 fy Ast d (1 - Ast fy / (b d fck)); minimum steel cl 26.5.2.1.
+        Shear:   one-way at d from the face (cl 34.2.4.1 / 40.2) against tau_c of Table 19; punching at d/2 (cl 31.6.3) against ks x 0.25 sqrt(fck).
+        Pedestal: bending only (axial compression ignored, conservative) from M + V x pedestal height; minimum steel as for walls, 0.12 % of the section for Fe415/Fe500 (cl 32.5). */
+  function padFootingDesign(loadSets, basePlateOdMm, footingInput, requiredFos, embedmentMm = 0) {
+    // loadSets: [{ id, W, Wdead, M, V }] in kg / kg·m -- one per foundation combination. W is the vertical load used for soil
+    // pressure; Wdead is the part that may be counted as resisting overturning (dead load only, IS 456 cl 20.1).
+    const sets = (loadSets || []).filter((x) => x && Number.isFinite(x.W));
+    const G = 9.80665;
+    const f = footingInput || {};
+    const sbc = f.allowableBearingKpa || 0;
+    const fck = f.fck || 25, fy = f.fy || 500, cover = f.coverMm || 50;
+    const dBar = f.padBarDia || 16, dBarP = f.pedestalBarDia || 20;
+    const rhoC = (f.concreteDensity || 2400) * G / 1e3;
+    const backfillH = f.backfillDepthM ?? 0.5, rhoS = (f.soilDensity || 1800) * G / 1e3;
+    const hp = f.pedestalHeightM || 0.5;
+    const gammaF = 1.5;
+    const cAuto = Math.ceil((basePlateOdMm + 300) / 50) * 50 / 1e3;
+    const c = f.pedestalSideM > 0 ? f.pedestalSideM : cAuto;
+    // IS 456 Table 19 shear strength of concrete (Table values follow tau_c = 0.85 sqrt(0.8 fck)(sqrt(1+5 beta)-1)/(6 beta)); pt limited to 0.15..3 %.
+    const tauC = (pt) => { const p = Math.min(Math.max(pt, 0.15), 3); const beta = Math.max(1, 0.8 * fck / (6.89 * p)); return 0.85 * Math.sqrt(0.8 * fck) * (Math.sqrt(1 + 5 * beta) - 1) / (6 * beta); };
+    const xuMax = fy <= 250 ? 0.53 : fy <= 415 ? 0.48 : fy <= 500 ? 0.46 : 0.44;
+    const muLimCoef = 0.36 * xuMax * (1 - 0.42 * xuMax);   // Mu,lim = coef x fck b d^2
+    const astFor = (MuNmm, b, d) => {                       // returns {ast, over}
+      const k = MuNmm / (fck * b * d * d);
+      if (k > muLimCoef) return { ast: Infinity, over: true };
+      return { ast: 0.5 * fck / fy * b * d * (1 - Math.sqrt(Math.max(0, 1 - 4.6 * MuNmm / (fck * b * d * d)))), over: false };
+    };
+    const astMinPct = fy >= 415 ? 0.0012 : 0.0015;
+    const evalPadSet = (L, Dmm, set) => {
+      const P = set.W * G / 1e3, Pdead = (set.Wdead != null ? set.Wdead : set.W) * G / 1e3;
+      const M0 = set.M * G / 1e3, V = set.V * G / 1e3;
+      const D = Dmm / 1e3;
+      const Wself = L * L * D * rhoC + c * c * hp * rhoC + (L * L - c * c) * backfillH * rhoS;
+      const W = P + Wself;
+      const M = M0 + V * (hp + D);
+      const Zs = L * L * L / 6;
+      const e = M / W;
+      const qAvg = W / (L * L), qMax = qAvg + M / Zs, qMin = qAvg - M / Zs;
+      // Overturning: only dead load (steel dead + pad, pedestal, backfill) counts as restoring -- IS 456 cl 20.1.
+      const fos = M > 0 ? (Pdead + Wself) * L / 2 / M : Infinity;
+      // factored net upward pressure (self weight of pad and backfill removed)
+      const wS = (L * L * D * rhoC + (L * L - c * c) * backfillH * rhoS) / (L * L);
+      const qNet = (x) => gammaF * (qAvg + (qMax - qAvg) * (2 * x / L) - wS);   // x from centre toward the high side, kPa
+      const a = (L - c) / 2;
+      const d = Dmm - cover - dBar / 2;       // mm
+      const qf = qNet(c / 2), qa = qNet(L / 2);
+      const Mu = a * a * (qf + 2 * qa) / 6 * 1e6;    // N.mm per metre width (kPa x m^2 = kN.m/m)
+      const fl = astFor(Mu, 1000, d);
+      const astMin = astMinPct * 1000 * Dmm;
+      const astReq = Math.max(fl.ast, astMin);
+      const spacing = Number.isFinite(astReq) ? Math.min(Math.floor(Math.PI / 4 * dBar * dBar * 1000 / astReq / 10) * 10, Math.min(3 * d, 300)) : 0;
+      const astProv = spacing > 0 ? Math.PI / 4 * dBar * dBar * 1000 / spacing : 0;
+      const pt = 100 * astProv / (1000 * d);
+      const kSlab = Dmm >= 300 ? 1 : Dmm >= 275 ? 1.05 : Dmm >= 250 ? 1.10 : Dmm >= 225 ? 1.15 : Dmm >= 200 ? 1.20 : Dmm >= 175 ? 1.25 : 1.30;
+      const tc = kSlab * tauC(pt);
+      const xs = c / 2 + d / 1e3;
+      const VuOne = xs < L / 2 ? (L / 2 - xs) * (qNet(xs) + qa) / 2 * 1e3 : 0;   // N per metre width
+      const tauV = VuOne / (1000 * d);
+      const bo = 4 * (c * 1e3 + d);
+      const VuPunch = Math.max(0, qa) * (L * L - Math.pow(c + d / 1e3, 2)) * 1e3;  // N, conservative: peak pressure over the whole outer area
+      const tauPunch = VuPunch / (bo * d);
+      const tauPunchAll = 0.25 * Math.sqrt(fck);
+      // Anchor bolts run from the top of the pedestal down into the pedestal and pad: embedment + bottom cover must fit in pedestal height + pad thickness.
+      const embedAvail = hp * 1e3 + Dmm - cover;
+      const embedOk = embedAvail >= embedmentMm;
+      const soilOk = e <= L / 6 && fos >= requiredFos && (sbc <= 0 || qMax <= sbc);
+      const flexOk = !fl.over;
+      const shearOk = tauV <= tc;
+      const punchOk = tauPunch <= tauPunchAll;
+      const muLimV = muLimCoef * fck * 1000 * d * d;
+      const ratio = Math.max(e / (L / 6), requiredFos / Math.max(fos, 1e-9), sbc > 0 ? qMax / sbc : 0, fl.over ? 9 : Mu / muLimV, tauV / tc, tauPunch / tauPunchAll);
+      return { id: set.id, L, Dmm, D, W, M, M0, V, e, kern: L / 6, qAvg, qMax, qMin, fos, a, d, qf, qa, Mu, muLim: muLimV, astReq, astMin, spacing, astProv, pt, tauV, tauC: tc, VuOne, tauPunch, tauPunchAll, VuPunch, bo, soilOk, flexOk, shearOk, punchOk, ok: soilOk && flexOk && shearOk && punchOk && embedOk, embedOk, embedAvail, embedmentMm, ratio };
+    };
+    // Every foundation combination is checked; the reported column is the governing one (highest ratio), and the
+    // footing passes only when every combination passes.
+    const evalPad = (L, Dmm) => {
+      const all = sets.map((st) => evalPadSet(L, Dmm, st));
+      let gov = all[0];
+      all.forEach((x) => { if (x.ratio > gov.ratio) gov = x; });
+      const ok = all.every((x) => x.ok);
+      return { ...gov, ok, soilOk: all.every((x) => x.soilOk), flexOk: all.every((x) => x.flexOk), shearOk: all.every((x) => x.shearOk), punchOk: all.every((x) => x.punchOk),
+        governingCombo: gov.id, perCombination: all.map((x) => ({ id: x.id, W: x.W, M: x.M, e: x.e, kern: x.kern, qMax: x.qMax, qMin: x.qMin, fos: x.fos, ok: x.ok, ratio: x.ratio })) };
+    };
+    // thickness for a given side: smallest D in 50 mm steps that passes flexure and shear
+    const sizeD = (L) => { let last = null; for (let D = Math.max(300, Math.ceil((embedmentMm + cover - hp * 1e3) / 50) * 50); D <= 3000; D += 50) { last = evalPad(L, D); if (last.flexOk && last.shearOk && last.punchOk && last.embedOk) return last; } return last || evalPad(L, 3000); };
+    const userL = f.padSideM > 0 ? f.padSideM : 0;
+    const userD = f.padThicknessMm > 0 ? f.padThicknessMm : 0;
+    let res;
+    if (userL && userD) res = evalPad(userL, userD);
+    else if (userL) res = sizeD(userL);
+    else {
+      for (let L = Math.ceil((c + 0.5) * 10) / 10; L <= 40; L = Math.round((L + 0.1) * 10) / 10) { res = userD ? evalPad(L, userD) : sizeD(L); if (res.ok) break; }
+    }
+    if (!res) res = evalPad(40, userD || 3000);   // degenerate input (e.g. no corroded shell left): report a failing pad instead of throwing
+    // pedestal in bending, section c x c -- largest moment over the combinations
+    const pedSet = sets.reduce((m, x) => (x.M * G / 1e3 + x.V * G / 1e3 * hp > m.M * G / 1e3 + m.V * G / 1e3 * hp ? x : m), sets[0]);
+    const MuP = gammaF * (pedSet.M * G / 1e3 + pedSet.V * G / 1e3 * hp) * 1e6;
+    const dP = c * 1e3 - cover - dBarP / 2;
+    const flP = astFor(MuP, c * 1e3, dP);
+    const astMinP = astMinPct * Math.pow(c * 1e3, 2);   // wall-type minimum (cl 32.5): the pedestal is a short, wide block, not a slender column
+    const astFaceP = Math.max(flP.ast, 0);
+    const astTotalP = Math.max(2 * astFaceP, astMinP);
+    const nBarsP = Number.isFinite(astTotalP) ? Math.ceil(astTotalP / (Math.PI / 4 * dBarP * dBarP)) : 0;
+    const pedestalOk = !flP.over;
+    const specified = sbc > 0;
+    let status = "PASS";
+    if (!res.ok || !pedestalOk) status = specified ? "CHECK" : "REVIEW";
+    return {
+      ...res, specified, allowableBearingKpa: sbc, requiredFos, fck, fy, coverMm: cover, padBarDia: dBar, pedestalBarDia: dBarP,
+      autoSide: !userL, autoThickness: !userD,
+      pedestalSideM: c, pedestalHeightM: hp, pedestalAutoSide: !(f.pedestalSideM > 0), basePlateOdMm,
+      pedestal: { Mu: MuP, d: dP, muLim: muLimCoef * fck * c * 1e3 * dP * dP, astFace: astFaceP, astMin: astMinP, astTotal: astTotalP, nBars: nBarsP, ok: pedestalOk },
+      status
+    };
+  }
+
+  // src/engine/fea.ts
+  // src/engine/base.ts
+  var r0 = (v) => Math.round(v);
+  // Minimum clear gap between base plate and top plate (access for welding and the nut). Default is an assumption, not a code value.
+  function minClearGapMm(input) {
+    const v = input.base.minClearGap;
+    return Number.isFinite(v) && v > 0 ? v : Math.max(150, 4 * input.base.foundationBoltDia);
+  }
+  function baseGeometry(input, zones) {
+    const last = zones[zones.length - 1];
+    const boltDia = input.base.foundationBoltDia;
+    const basePlateId = r0(0.94 * input.geometry.flareBottomId);
+    const pcd = r0(basePlateId + 2 * 180);
+    const basePlateOd = r0(pcd + 2 * 120);
+    const basePlateThickness = r0((last.bottomId + 2 * last.thickness) / 51);
+    const topPlateOd = basePlateOd;
+    const topPlateId = r0(basePlateId + 1.94 * boltDia);
+    const topPlateThickness = r0(0.73 * basePlateThickness);
+    const boltCount = Math.round(Math.PI * pcd / (7 * boltDia) / 4) * 4;
+    const gussetAvgWidth = r0(0.8 * (Math.PI * pcd / boltCount));
+    const chairHeight = r0(gussetAvgWidth * Math.tan(60 * Math.PI / 180) + basePlateThickness + topPlateThickness);
+    const o = input.base.overrides ?? {};
+    const pick = (k, auto) => o[k] !== void 0 && Number.isFinite(o[k]) ? o[k] : auto;
+    const outPcd = pick("pcd", pcd);
+    const outBaseT = pick("basePlateThickness", basePlateThickness);
+    const outTopT = pick("topPlateThickness", topPlateThickness);
+    const outBoltCount = pick("boltCount", boltCount);
+    const outGussetW = pick("gussetAvgWidth", gussetAvgWidth);
+    const minGap = minClearGapMm(input);
+    const autoChair = r0(Math.max(outGussetW * Math.tan(60 * Math.PI / 180) + outBaseT + outTopT, outBaseT + outTopT + minGap));
+    const outChair = pick("chairHeight", autoChair);
+    return {
+      basePlateOd: pick("basePlateOd", r0(outPcd + 2 * 120)),
+      basePlateId: pick("basePlateId", basePlateId),
+      basePlateThickness: outBaseT,
+      topPlateOd: pick("topPlateOd", r0(outPcd + 2 * 120)),
+      topPlateId: pick("topPlateId", topPlateId),
+      topPlateThickness: outTopT,
+      chairHeight: outChair,
+      gussetHeight: outChair - outBaseT - outTopT,
+      gussetAvgWidth: outGussetW,
+      gussetThickness: pick("gussetThickness", r0(0.3 * outBaseT)),
+      gussetCount: pick("gussetCount", outBoltCount),
+      boltDia,
+      nutAcrossFlats: pick("nutAcrossFlats", r0(1.73 * boltDia)),
+      boltCount: outBoltCount,
+      pcd: outPcd
+    };
+  }
+  var verdict = (induced, allowable) => induced > allowable ? "CHECK" : induced > 0.9 * allowable ? "REVIEW" : "PASS";
+  var LB_PER_KG = 2.20462;
+  var MM_PER_IN = 25.4;
+  var PSI_PER_KGCM2 = 14.2233;
+  function baseDesign(input, zones, deadPlusImposed, designShear, designMoment, deadOnly = deadPlusImposed) {
+    const geom = baseGeometry(input, zones);
+    const concreteTable = CONCRETE_GRADES[input.base.concreteGrade];
+    const LS = isLimitState(input);
+    const fckGrade = parseFloat(String(input.base.concreteGrade).replace(/[^0-9.]/g, "")) || 20;
+    const concrete = {
+      ...concreteTable,
+      // LS: IS 456:2000 cl 34.4 bearing 0.45 fck (A1/A2 taken as 1, conservative) and cl 26.2.1.1 design bond stress.
+      allowableCompressive: LS ? 0.45 * fckGrade * KGCM2_PER_MPA : (input.assumptions.concreteAllowableKgCm2 || concreteTable.allowableCompressive),
+      bond: LS ? lsBondStress(fckGrade) : concreteTable.bond,
+      modularRatio: input.assumptions.concreteModularRatio || concreteTable.modularRatio
+    };
+    // WS: Veda convention of 1.5 on the bolt design moment. LS: the loads are already factored, so 1.0 (lsBoltMomentFactor, an assumption).
+    const boltDesignMoment = designMoment * (LS ? (input.assumptions.lsBoltMomentFactor ?? 1) : 1.5);
+    const plateDesignMoment = designMoment;
+    // Tensile stress area As = pi/4 (d - 0.9382 p)^2 (ISO 898 / IS 1367 definition), less corrosion allowance on diameter.
+    const minorDia = geom.boltDia - 0.9382 * threadPitch(geom.boltDia) - input.materials.foundationBoltCA;
+    const boltArea = Math.PI / 4 * minorDia * minorDia;
+    const boltGrade = LS
+      ? { tensile: lsBoltTensionStress(input.materials.foundationBoltGrade, geom.boltDia, boltArea), shear: lsBoltShearStress(input.materials.foundationBoltGrade) }
+      : BOLT_GRADES[input.materials.foundationBoltGrade];
+    const interactionLimit = LS ? 1.0 : 1.4;   // LS: IS 800:2007 cl 10.3.6 (Vsb/Vdb)^2 + (Tb/Tdb)^2 <= 1.0; WS: IS 800:1984 cl 8.9.4.5 <= 1.4
+    const d = geom.pcd / 10;
+    const n2 = concrete.modularRatio;
+    const t1 = geom.boltCount * boltArea / 100 / (Math.PI * d);
+    const t2 = (geom.basePlateOd - geom.basePlateId) / 2 / 10 - t1;
+    const solve2 = (fa, fc) => {
+      const k = 1 / (1 + fa / (n2 * fc));
+      const c = baseRingCoefficients(k);
+      const boltRelief = deadOnly * (input.assumptions.boltDeadReliefFactor ?? 0);
+      const Ft = (boltDesignMoment * 100 - boltRelief * c.z * d) / (c.j * d);
+      const fs = Ft / (t1 * (d / 2) * c.Ct);
+      const Fc = Ft + deadPlusImposed;
+      const fcInduced = Fc / ((t2 + n2 * t1) * (d / 2) * c.Cc);
+      return { fa, fc, k, ...c, Ft, fs, Fc, fcInduced };
+    };
+    const pass1 = solve2(boltGrade.tensile, 0.7 * concrete.allowableCompressive);
+    let pass2 = solve2(pass1.fs, pass1.fcInduced);
+    // The reports iterate k = 1/(1 + fs/(n fc)) until the bolt and concrete stresses stop changing (Hyderabad: k 0.1986 with fs 1029.6, fc 21.3).
+    // Two passes left k about 8 % low and fc(max) about 10 % high; iterate to convergence (damped, 60 passes max).
+    for (let it = 0; it < 60; it += 1) {
+      const nxt = solve2(pass2.fs, pass2.fcInduced);
+      const done = Math.abs(nxt.k - pass2.k) < 1e-7;
+      pass2 = nxt;
+      if (done) break;
+    }
+    const fcMax = pass2.fcInduced * ((2 * pass2.k * d + (t1 + t2)) / (2 * pass2.k * d));
+    const boltShearStress = designShear / (geom.boltCount * boltArea / 100);
+    // LS: fy / gamma_m0 (IS 800:2007 cl 8.2.1.2, elastic stress check). WS: 0.66 fy (IS 800:1984).
+    const allowableBending = STEEL_GRADES[input.materials.basePartsGrade] * (LS ? 1 / LS_GAMMA_M0 : 0.66);
+    const tBase = (geom.basePlateThickness - input.materials.basePlateCA) / 10;
+    const lTop = (geom.topPlateOd - geom.pcd) / 2 / 10;
+    const tTop = (geom.topPlateThickness - input.materials.topPlateCA) / 10;
+    const boltLoad = pass2.fs * boltArea / 100;
+    const gussetSpacing = Math.PI * (geom.pcd / 10) / geom.gussetCount;
+    /* Base plate, Brownell & Young Ch.10 Table 10.3 as used in the Dynastac-type reports: M = |My coefficient at l/b| x (2/3) fc(max) x l^2,
+       l = free length of the ring from the skirt OD to the plate OD, b = gusset spacing. The 2/3 on fc(max) is the average pressure over l.
+       Reproduces Bhuj 2608, Haridwar 2021 and Sakshi 2420 kg*cm/cm to within 0.3 %; Hyderabad prints 2484 and this gives about +7 %.
+       The report's l is the ring width less (2/3 d + 34) mm (62 mm for M42, 58 mm for M36) -- an empirical fit to those four reports, not a code clause. */
+    const lBase = Math.max(((geom.basePlateOd - geom.basePlateId) / 2 - (2 / 3 * geom.boltDia + 34)) / 10, 0.1);
+    const basePlateCoeff = plateMomentCoefficients(lBase / gussetSpacing);
+    const basePlateMomentPerCm = Math.abs(basePlateCoeff.my) * (2 / 3) * fcMax * lBase * lBase;
+    const basePlateStress = 6 * basePlateMomentPerCm / (tBase * tBase);
+    /* Bond length: the anchor plate carries a share of the bolt load and bond takes the rest (the reference reports use 40-50 %).
+       Effective bolt diameter D - 2.2 x corrosion allowance is an empirical fit: it reproduces the bond length of four reference
+       designs (Hyderabad 680, Bhuj 722, Haridwar 587, Sakshi 467 mm) to within 0.5 %, but it is a fit to two corrosion values, not a code clause. */
+    const bondShare = 1 - Math.min(Math.max(input.assumptions.anchorPlateLoadShare ?? 0.5, 0), 0.95);
+    const boltDiaEffective = geom.boltDia - 2.2 * input.materials.foundationBoltCA;
+    const effectiveBondStress = concrete.bond;
+    const embedmentBondRequired = boltLoad * bondShare * 10 / (Math.PI * (boltDiaEffective / 10) * effectiveBondStress);
+    // Concrete cone breakout, ACI 318-14 17.4.2 style (cast-in headed anchor, no edge).
+    // ⚠ LOOKUP: not an IS 6533 / IS 456 provision. phi 0.70, f'c ~ 0.8 fck and
+    // the 1.5 load factor are assumptions; group effect is the per-bolt share of
+    // the projected ring along the PCD (conservative: all bolts taken as loaded).
+    const coneFck = parseFloat(String(input.base.concreteGrade).replace(/[^0-9.]/g, "")) || 20;
+    const coneFc = 0.8 * coneFck;
+    const coneLoadFactor = LS ? 1 : (input.assumptions.coneLoadFactor ?? 1.5);   // LS: loads already factored
+    const conePhi = 0.7;
+    const coneRadius = geom.pcd / 2;
+    const conePitch = Math.PI * geom.pcd / geom.boltCount;
+    const coneCapacityKg = (hef) => {
+      const nb = (hef >= 280 && hef <= 635 ? 3.9 * Math.pow(hef, 5 / 3) : 10 * Math.pow(hef, 1.5)) * Math.sqrt(coneFc);
+      const a = 1.5 * hef;
+      const ring = Math.PI * (Math.pow(coneRadius + a, 2) - Math.pow(Math.max(0, coneRadius - a), 2));
+      const ratio = Math.min(1, ring / geom.boltCount / (9 * hef * hef));
+      return conePhi * nb * ratio / 9.80665;
+    };
+    const coneDemandKg = boltLoad * coneLoadFactor;
+    const embedmentConeRequired = (() => {
+      if (!(coneDemandKg > 0)) return 0;
+      let lo = 50, hi = 5e3;
+      if (coneCapacityKg(hi) < coneDemandKg) return hi;
+      for (let i = 0; i < 60; i += 1) {
+        const mid = (lo + hi) / 2;
+        if (coneCapacityKg(mid) >= coneDemandKg) hi = mid; else lo = mid;
+      }
+      return hi;
+    })();
+    /* Required embedment is the LARGER of the two anchorage checks, so the auto-sized bolt always clears both:
+       bond / development length, IS 456:2000 cl 26.2.1, and concrete cone breakout, ACI 318 Ch 17 (IS 456, IS 800 and
+       IS 6533 have no cone pull-out provision, so ACI 318 is the reference). Before 2.2.1 only bond was used here, so an
+       auto-sized design could pass while failing its own cone check. */
+    const embedmentGoverning = embedmentConeRequired > embedmentBondRequired ? "cone" : "bond";
+    const embedmentRequired = Math.max(embedmentBondRequired, embedmentConeRequired);
+    const embedmentProvided = input.base.overrides?.embedmentMm ?? embedmentRequired;
+    const embedmentStatus = embedmentProvided >= embedmentRequired - 1e-6 ? "PASS" : "CHECK";
+    const coneCapacityProvidedKg = coneCapacityKg(embedmentProvided);
+    const coneRatio = coneCapacityProvidedKg > 0 ? coneDemandKg / coneCapacityProvidedKg : Infinity;
+    const coneAutoSized = input.base.overrides?.embedmentMm == null;
+    const coneStatus = coneRatio > 1 + 1e-6 ? "CHECK" : coneRatio > 0.9 && !coneAutoSized ? "REVIEW" : "PASS";
+    const boltTopProjection = Math.ceil((0.8 * geom.boltDia + 6 + 5) / 5) * 5;
+    const foundationBoltTotalLength = embedmentProvided + geom.chairHeight + boltTopProjection;
+    const holeAreaCm2 = Math.PI / 4 * Math.pow(geom.boltDia / 10, 2);
+    const anchorPlateGeometricFloor = Math.ceil(Math.max(geom.nutAcrossFlats, geom.boltDia * 1.3) / 10) * 10;
+    const anchorPlateSideRaw = input.base.overrides?.anchorPlateSide ?? 3 * geom.boltDia;
+    const anchorPlateSide = Math.max(anchorPlateSideRaw, anchorPlateGeometricFloor);
+    const anchorPlateOverrideWasTooSmall = input.base.overrides?.anchorPlateSide != null && anchorPlateSideRaw < anchorPlateGeometricFloor;
+    const anchorPlateNetAreaCm2 = Math.pow(anchorPlateSide / 10, 2) - holeAreaCm2;
+    const anchorPlateShare = input.assumptions.anchorPlateLoadShare ?? 0.5;
+    const anchorPlateBearingStress = boltLoad * anchorPlateShare / anchorPlateNetAreaCm2;
+    const anchorPlateBearingAllowable = concrete.allowableCompressive;
+    const anchorPlateBearingStatus = verdict(anchorPlateBearingStress, anchorPlateBearingAllowable);
+    const anchorPlateOverhangCm = (anchorPlateSide - geom.nutAcrossFlats) / 2 / 10;
+    const requiredThicknessCm = anchorPlateOverhangCm > 0 ? Math.sqrt(3 * anchorPlateBearingStress * anchorPlateOverhangCm * anchorPlateOverhangCm / allowableBending) : 0;
+    const cantileverLowerBoundMm = Math.max(10, Math.ceil((requiredThicknessCm * 10 + input.materials.basePlateCA) / 5) * 5);
+    const empiricalEstimateMm = 29 / 2184 * geom.boltDia * geom.boltDia - 407 / 1092 * geom.boltDia + 315 / 13;
+    const anchorPlateThicknessIsAutoSized = input.base.overrides?.anchorPlateThickness == null;
+    const anchorPlateThickness = input.base.overrides?.anchorPlateThickness ?? Math.max(cantileverLowerBoundMm, Math.round(empiricalEstimateMm));
+    const anchorPlateCorrodedTCm = (anchorPlateThickness - input.materials.basePlateCA) / 10;
+    const anchorPlateBendingStress = anchorPlateOverhangCm > 0 && anchorPlateCorrodedTCm > 0 ? 6 * (anchorPlateBearingStress * anchorPlateOverhangCm * anchorPlateOverhangCm / 2) / (anchorPlateCorrodedTCm * anchorPlateCorrodedTCm) : 0;
+    const anchorPlateBendingStatus = verdict(anchorPlateBendingStress, allowableBending);
+    const tGusset = (geom.gussetThickness - input.materials.gussetCA) / 10;
+    // Brownell & Young Ch. 10, Eq. 10.43-10.45: the gusset stress is the bolt load over the area of two gussets, P / (2 l t), i.e. half the bolt load on each gusset.
+    const gussetLoadFactor = input.assumptions.gussetLoadFactor ?? 0.5;
+    const gussetLoadKg = boltLoad * gussetLoadFactor;
+    const gussetBearingWidthMm = Math.min(geom.gussetAvgWidth, (geom.basePlateOd - (zones[zones.length - 1].bottomId + 2 * zones[zones.length - 1].thickness)) / 2);
+    const gussetStress = gussetLoadKg / (tGusset * (gussetBearingWidthMm / 10));
+    const ry = tGusset / Math.sqrt(12);
+    // IS 800:1984 cl 5.2 / Table 5.2: effective length = K x L. Default 1.0 = held in position at both ends, not restrained against rotation (case c). Allowed 0.65 (a) / 0.80 (b) / 1.0 (c).
+    const gussetK = input.assumptions.gussetEffLengthFactor ?? 1.0;
+    const lambda = gussetK * geom.gussetHeight / 10 / ry;
+    // IS 800:1984 cl. 5.1 / Table 5.1: sigma_ac = 0.6 fcc fy / (fcc^n + fy^n)^(1/n), n = 1.4, fcc = pi^2 E / lambda^2, E = 2.04e6 kg/cm2.
+    // Reproduces the Hyderabad report's 375.1 kg/cm2 at lambda = 170.5 to within 0.5 %. (The earlier Euler / 2.5 gave 272.)
+    const gussetFy = STEEL_GRADES[input.materials.basePartsGrade];
+    const gussetFcc = Math.PI * Math.PI * 2.04e6 / (lambda * lambda);
+    // LS: IS 800:2007 cl 7.1.2.1, fcd = (fy/gm0) / (phi + sqrt(phi^2 - lambda_e^2)), phi = 0.5 [1 + alpha (lambda_e - 0.2) + lambda_e^2],
+    // lambda_e = sqrt(fy / fcc), buckling curve c (alpha 0.49) assumed for a solid plate (Table 7 does not list one).
+    const lsGussetFcd = (() => {
+      const le = Math.sqrt(gussetFy / gussetFcc);
+      const phi = 0.5 * (1 + 0.49 * (le - 0.2) + le * le);
+      return Math.min(gussetFy / LS_GAMMA_M0, gussetFy / LS_GAMMA_M0 / (phi + Math.sqrt(Math.max(phi * phi - le * le, 0))));
+    })();
+    const gussetAllowable = LS ? lsGussetFcd : Math.min(allowableBending, 0.6 * gussetFcc * gussetFy / Math.pow(Math.pow(gussetFcc, 1.4) + Math.pow(gussetFy, 1.4), 1 / 1.4));
+    const lastZone = zones[zones.length - 1];
+    const skirtOd = lastZone.bottomId + 2 * lastZone.thickness;
+    const skirtSound = lastZone.thickness - input.materials.corrosionInternal - input.materials.corrosionExternal;
+    const boltOffset = (geom.pcd - skirtOd) / 2;
+    /* Top (compression) plate, Brownell & Young Ch. 10 (Table 10.6 gamma1), as in the Hyderabad report:
+       My = P/(4 pi) [ (1 + mu) ln(2 l / (pi c)) + (1 - gamma1) ],  mu = 0.3, c = 0.865 x bolt dia (half across-corners of the nut),
+       l = skirt OD to top-plate OD, b = gusset spacing, gamma1 read at max(l/b, b/l), P = the same bolt share the gussets carry.
+       Reproduces the report's 1228.8 kg*cm/cm and 1279.9 kg/cm2 for Hyderabad (P 5647, l 251.3, b 365.2, c 36.4, gamma1 0.188). */
+    const topPlateL = boltOffset + lTop * 10;
+    const topPlateC = 0.865 * geom.boltDia;
+    const topPlateGamma1 = gamma1(Math.max(topPlateL / (gussetSpacing * 10), (gussetSpacing * 10) / topPlateL));
+    const topPlateLoadKg = boltLoad * (input.assumptions.topPlateLoadFactor ?? 1);   // B&Y Eq. 10.38-10.40: P is the maximum bolt load (Example 10.2 uses the whole bolt load)
+    const topPlateMomentPerCm = topPlateLoadKg / (4 * Math.PI) * (1.3 * Math.log(2 * topPlateL / (Math.PI * topPlateC)) + 1 - topPlateGamma1);
+    const topPlateStress = 6 * topPlateMomentPerCm / (tTop * tTop);
+    const gussetArc = 2 * (Math.PI * geom.pcd / geom.gussetCount);
+    const skirtRequiredAtChair = (() => {
+      const Plb = boltLoad * LB_PER_KG;
+      const aIn = boltOffset / MM_PER_IN;
+      const mIn = gussetArc / MM_PER_IN;
+      const hIn = geom.chairHeight / MM_PER_IN;
+      const fPsi = allowableBending * PSI_PER_KGCM2;
+      if (aIn <= 0 || mIn <= 0 || hIn <= 0 || fPsi <= 0) return 0;
+      return 1.76 * Math.sqrt(Plb * aIn / (mIn * hIn * fPsi)) * MM_PER_IN;
+    })();
+    const skirtUtilisation = skirtSound > 0 ? skirtRequiredAtChair / skirtSound : Infinity;
+    const gussetRequiredThickness = (() => {
+      const Plb = boltLoad * LB_PER_KG;
+      const lIn = geom.gussetAvgWidth / MM_PER_IN;
+      const hIn = geom.gussetHeight / MM_PER_IN;
+      if (lIn <= 0 || Plb <= 0) return 0;
+      const t = Plb / (72e3 * lIn) * (1 + Math.sqrt(1 + 961 * hIn * hIn / Plb));
+      return t * MM_PER_IN + input.materials.gussetCA;
+    })();
+    const slopingAngle = Math.atan2(geom.gussetHeight, geom.gussetAvgWidth) * 180 / Math.PI;
+    const gussetReachesEdge = geom.gussetAvgWidth >= (geom.basePlateOd - skirtOd) / 2 - 1e-6;
+    const verdictOf = (ratio) => ratio > 1 ? "CHECK" : ratio > 0.9 ? "REVIEW" : "PASS";
+    const rho2 = input.materials.steelDensity * 1e3;
+    const ring = (od, id, t) => Math.PI / 4 * (Math.pow(od / 1e3, 2) - Math.pow(id / 1e3, 2)) * (t / 1e3) * rho2;
+    const basePlateW = ring(geom.basePlateOd, geom.basePlateId, geom.basePlateThickness);
+    const topPlateW = ring(geom.topPlateOd, geom.topPlateId, geom.topPlateThickness);
+    const gussetW = geom.gussetCount * (geom.gussetAvgWidth / 1e3) * (geom.gussetHeight / 1e3) * (geom.gussetThickness / 1e3) * rho2;
+    const boltW = geom.boltCount * (Math.PI / 4) * Math.pow(geom.boltDia / 1e3, 2) * (foundationBoltTotalLength / 1e3) * rho2;
+    const anchorPlateW = geom.boltCount * (Math.pow(anchorPlateSide / 1e3, 2) - Math.PI / 4 * Math.pow(geom.boltDia / 1e3, 2)) * (anchorPlateThickness / 1e3) * rho2;
+    const computedWeight = basePlateW + topPlateW + gussetW + boltW + anchorPlateW;
+    return {
+      geometry: geom,
+      computedWeight,
+      embedmentRequired,
+      embedmentBondRequired,
+      embedmentConeRequired,
+      embedmentGoverning,
+      embedmentProvided,
+      embedmentStatus,
+      coneDemandKg,
+      coneCapacityKg: coneCapacityProvidedKg,
+      coneRatio,
+      coneStatus,
+      coneLoadFactor,
+      anchorPlateSide,
+      anchorPlateThickness,
+      anchorPlateThicknessIsAutoSized,
+      anchorPlateOverrideWasTooSmall,
+      anchorPlateBearingStress,
+      anchorPlateBearingAllowable,
+      anchorPlateBearingStatus,
+      anchorPlateBendingStress,
+      anchorPlateBendingStatus,
+      boltTopProjection,
+      foundationBoltTotalLength,
+      skirtRequiredAtChair,
+      skirtFitted: lastZone.thickness,
+      skirtUtilisation,
+      skirtAtChairStatus: verdictOf(skirtUtilisation),
+      gussetRequiredThickness,
+      slopingAngle,
+      minClearGap: minClearGapMm(input),
+      slopingAngleStatus: slopingAngle >= 60 ? "PASS" : slopingAngle >= 58 ? "REVIEW" : "CHECK",
+      gussetReachesEdge,
+      gussetArc,
+      boltOffset,
+      pass1,
+      pass2,
+      modularRatio: n2,
+      boltCircleDia: d,
+      basePlateOverhang: lBase,
+      basePlateCorrodedT: tBase,
+      basePlateMoment: basePlateMomentPerCm,
+      topPlateOverhang: lTop,
+      topPlateCorrodedT: tTop,
+      topPlateMoment: topPlateMomentPerCm,
+      topPlateL,
+      topPlateGamma1,
+      gussetLoadKg,
+      topPlateLoadKg,
+      boltLoad,
+      gussetSpacing,
+      gussetCorrodedT: tGusset,
+      gussetRadiusGyration: ry,
+      gussetSlenderness: lambda,
+      deadPlusImposed,
+      designShear,
+      designMoment,
+      boltDesignMoment,
+      plateDesignMoment,
+      boltArea,
+      allowableBoltTensile: boltGrade.tensile,
+      allowableBoltShear: boltGrade.shear,
+      t1,
+      t2,
+      k: pass2.k,
+      Cc: pass2.Cc,
+      Ct: pass2.Ct,
+      z: pass2.z,
+      j: pass2.j,
+      boltTensileStress: pass2.fs,
+      concreteStressPcd: pass2.fcInduced,
+      concreteStressOuter: fcMax,
+      allowableConcrete: concrete.allowableCompressive,
+      boltShearStress,
+      // IS 800:1984 cl 8.9.4.5: (tau/tau_all)^2 + (sigma/sigma_all)^2 <= 1.4, each ratio also <= 1.
+      boltInteraction: Math.pow(pass2.fs / boltGrade.tensile, 2) + Math.pow(boltShearStress / boltGrade.shear, 2),
+      designMethod: LS ? "LS" : "WS",
+      interactionLimit,
+      basePlateStress,
+      topPlateStress,
+      gussetStress,
+      gussetAllowable,
+      allowableBending,
+      checks: {
+        bolt: verdict(pass2.fs, boltGrade.tensile),
+        concrete: verdict(fcMax, concrete.allowableCompressive),
+        shear: verdict(boltShearStress, boltGrade.shear),
+        interaction: verdict(Math.pow(pass2.fs / boltGrade.tensile, 2) + Math.pow(boltShearStress / boltGrade.shear, 2), interactionLimit),
+        basePlate: verdict(basePlateStress, allowableBending),
+        topPlate: verdict(topPlateStress, allowableBending),
+        gusset: verdict(gussetStress, gussetAllowable),
+        embedment: embedmentStatus,
+        cone: coneStatus,
+        anchorPlate: anchorPlateBearingStatus === "CHECK" || anchorPlateBendingStatus === "CHECK" ? "CHECK" : anchorPlateBearingStatus === "REVIEW" || anchorPlateBendingStatus === "REVIEW" ? "REVIEW" : "PASS"
+      }
+    };
+  }
+
+  // src/engine/flange.ts
+  var r02 = (v) => Math.round(v);
+  var r1 = (v) => Math.round(v * 10) / 10;
+  function flangeRingMassKg(fl, steelDensity) {
+    const area = Math.PI / 4 * ((fl.outerDia / 1e3) ** 2 - (fl.innerDia / 1e3) ** 2);
+    return 2 * area * (fl.thickness / 1e3) * steelDensity * 1e3;
+  }
+  function flangeDesign(input, zones, loads, fields) {
+    const LS = isLimitState(input);
+    const combos = LS ? lsCombinations : activeCombinations(input.combinations).filter((c) => c.foundation);
+    const H = input.geometry.totalHeight;
+    const defaultBoltSize = input.flanges.boltSize;
+    const overrides = input.flanges.overrides ?? [];
+    const fy = STEEL_GRADES[input.materials.flangeGrade];
+    const allowableStress = LS ? fy / LS_GAMMA_M0 : fy * input.assumptions.flangeAllowableFactor;
+    const boltAllowableWS = BOLT_GRADES[input.materials.flangeBoltGrade].tensile;
+    const widthGoverned = input.assumptions.plateMomentConvention === "width-governed";
+    const rows = [];
+    let cum = 0;
+    for (let i = 0; i < zones.length - 1; i += 1) {
+      const upper = zones[i];
+      const lower = zones[i + 1];
+      cum += upper.length;
+      const el = H - cum;
+      const n2 = Math.round(H - el);
+      const ov = overrides[i] ?? {};
+      const pick = (v, auto) => v !== void 0 && Number.isFinite(v) ? v : auto;
+      const boltSize = pick(ov.boltSize, defaultBoltSize);
+      const innerDia = pick(ov.innerDia, r1(Math.max(upper.bottomId + 2 * upper.thickness, lower.topId + 2 * lower.thickness) + 2));
+      const pcd = pick(ov.pcd, r02(innerDia + 3.34 * boltSize));
+      const outerDia = pick(ov.outerDia, r02(pcd + 3.34 * boltSize));
+      const thickness = pick(ov.thickness, r02(Math.max(upper.thickness, lower.thickness) * 1.5 + input.materials.flangeCA));
+      const boltCount = pick(ov.boltCount, Math.round(Math.PI * pcd / (6 * boltSize) / 4) * 4);
+      let designMoment = 0;
+      for (const c of combos) designMoment = Math.max(designMoment, comboMoment(c, fields, n2 - 1));
+      const wDeadMax = Math.max(...combos.map((c) => comboAxial(c, fields, n2 - 1)), 0);
+      // Minimum (resisting) dead weight above the joint: corroded shell steel only. The report subtracts its "Corro wt on the sect." (Hyderabad joint 5: 3809.9 kg,
+      // against 9709 kg uncorroded), i.e. no ladders, platforms or flange rings, which may be absent or removed. Using the full weight under-stated bolt tension by ~10 %.
+      const wDeadMin = loads.slice(0, n2).reduce((s, l2) => s + (l2.shellCorroded || 0), 0) * (LS ? 0.9 : 1);   // LS: 0.9 DL stabilising
+      const b = (outerDia - innerDia) / 2;
+      const l = Math.PI * pcd / boltCount;
+      const liftPerBolt = 4 * designMoment * 100 / (boltCount * (pcd / 10));
+      const boltTension = liftPerBolt - wDeadMin / boltCount;
+      const g1 = gamma1(Math.max(l / b, b / l));
+      const myTension = 0.25 * boltTension / Math.PI * (1.3 * Math.log(2 * b / (Math.PI * 0.865 * boltSize)) + 1 - g1);
+      const tableRatio = widthGoverned ? b / l : l / b;
+      const coeffs = plateMomentCoefficients(tableRatio);
+      const compressionPerBolt = liftPerBolt + wDeadMax / boltCount;
+      const q = compressionPerBolt / (b * l);
+      const mx = coeffs.mx * q * l * l;
+      const myComp = Math.abs(coeffs.my) * q * (widthGoverned ? b * b : l * l);
+      const mComp = Math.max(mx, myComp);
+      const minorDia = boltSize - 0.9382 * threadPitch(boltSize) - input.materials.flangeBoltCA;
+      const boltArea = Math.max(Math.PI / 4 * minorDia * minorDia, 1e-6);
+      const boltAllowable = LS ? lsBoltTensionStress(input.materials.flangeBoltGrade, boltSize, boltArea) : boltAllowableWS;
+      const boltStress = boltTension > 0 ? boltTension / (boltArea / 100) : 0;
+      const boltRatio = boltStress / boltAllowable;
+      const boltStatus = boltRatio > 1 ? "CHECK" : boltRatio > 0.9 ? "REVIEW" : "PASS";
+      const tCm = (thickness - input.materials.flangeCA) / 10;
+      const maxMoment = Math.max(myTension, mx, myComp);
+      const governingMoment = maxMoment === myTension ? "My tension" : maxMoment === mx ? "Mx compression" : "My compression";
+      const inducedStress = 6 * maxMoment / (tCm * tCm);
+      const ratio = inducedStress / allowableStress;
+      const plateStatus = ratio > 1 ? "CHECK" : ratio > 0.9 ? "REVIEW" : "PASS";
+      const status = plateStatus === "CHECK" || boltStatus === "CHECK" ? "CHECK" : plateStatus === "REVIEW" || boltStatus === "REVIEW" ? "REVIEW" : "PASS";
+      rows.push({
+        index: i + 1,
+        el,
+        zoneIndex: n2,
+        wDeadMax,
+        wDeadMin,
+        radialWidth: b,
+        boltPitch: l,
+        boltArea,
+        boltStress,
+        allowableBoltStress: boltAllowable,
+        boltRatio,
+        boltStatus,
+        governingMoment,
+        outerDia,
+        innerDia,
+        pcd,
+        thickness,
+        boltSize,
+        boltCount,
+        designMoment,
+        boltTension,
+        myTension,
+        mComp,
+        inducedStress,
+        allowableStress,
+        ratio,
+        status
+      });
+    }
+    return rows;
+  }
+
+  // src/engine/defaults.ts
+  var defaultAssumptions = {
+    ktMode: "from-table",
+    // Table 4 at the design temperature
+    ktAnnexC: 0.804,
+    // only used when ktMode is 'manual'
+    importanceFactorI: 1.5,
+    // IS 1893 (Part 4):2015 Table 9, steel stack
+    responseReductionR: 2,
+    // IS 1893 (Part 4):2015 Table 10, steel chimney
+    bs4076K: 3,
+    // flanged base
+    allowableC: 1.3,
+    deflectionLimitRatio: 200,
+    heightFactorHs: 1,
+    factorAThreshold: 21,
+    assumedBasePartsKg: 1200,
+    flangeAllowableFactor: 0.66,
+    plateMomentConvention: "width-governed",
+    sectionPropertyBasis: "exact-annulus",
+    plateWidthLimit: 2500,
+    // common IS 2062 stock width
+    plateLengthLimit: 12e3,
+    ductLoadKg: 0,
+    ductLoadElevation: 0,
+    elasticModulus: 1860000,
+    femSolver: 1,
+    boltDeadReliefFactor: 0,
+    concreteAllowableKgCm2: 0,
+    concreteModularRatio: 0,
+    anchorPlateLoadShare: 0.5,
+    gussetLoadFactor: 0.5,
+    topPlateLoadFactor: 1,
+    gussetEffLengthFactor: 1.0,
+    pDeltaMode: 0,
+    lugDynamicFactor: 1.5,
+    lugSlingAngleDeg: 60,
+    lugCount: 2,
+    lugMinThicknessMm: 10,
+    lugWeldAllowableMpa: 110,
+    // IS 456:2000 cl 20.1 / 20.2: restoring >= 1.4 x overturning with only 0.9 x dead load counted, i.e. dead-load FOS >= 1.4 / 0.9.
+    overturningFosRequired: 1.4 / 0.9,
+    slidingFosRequired: 1.4 / 0.9,
+    slidingFriction: 0.4,
+    seismicMethod: 1,
+    coneLoadFactor: 1.5,
+    lsBoltMomentFactor: 1,
+    shapeFactors: {
+      shellPlain: 0.7,
+      shellStraked: 1.2,
+      strakedDiameterFactor: 1.2,
+      ladder: 1.2,
+      ladderAreaPerM: 0.3,
+      staircase: 1.25,
+      staircaseAreaPerM: 1.2,
+      platform: 1.2,
+      platformArea: 1.1,
+      deflectionUniform: 0
+    }
+  };
+  var SHAPE_FACTOR_PRESETS = {
+    "Workbook (attachments 1.2)": {
+      shellPlain: 0.7,
+      shellStraked: 1.2,
+      ladder: 1.2,
+      staircase: 1.25,
+      platform: 1.2
+    },
+    "Dynastac (uniform 0.70)": {
+      shellPlain: 0.7,
+      shellStraked: 1.2,
+      ladder: 0.7,
+      staircase: 0.7,
+      platform: 0.7
+    }
+  };
+  // src/engine/tower.ts
+  // Structurally supported stack: square lattice tower + stack in one 3D frame model.
+  // Analysis: linear elastic, first order, direct stiffness (6 DOF per node). Validated against the
+  // Ankleshwar 36 m / 700 STAAD model (reactions within 0.1-0.7 %, frequencies within 0.7 %).
+  // Member checks: IS 800:2007 Section 11 (working stress) and Sections 7-9 (limit state).
+  // Tower wind: IS 875 (Part 3):2015 cl 7.4.3.5, Table 34 (square towers of circular members).
+
+  // IS 1239 (Part 1):2004 Tables 3, 4, 5 -- thickness (mm) by nominal bore; nominal OD (mm).
+  var IS1239_OD = { 15: 21.3, 20: 26.9, 25: 33.7, 32: 42.4, 40: 48.3, 50: 60.3, 65: 76.1, 80: 88.9, 100: 114.3, 125: 139.7, 150: 165.1 };
+  var IS1239_T = {
+    L: { 15: 2, 20: 2.3, 25: 2.6, 32: 2.6, 40: 2.9, 50: 2.9, 65: 3.2, 80: 3.2, 100: 3.6 },
+    M: { 15: 2.6, 20: 2.6, 25: 3.2, 32: 3.2, 40: 3.2, 50: 3.6, 65: 3.6, 80: 4, 100: 4.5, 125: 4.8, 150: 4.8 },
+    H: { 15: 3.2, 20: 3.2, 25: 4, 32: 4, 40: 4, 50: 4.5, 65: 4.5, 80: 4.8, 100: 5.4, 125: 5.4, 150: 5.4 }
+  };
+  // Channel used for the stack-to-tower struts. SP 6(1) properties -- to be confirmed against the purchase standard.
+  var TOWER_CHANNELS = { ISMC150: { A: 20.88, Izz: 779.4, Iyy: 102.3, J: 4.6, h: 150, mass: 16.4 } };
+  function towerSectionList() {
+    const out = [];
+    for (const cls of ["L", "M", "H"]) for (const nb of Object.keys(IS1239_T[cls])) out.push({ key: nb + cls, label: `${nb} NB ${{ L: "light", M: "medium", H: "heavy" }[cls]} (${IS1239_OD[nb]} x ${IS1239_T[cls][nb]})` });
+    for (const k of Object.keys(TOWER_CHANNELS)) out.push({ key: k, label: k + " (SP 6 properties, confirm)" });
+    return out;
+  }
+  function towerSection(key) {
+    if (TOWER_CHANNELS[key]) {
+      const c = TOWER_CHANNELS[key];
+      return { key, type: "channel", A: c.A, Iz: c.Izz, Iy: c.Iyy, J: c.J, Ze: c.Izz / (c.h / 20), r: Math.sqrt(c.Iyy / c.A), rz: Math.sqrt(c.Izz / c.A), massPerM: c.A * 0.785, D: c.h, t: 0 };
+    }
+    const m = /^(\d+)([LMH])$/.exec(key || "");
+    if (!m || !IS1239_T[m[2]][m[1]]) throw new Error("Unknown tower section " + key);
+    const D = IS1239_OD[m[1]] / 10, t = IS1239_T[m[2]][m[1]] / 10, d = D - 2 * t;   // cm
+    const A = Math.PI * (D * D - d * d) / 4, I = Math.PI * (D ** 4 - d ** 4) / 64;
+    return { key, type: "pipe", D: D * 10, t: t * 10, A, Iz: I, Iy: I, J: 2 * I, Ze: I / (D / 2), Zp: (D ** 3 - d ** 3) / 6, r: Math.sqrt(I / A), Av: 2 * A / Math.PI, massPerM: A * 0.785 };
+  }
+  var defaultTower = {
+    baseWidth: 3.95,               // m, c/c of legs, square tower
+    levels: [2, 5, 8, 11, 14, 17, 19.5, 22.5, 25.5, 27.75, 30.25, 32.375, 34.5],   // m above stack base; last = top platform
+    bracing: "invertedV",          // "invertedV" | "X"
+    legSections: [{ toEl: 17, section: "100M" }, { toEl: 999, section: "65H" }],
+    horizontalSection: "50H",
+    bracingSection: "50H",
+    topPerimeterSection: "65H",
+    topGridSection: "50H",
+    tieFrameSection: "50H",
+    strutSection: "ISMC150",
+    tieLevels: [19.5, 25.5, 30.25, 34.5],
+    tieHalfSize: 0.475,            // m, half side of the square tie frame round the stack
+    gratingSpacing: 0.8,           // m, max spacing of top grid beams
+    legSupport: "fixed",           // "fixed" | "pinned"
+    stackBase: "fixed",
+    selfWeightFactor: 1.1,         // connections, gussets
+    gratingDead: 45,               // kg/m2
+    gratingLive: 250,              // kg/m2
+    railingWeight: 26.1,           // kg/m on the top perimeter
+    railingArea: 0.39,             // m2 per m
+    railingCf: 0.8,
+    towerKd: 1,                    // IS 875-3:2015 cl 7.2.1 allows 0.90 for lattice towers
+    fy: 2540,                      // kg/cm2 -- IS 1239 gives no yield strength: confirm from purchase spec
+    E: 2.0394e6,                   // kg/cm2 (2.0E5 N/mm2, IS 800 cl 2.2.4.1)
+    bucklingClass: "b",            // Table 10: cold-formed hollow sections
+    kFactor: 1,                    // effective length factor on member length (cl 7.2.4 allows 0.7-1.0 in braced frames)
+    effLengths: {},                // optional fixed effective lengths (m) by group: leg, horizontal, bracing, topPerimeter, topGrid, tieFrame, strut
+    windIncrease: 1,               // IS 800 cl 11.1.4 (not applied to DL + WL)
+    duct: { el: 0, Fx: 0, Fy: 0, Fz: 0 },
+    legBolts: { count: 4, dia: 27, grade: "4.6", pcd: 0.31 },
+    responseReductionR: 4,         // IS 1893 (Part 1):2016 Table 9 / IS 800:2007 Table 23: ordinary concentrically braced frame
+    seismicLiveFraction: 0.25,     // IS 1893 (Part 1) Table 10, imposed load up to 3 kN/m2
+    seismicModes: 12,
+    uniformDiameter: true,         // stack is a uniform cylinder, no flare (set false only for an existing flared stack)
+    ladderOnTower: true,           // cat ladder outside the tower (face on +x), ground to top platform
+    ladderFace: 1
+  };
+
+  // ---- frame solver (validated: fem unit tests + Ankleshwar STAAD model) ----
+  function twAxes(pi, pj) {
+    const d = [pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]], L = Math.hypot(d[0], d[1], d[2]);
+    const x = [d[0] / L, d[1] / L, d[2] / L];
+    let z;
+    if (Math.abs(x[0]) < 1e-9 && Math.abs(x[2]) < 1e-9) z = [0, 0, 1];
+    else { const c = [x[1] * 0 - x[2] * 1, x[2] * 0 - x[0] * 0, x[0] * 1 - x[1] * 0]; const l = Math.hypot(c[0], c[1], c[2]); z = [c[0] / l, c[1] / l, c[2] / l]; }
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    return { L, R: [x, y, z] };
+  }
+  function twKLocal(m, L) {
+    const k = Array.from({ length: 12 }, () => new Float64Array(12));
+    const set = (i, j, v) => { k[i][j] += v; if (i !== j) k[j][i] += v; };
+    const EA = m.E * m.A / L; set(0, 0, EA); set(6, 6, EA); set(0, 6, -EA);
+    if (m.truss) return k;
+    const GJ = m.G * m.J / L; set(3, 3, GJ); set(9, 9, GJ); set(3, 9, -GJ);
+    const EIz = m.E * m.Iz, EIy = m.E * m.Iy, L2 = L * L, L3 = L2 * L;
+    set(1, 1, 12 * EIz / L3); set(7, 7, 12 * EIz / L3); set(1, 7, -12 * EIz / L3);
+    set(1, 5, 6 * EIz / L2); set(1, 11, 6 * EIz / L2); set(5, 7, -6 * EIz / L2); set(7, 11, -6 * EIz / L2);
+    set(5, 5, 4 * EIz / L); set(11, 11, 4 * EIz / L); set(5, 11, 2 * EIz / L);
+    set(2, 2, 12 * EIy / L3); set(8, 8, 12 * EIy / L3); set(2, 8, -12 * EIy / L3);
+    set(2, 4, -6 * EIy / L2); set(2, 10, -6 * EIy / L2); set(4, 8, 6 * EIy / L2); set(8, 10, 6 * EIy / L2);
+    set(4, 4, 4 * EIy / L); set(10, 10, 4 * EIy / L); set(4, 10, 2 * EIy / L);
+    return k;
+  }
+  function twEqUniform(wl, L, truss) {
+    const p = new Float64Array(12);
+    p[0] = p[6] = wl[0] * L / 2; p[1] = p[7] = wl[1] * L / 2; p[2] = p[8] = wl[2] * L / 2;
+    if (!truss) { p[5] = wl[1] * L * L / 12; p[11] = -wl[1] * L * L / 12; p[4] = -wl[2] * L * L / 12; p[10] = wl[2] * L * L / 12; }
+    return p;
+  }
+  function twEqPoint(Pl, a, L, truss) {
+    const b = L - a, p = new Float64Array(12);
+    p[0] = Pl[0] * b / L; p[6] = Pl[0] * a / L;
+    if (truss) { p[1] = Pl[1] * b / L; p[7] = Pl[1] * a / L; p[2] = Pl[2] * b / L; p[8] = Pl[2] * a / L; return p; }
+    const L2 = L * L, L3 = L2 * L;
+    p[1] = Pl[1] * b * b * (3 * a + b) / L3; p[7] = Pl[1] * a * a * (a + 3 * b) / L3; p[5] = Pl[1] * a * b * b / L2; p[11] = -Pl[1] * a * a * b / L2;
+    p[2] = Pl[2] * b * b * (3 * a + b) / L3; p[8] = Pl[2] * a * a * (a + 3 * b) / L3; p[4] = -Pl[2] * a * b * b / L2; p[10] = Pl[2] * a * a * b / L2;
+    return p;
+  }
+  function twCondense(k, rel) {
+    const r = [], c = [];
+    for (let i = 0; i < 12; i++) (rel && rel[i] ? r : c).push(i);
+    if (!r.length) return { k, cp: (p) => p };
+    const nr = r.length, A = r.map((i) => r.map((j) => k[i][j])), I = r.map((_, i) => r.map((_, j) => i === j ? 1 : 0));
+    for (let i = 0; i < nr; i++) {
+      let piv = A[i][i]; if (Math.abs(piv) < 1e-20) piv = 1e-20;
+      for (let j = 0; j < nr; j++) { A[i][j] /= piv; I[i][j] /= piv; }
+      for (let q = 0; q < nr; q++) if (q !== i) { const f3 = A[q][i]; if (f3) for (let j = 0; j < nr; j++) { A[q][j] -= f3 * A[i][j]; I[q][j] -= f3 * I[i][j]; } }
+    }
+    const kc = Array.from({ length: 12 }, () => new Float64Array(12));
+    for (const a of c) for (const b of c) { let s = k[a][b]; for (let x = 0; x < nr; x++) { const kax = k[a][r[x]]; if (!kax) continue; for (let y = 0; y < nr; y++) s -= kax * I[x][y] * k[r[y]][b]; } kc[a][b] = s; }
+    const cp = (p) => { const q = new Float64Array(12); for (const a of c) { let s = p[a]; for (let x = 0; x < nr; x++) { const kax = k[a][r[x]]; if (!kax) continue; for (let y = 0; y < nr; y++) s -= kax * I[x][y] * p[r[y]]; } q[a] = s; } return q; };
+    return { k: kc, cp };
+  }
+  function twToGlobal(R, v) { const g = new Float64Array(12); for (let b = 0; b < 4; b++) for (let i = 0; i < 3; i++) { let s = 0; for (let j = 0; j < 3; j++) s += R[j][i] * v[b * 3 + j]; g[b * 3 + i] = s; } return g; }
+  function twToLocal(R, v) { const l = new Float64Array(12); for (let b = 0; b < 4; b++) for (let i = 0; i < 3; i++) { let s = 0; for (let j = 0; j < 3; j++) s += R[i][j] * v[b * 3 + j]; l[b * 3 + i] = s; } return l; }
+  function twKGlobal(R, kl) {
+    const kg = Array.from({ length: 12 }, () => new Float64Array(12));
+    for (let bi = 0; bi < 4; bi++) for (let bj = 0; bj < 4; bj++) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      let s = 0; for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) s += R[p][i] * kl[bi * 3 + p][bj * 3 + q] * R[q][j];
+      kg[bi * 3 + i][bj * 3 + j] = s;
+    }
+    return kg;
+  }
+  /** model: {nodes: Map id->[x,y,z] (m), members: [{id,i,j,E,G,A,Iy,Iz,J (kg, m),truss,rel}], supports: Map id->[6 flags]}
+   *  Loads: {id, nodal:[{node,F:[6]}], member:[{member,type:'UNI'|'CON',vec:[gx,gy,gz],w|P,a}]} */
+  function frameAnalyse(model) {
+    // node order by elevation then plan: keeps the profile of the stiffness matrix narrow
+    const ids = [...model.nodes.keys()].sort((a, b) => { const p = model.nodes.get(a), q = model.nodes.get(b); return p[1] - q[1] || p[0] - q[0] || p[2] - q[2]; });
+    const idx = new Map(ids.map((id, i) => [id, i])); const n = ids.length * 6;
+    const restrained = new Uint8Array(n);
+    for (const [id, f3] of model.supports) for (let d = 0; d < 6; d++) if (f3[d]) restrained[idx.get(id) * 6 + d] = 1;
+    const mem = new Map(); const K = new Float64Array(n * n);
+    for (const m of model.members) {
+      const { L, R } = twAxes(model.nodes.get(m.i), model.nodes.get(m.j));
+      const { k: kl, cp } = twCondense(twKLocal(m, L), m.rel);
+      const kg = twKGlobal(R, kl);
+      const a = idx.get(m.i) * 6, b = idx.get(m.j) * 6; const dof = [];
+      for (let d = 0; d < 6; d++) dof.push(a + d); for (let d = 0; d < 6; d++) dof.push(b + d);
+      for (let p = 0; p < 12; p++) for (let q = 0; q < 12; q++) K[dof[p] * n + dof[q]] += kg[p][q];
+      mem.set(m.id, { m, L, R, kl, cp, dof });
+    }
+    const free = [], weak = [];
+    for (let i = 0; i < n; i++) if (!restrained[i]) { if (Math.abs(K[i * n + i]) < 1e-9) { K[i * n + i] = 1; weak.push(i); } free.push(i); }
+    const nf = free.length; const Kf = new Float64Array(nf * nf);
+    for (let a = 0; a < nf; a++) { const ra = free[a] * n; for (let b = 0; b < nf; b++) Kf[a * nf + b] = K[ra + free[b]]; }
+    // profile (envelope) Cholesky: first non-zero column of every row
+    const first = new Int32Array(nf);
+    for (let i = 0; i < nf; i++) { let j = 0; while (j < i && Kf[i * nf + j] === 0) j++; first[i] = j; }
+    for (let i = 0; i < nf; i++) {
+      for (let j = first[i]; j <= i; j++) {
+        let s = Kf[i * nf + j]; const k0 = Math.max(first[i], first[j]);
+        for (let k = k0; k < j; k++) s -= Kf[i * nf + k] * Kf[j * nf + k];
+        if (j === i) { if (s <= 0) throw new Error("Tower model is unstable (not positive definite) at node " + ids[Math.floor(free[i] / 6)] + " dof " + (free[i] % 6)); Kf[i * nf + i] = Math.sqrt(s); }
+        else Kf[i * nf + j] = s / Kf[j * nf + j];
+      }
+    }
+    const cholSolve = (bv) => {
+      const y = new Float64Array(nf);
+      for (let i = 0; i < nf; i++) { let s = bv[i]; for (let k = first[i]; k < i; k++) s -= Kf[i * nf + k] * y[k]; y[i] = s / Kf[i * nf + i]; }
+      for (let i = nf - 1; i >= 0; i--) { y[i] /= Kf[i * nf + i]; const yi = y[i]; for (let k = first[i]; k < i; k++) y[k] -= Kf[i * nf + k] * yi; }
+      return y;
+    };
+    const results = new Map();
+    const run = (lc) => {
+      const F = new Float64Array(n); const peq = new Map(); const mloads = new Map();
+      for (const nl of lc.nodal || []) { const a = idx.get(nl.node) * 6; for (let d = 0; d < 6; d++) F[a + d] += nl.F[d] || 0; }
+      for (const ml of lc.member || []) {
+        const e = mem.get(ml.member); if (!e) throw new Error("load on unknown member " + ml.member);
+        const gv = ml.vec; const lv = [0, 1, 2].map((i) => e.R[i][0] * gv[0] + e.R[i][1] * gv[1] + e.R[i][2] * gv[2]);
+        const a0 = ml.a == null ? e.L / 2 : ml.a;
+        let p = ml.type === "UNI" ? twEqUniform(lv.map((v) => v * ml.w), e.L, e.m.truss) : twEqPoint(lv.map((v) => v * ml.P), a0, e.L, e.m.truss);
+        const arr = mloads.get(ml.member) || []; arr.push(ml.type === "UNI" ? { uni: lv.map((v) => v * ml.w) } : { a: a0, P: lv.map((v) => v * ml.P) }); mloads.set(ml.member, arr);
+        p = e.cp(p);
+        const acc = peq.get(ml.member) || new Float64Array(12); for (let i = 0; i < 12; i++) acc[i] += p[i]; peq.set(ml.member, acc);
+        const g = twToGlobal(e.R, p); for (let i = 0; i < 12; i++) F[e.dof[i]] += g[i];
+      }
+      const Ff = new Float64Array(nf); for (let a = 0; a < nf; a++) Ff[a] = F[free[a]];
+      const uf = cholSolve(Ff); const u = new Float64Array(n); for (let a = 0; a < nf; a++) u[free[a]] = uf[a];
+      const reactions = new Map();
+      for (const [id] of model.supports) {
+        const a = idx.get(id) * 6; const r = [0, 0, 0, 0, 0, 0];
+        for (let d = 0; d < 6; d++) { if (!restrained[a + d]) continue; let s = -F[a + d]; const row = (a + d) * n; for (let q = 0; q < n; q++) if (u[q]) s += K[row + q] * u[q]; r[d] = s; }
+        reactions.set(id, r);
+      }
+      const forces = new Map();
+      for (const [mid, e] of mem) {
+        const ug = new Float64Array(12); for (let i = 0; i < 12; i++) ug[i] = u[e.dof[i]];
+        const ul = twToLocal(e.R, ug); const f3 = new Float64Array(12); const pq = peq.get(mid);
+        for (let i = 0; i < 12; i++) { let s = 0; for (let j = 0; j < 12; j++) s += e.kl[i][j] * ul[j]; f3[i] = s - (pq ? pq[i] : 0); }
+        forces.set(mid, f3);
+      }
+      const res = { reactions, forces, u, applied: F, mloads };
+      results.set(lc.id, res); return res;
+    };
+    const disp = (caseId, node) => { const r = results.get(caseId); const a = idx.get(node) * 6; return Array.from(r.u.slice(a, a + 6)); };
+    // internal forces at x from end i, local axes: [N (+ tension), Vy, Vz, T, My, Mz]
+    const station = (caseId, mid, x) => {
+      const r = results.get(caseId); const f3 = r.forces.get(mid); const lds = r.mloads.get(mid) || [];
+      let F = [f3[0], f3[1], f3[2]]; const M = [f3[3], f3[4] + x * f3[2], f3[5] - x * f3[1]];
+      for (const ld of lds) {
+        if (ld.uni) { const len = x; for (let k = 0; k < 3; k++) F[k] += ld.uni[k] * len; const c = len / 2; M[1] += -(c - x) * ld.uni[2] * len; M[2] += (c - x) * ld.uni[1] * len; }
+        else if (ld.a <= x) { for (let k = 0; k < 3; k++) F[k] += ld.P[k]; M[1] += -(ld.a - x) * ld.P[2]; M[2] += (ld.a - x) * ld.P[1]; }
+      }
+      return [-F[0], -F[1], -F[2], -M[0], -M[1], -M[2]];
+    };
+    // lowest modes, lumped translational masses (Map node -> mass, kg*s2/m), subspace iteration
+    const modes = (massByNode, nModes = 3, iters = 60, dofs = [0, 1, 2]) => {
+      const Md = new Float64Array(nf);
+      for (let a = 0; a < nf; a++) { const g = free[a], node = ids[Math.floor(g / 6)], d = g % 6; if (dofs.includes(d)) Md[a] = massByNode.get(node) || 0; }
+      const p = Math.min(2 * nModes, nModes + 8); let X = [];
+      for (let k = 0; k < p; k++) { const v = new Float64Array(nf); for (let a = 0; a < nf; a++) v[a] = Md[a] * (Math.sin(1.3 * a * (k + 1) + k) + (a % (k + 2) === 0 ? 1 : 0)); X.push(v); }
+      let lam = [], prev = null;
+      for (let it = 0; it < iters; it++) {
+        const Y = X.map((v) => { const b = new Float64Array(nf); for (let a = 0; a < nf; a++) b[a] = Md[a] * v[a]; return cholSolve(b); });
+        const MX = X.map((v) => v.map((x, a) => Md[a] * x)), MY = Y.map((v) => v.map((x, a) => Md[a] * x));
+        const dot = (u2, v2) => { let s = 0; for (let a = 0; a < nf; a++) s += u2[a] * v2[a]; return s; };
+        const Kr = Y.map((yi) => MX.map((mx) => dot(yi, mx))), Mr = Y.map((yi) => MY.map((my) => dot(yi, my)));
+        const ge = twGenEig(Kr, Mr); lam = ge.vals;
+        X = ge.vecs.map((q) => { const v = new Float64Array(nf); for (let k = 0; k < p; k++) if (q[k]) for (let a = 0; a < nf; a++) v[a] += q[k] * Y[k][a]; return v; });
+        if (prev && lam.slice(0, nModes).every((l, k) => Math.abs(l - prev[k]) <= 1e-9 * Math.abs(l))) break;
+        prev = lam.slice(0, nModes);
+      }
+      const out = lam.slice(0, nModes).map((l, k) => ({ frequency: Math.sqrt(Math.max(l, 0)) / (2 * Math.PI), period: 2 * Math.PI / Math.sqrt(Math.max(l, 1e-12)), phi: X[k] }));
+      out.Md = Md; out.dofOf = (a) => free[a] % 6; out.nodeOf = (a) => ids[Math.floor(free[a] / 6)];
+      return out;
+    };
+    return { run, results, station, disp, modes, members: mem, weak: weak.map((g) => ({ node: ids[Math.floor(g / 6)], dof: g % 6 })), ids, dofCount: nf };
+  }
+  function twGenEig(K, M) {
+    const p = K.length; const Lm = M.map((r) => r.slice());
+    for (let j = 0; j < p; j++) {
+      let s = Lm[j][j]; for (let k = 0; k < j; k++) s -= Lm[j][k] ** 2; const d = Math.sqrt(Math.max(s, 1e-300)); Lm[j][j] = d;
+      for (let i = j + 1; i < p; i++) { let t = Lm[i][j]; for (let k = 0; k < j; k++) t -= Lm[i][k] * Lm[j][k]; Lm[i][j] = t / d; }
+      for (let i = 0; i < j; i++) Lm[i][j] = 0;
+    }
+    const Li = Array.from({ length: p }, (_, i) => { const r = new Array(p).fill(0); r[i] = 1; return r; });
+    for (let c = 0; c < p; c++) for (let i = 0; i < p; i++) { let s = Li[i][c]; for (let k = 0; k < i; k++) s -= Lm[i][k] * Li[k][c]; Li[i][c] = s / Lm[i][i]; }
+    const A = Array.from({ length: p }, (_, i) => Array.from({ length: p }, (_, j) => { let s = 0; for (let a = 0; a < p; a++) for (let b = 0; b < p; b++) s += Li[i][a] * K[a][b] * Li[j][b]; return s; }));
+    const V = Array.from({ length: p }, (_, i) => { const r = new Array(p).fill(0); r[i] = 1; return r; });
+    for (let sweep = 0; sweep < 60; sweep++) {
+      let off = 0;
+      for (let i = 0; i < p; i++) for (let j = i + 1; j < p; j++) {
+        off += A[i][j] ** 2; if (Math.abs(A[i][j]) < 1e-30) continue;
+        const th = (A[j][j] - A[i][i]) / (2 * A[i][j]); const t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)); const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let k = 0; k < p; k++) { const a = A[k][i], b = A[k][j]; A[k][i] = c * a - s * b; A[k][j] = s * a + c * b; }
+        for (let k = 0; k < p; k++) { const a = A[i][k], b = A[j][k]; A[i][k] = c * a - s * b; A[j][k] = s * a + c * b; }
+        for (let k = 0; k < p; k++) { const a = V[k][i], b = V[k][j]; V[k][i] = c * a - s * b; V[k][j] = s * a + c * b; }
+      }
+      if (off < 1e-24) break;
+    }
+    const order = [...Array(p).keys()].sort((a, b) => A[a][a] - A[b][b]);
+    return { vals: order.map((i) => A[i][i]), vecs: order.map((i) => { const y = V.map((r) => r[i]); const q = new Array(p).fill(0); for (let a = 0; a < p; a++) { let s = 0; for (let b = 0; b < p; b++) s += Li[b][a] * y[b]; q[a] = s; } return q; }) };
+  }
+
+  // ---- tower geometry generator ----
+  function towerConfig(input) { return { ...defaultTower, ...(input.support?.tower || {}), duct: { ...defaultTower.duct, ...(input.support?.tower?.duct || {}) }, legBolts: { ...defaultTower.legBolts, ...(input.support?.tower?.legBolts || {}) }, effLengths: { ...(input.support?.tower?.effLengths || {}) } }; }
+  function isStructural(input) { return input.support?.type === "structural"; }
+  /** Builds nodes and members. Plan: legs at (0,0), (W,0), (W,-W), (0,-W) in x / z; stack on the centre line (W/2, -W/2). y up, from stack base. */
+  function buildTower(input, segments, E_stack_kgcm2) {
+    const T = towerConfig(input); const W = T.baseWidth, c = W / 2, a = T.tieHalfSize;
+    const levels = [...new Set(T.levels.map(Number).filter((v) => v > 0))].sort((p, q) => p - q);
+    const top = levels[levels.length - 1];
+    const stackH = input.geometry.totalHeight;
+    const ties = [...new Set(T.tieLevels.map(Number))].filter((v) => v <= stackH + 1e-9 && levels.some((l) => Math.abs(l - v) < 1e-6)).sort((p, q) => p - q);
+    const nodes = new Map(); const key = new Map(); let nid = 1;
+    const node = (x, y, z) => { const k = `${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`; if (key.has(k)) return key.get(k); const id = nid++; nodes.set(id, [x, y, z]); key.set(k, id); return id; };
+    const members = []; let mid = 1;
+    const Esteel = T.E * 1e4, Gsteel = Esteel / 2.6;
+    const addMember = (i, j, group, secKey, extra = {}) => {
+      if (i === j) return null;
+      const s = towerSection(secKey);
+      const m = { id: mid++, i, j, group, secKey, sec: s, E: Esteel, G: Gsteel, A: s.A / 1e4, Iz: s.Iz / 1e8, Iy: s.Iy / 1e8, J: s.J / 1e8, massPerM: s.massPerM, ...extra };
+      members.push(m); return m;
+    };
+    const legSecAt = (y) => (T.legSections.find((x) => y <= x.toEl + 1e-9) || T.legSections[T.legSections.length - 1]).section;
+    const corners = [[0, 0], [W, 0], [W, -W], [0, -W]];
+    // plan lines per level: for each level, positions of lines parallel to z (x = const) and parallel to x (z = const)
+    const strip = (from, to) => { const n2 = Math.max(1, Math.ceil((to - from) / T.gratingSpacing - 1e-9)); const out = []; for (let k = 1; k < n2; k++) out.push(from + (to - from) * k / n2); return out; };
+    const planLines = (y) => {
+      const isTop = Math.abs(y - top) < 1e-6, isTie = ties.some((t) => Math.abs(t - y) < 1e-6);
+      let pos = [0, W];
+      if (isTie || isTop) pos.push(c - a, c + a);
+      if (isTop) pos.push(...strip(0, c - a), ...strip(c + a, W));
+      pos = [...new Set(pos.map((v) => +v.toFixed(6)))].sort((p, q) => p - q);
+      const extraC = (p) => Math.abs(p) < 1e-9 || Math.abs(p - W) < 1e-9 || Math.abs(p - (c - a)) < 1e-9 || Math.abs(p - (c + a)) < 1e-9;
+      return { pos, extraC, isTop, isTie };
+    };
+    const levelNodes = new Map();   // y -> {legs:[ids], faceMid:[ids by face]}
+    const allLevels = [0, ...levels];
+    for (const y of allLevels) {
+      const legs = corners.map(([x, z]) => node(x, y, -0 + z));
+      const faceMid = [node(c, y, 0), node(W, y, -c), node(c, y, -W), node(0, y, -c)];
+      levelNodes.set(y, { legs, faceMid });
+      if (y === 0) { nodes.delete(faceMid[0]); }   // base level has no horizontals
+    }
+    // fix: base level face mids are not used; rebuild key map entries
+    for (const [k, id] of [...key]) if (!nodes.has(id)) key.delete(k);
+    // legs
+    for (let k = 0; k < allLevels.length - 1; k++) {
+      const y0 = allLevels[k], y1 = allLevels[k + 1];
+      for (let L = 0; L < 4; L++) addMember(levelNodes.get(y0).legs[L], levelNodes.get(y1).legs[L], "leg", legSecAt((y0 + y1) / 2), { legIndex: L });
+    }
+    // horizontals and plan members at every level
+    for (const y of levels) {
+      const { pos, extraC, isTop } = planLines(y);
+      const lineStations = (p) => { const st = [...pos]; if (extraC(p)) st.push(c); return [...new Set(st.map((v) => +v.toFixed(6)))].sort((u, v) => u - v); };
+      for (const p of pos) {
+        const isFaceX = Math.abs(p) < 1e-9 || Math.abs(p - W) < 1e-9;
+        // line x = p (parallel to z), only face lines at ordinary levels
+        if (isFaceX || isTop || planLines(y).isTie) {
+          const st = lineStations(p);
+          for (let k = 0; k < st.length - 1; k++) {
+            const grp = isFaceX ? (isTop ? "topPerimeter" : "horizontal") : (isTop ? "topGrid" : "tieFrame");
+            const sec = grp === "horizontal" ? T.horizontalSection : grp === "topPerimeter" ? T.topPerimeterSection : grp === "topGrid" ? T.topGridSection : T.tieFrameSection;
+            addMember(node(p, y, -st[k]), node(p, y, -st[k + 1]), grp, sec, { level: y, face: isFaceX ? (p === 0 ? 3 : 1) : null });
+          }
+          const st2 = lineStations(p);
+          for (let k = 0; k < st2.length - 1; k++) {
+            const isFaceZ = isFaceX;
+            const grp = isFaceZ ? (isTop ? "topPerimeter" : "horizontal") : (isTop ? "topGrid" : "tieFrame");
+            const sec = grp === "horizontal" ? T.horizontalSection : grp === "topPerimeter" ? T.topPerimeterSection : grp === "topGrid" ? T.topGridSection : T.tieFrameSection;
+            addMember(node(st2[k], y, -p), node(st2[k + 1], y, -p), grp, sec, { level: y, face: isFaceZ ? (p === 0 ? 0 : 2) : null });
+          }
+        }
+      }
+    }
+    // bracing in each face panel
+    for (let k = 0; k < allLevels.length - 1; k++) {
+      const y0 = allLevels[k], y1 = allLevels[k + 1];
+      const lo = levelNodes.get(y0), hi = levelNodes.get(y1);
+      const faces = [[0, 1], [1, 2], [2, 3], [3, 0]];
+      faces.forEach(([p, q], f3) => {
+        if (T.bracing === "X") {
+          addMember(lo.legs[p], hi.legs[q], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
+          addMember(lo.legs[q], hi.legs[p], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
+        } else {
+          addMember(lo.legs[p], hi.faceMid[f3], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
+          addMember(hi.faceMid[f3], lo.legs[q], "bracing", T.bracingSection, { truss: true, face: f3, panel: k });
+        }
+      });
+    }
+    // stack: nodes at every segment boundary and every tie level
+    const stackEls = new Set([0, stackH]); segments.forEach((s) => { stackEls.add(+s.elTop.toFixed(6)); stackEls.add(+s.elBottom.toFixed(6)); });
+    ties.forEach((t) => stackEls.add(+t.toFixed(6)));
+    const els = [...stackEls].filter((e) => e >= 0 && e <= stackH + 1e-9).sort((p, q) => p - q);
+    const stackNodes = els.map((e) => node(c, e, -c));
+    const segAt = (y) => segments.find((s) => y <= s.elTop + 1e-9 && y >= s.elBottom - 1e-9) || segments[segments.length - 1];
+    const Es = E_stack_kgcm2 * 1e4;
+    const stackMembers = [];
+    for (let k = 0; k < els.length - 1; k++) {
+      const s = segAt((els[k] + els[k + 1]) / 2);
+      const D = (s.avgOd - s.corrodedThickness) / 1e3;   // mean diameter, m (same section the cantilever model uses)
+      const t = s.corrodedThickness / 1e3;
+      const A = Math.PI * D * t, I = Math.PI * D ** 3 * t / 8;
+      const m = { id: mid++, i: stackNodes[k], j: stackNodes[k + 1], group: "stack", E: Es, G: Es / 2.6, A, Iz: I, Iy: I, J: 2 * I, massPerM: 0, segIndex: s.index, y0: els[k], y1: els[k + 1] };
+      members.push(m); stackMembers.push(m);
+    }
+    // struts stack -> tie frame, released at the stack end (vertical slide, pinned)
+    const rel = new Array(12).fill(false); rel[1] = rel[3] = rel[4] = rel[5] = true;
+    for (const t of ties) {
+      const sn = node(c, t, -c);
+      for (const [x, z] of [[c - a, -c], [c + a, -c], [c, -(c - a)], [c, -(c + a)]]) addMember(sn, node(x, t, z), "strut", T.strutSection, { rel, level: t });
+    }
+    const supports = new Map();
+    const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
+    levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
+    supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    // orphan check
+    const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
+    for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes };
+  }
+
+  // ---- loads ----
+  var TABLE34_PHI = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5];
+  var TABLE34 = { subFace: [2.4, 2.2, 1.9, 1.7, 1.6, 1.4], subCorner: [2.5, 2.3, 2.1, 1.9, 1.9, 1.9], supFace: [1.1, 1.2, 1.3, 1.4, 1.4, 1.4], supCorner: [1.2, 1.3, 1.6, 1.6, 1.6, 1.6] };
+  var TOWER_DIRS = [0, 90, 180, 270, 45, 135, 225, 315];   // degrees from +x towards +z
+  // nearest-beam (45 degree) share of a floor pressure onto the beams of one level; returns [{member, P, a}] point loads
+  function floorShares(tw, y, samples = 80) {
+    const ck = "shares@" + y; if (tw[ck]) return tw[ck];
+    const beams = tw.members.filter((m) => m.level !== void 0 && Math.abs(m.level - y) < 1e-6 && m.group !== "strut");
+    const W = tw.W, N = samples, dA = W * W / (N * N), nb = 8, bins = new Map();
+    const segs = beams.map((m) => { const p = tw.nodes.get(m.i), q = tw.nodes.get(m.j); return { m, ax: p[0], az: p[2], dx: q[0] - p[0], dz: q[2] - p[2], L2: (q[0] - p[0]) ** 2 + (q[2] - p[2]) ** 2 }; });
+    for (let u = 0; u < N; u++) for (let v = 0; v < N; v++) {
+      const x = (u + 0.5) * W / N, z = -(v + 0.5) * W / N; let best = null, bd = 1e9, bt = 0;
+      for (const g of segs) { let t = ((x - g.ax) * g.dx + (z - g.az) * g.dz) / g.L2; t = Math.max(0, Math.min(1, t)); const d = (g.ax + t * g.dx - x) ** 2 + (g.az + t * g.dz - z) ** 2; if (d < bd - 1e-12) { bd = d; best = g; bt = t; } }
+      const k = Math.min(nb - 1, Math.floor(bt * nb)); const arr = bins.get(best.m.id) || new Float64Array(nb); arr[k] += dA; bins.set(best.m.id, arr);
+    }
+    const out = [];
+    for (const [id, arr] of bins) { const g = segs.find((s) => s.m.id === id); const L = Math.sqrt(g.L2); for (let k = 0; k < nb; k++) if (arr[k]) out.push({ member: id, area: arr[k], a: L * (k + 0.5) / nb }); }
+    tw[ck] = out;
+    return out;
+  }
+  function towerWindZones(input, tw, ka) {
+    const T = tw.T; const f2 = windFactors(input); const terr = input.wind.terrainCategory;
+    const zones = [];
+    for (let k = 0; k < tw.allLevels.length - 1; k++) {
+      const y0 = tw.allLevels[k], y1 = tw.allLevels[k + 1], h = y1 - y0, ym = (y0 + y1) / 2;
+      const face = tw.members.filter((m) => (m.group === "bracing" && m.panel === k && m.face === 0) || (m.group === "leg" && m.legIndex <= 1 && Math.abs(tw.nodes.get(m.i)[1] - y0) < 1e-6) || ((m.group === "horizontal" || m.group === "topPerimeter") && m.face === 0 && Math.abs(m.level - y1) < 1e-6));
+      let Ae = 0, Dmax = 0;
+      for (const m of face) { const p = tw.nodes.get(m.i), q = tw.nodes.get(m.j); const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); const D = m.sec.D / 1e3; Ae += L * D; Dmax = Math.max(Dmax, D); }
+      const legD = tw.members.find((m) => m.group === "leg" && Math.abs(tw.nodes.get(m.i)[1] - y0) < 1e-6).sec.D / 1e3;
+      const enclosed = (tw.W + legD) * h;
+      const phi = Ae / enclosed;
+      const vz = input.wind.basicWindSpeed * f2.k1 * k2Gust(ym, terr) * f2.k3 * f2.k4;
+      const vHourly = input.wind.basicWindSpeed * f2.k1 * k2HourlyMean(Math.max(ym, 1), terr) * f2.k3 * f2.k4;
+      const pz = 0.6 * vz * vz / 9.80665;
+      const pd = Math.max(pz * ka * T.towerKd, 0.7 * pz);           // IS 875-3:2015 cl 7.2: pd = Kd Ka Kc pz, not less than 0.7 pz
+      const sub = Dmax * vHourly < 6;                                 // Table 34 flow regime (D x hourly mean speed)
+      const ph = Math.min(Math.max(phi, 0.05), 0.5);
+      const cfFace = interp(ph, TABLE34_PHI, sub ? TABLE34.subFace : TABLE34.supFace);
+      const cfCorner = interp(ph, TABLE34_PHI, sub ? TABLE34.subCorner : TABLE34.supCorner);
+      zones.push({ panel: k, y0, y1, h, ym, Ae, enclosed, phi, vz, vHourly, pz, pd, regime: sub ? "sub-critical" : "super-critical", DVd: Dmax * vHourly, cfFace, cfCorner, faceForce: cfFace * Ae * pd, cornerForce: cfCorner * Ae * pd, phiOutside: phi > 0.5 });
+    }
+    return zones;
+  }
+  /** primary load cases for the tower model. stackW: per-segment horizontal force (kg) on the stack (index = segment order) */
+  function towerLoadCases(input, tw, loads, stackWindSets, ka) {
+    const T = tw.T; const cases = [];
+    const down = [0, -1, 0];
+    // DL: tower self weight x factor, grating, railing, stack weight
+    const DL = { id: "DL", member: [], nodal: [] };
+    for (const m of tw.members) if (m.group !== "stack") DL.member.push({ member: m.id, type: "UNI", vec: down, w: m.massPerM * T.selfWeightFactor });
+    const shares = floorShares(tw, tw.top);
+    for (const s of shares) DL.member.push({ member: s.member, type: "CON", vec: down, P: s.area * T.gratingDead, a: s.a });
+    const perim = tw.members.filter((m) => m.group === "topPerimeter");
+    for (const m of perim) DL.member.push({ member: m.id, type: "UNI", vec: down, w: T.railingWeight });
+    const LL = { id: "LL", member: [], nodal: [] };
+    for (const s of shares) LL.member.push({ member: s.member, type: "CON", vec: down, P: s.area * T.gratingLive, a: s.a });
+    // stack weights: distributed over the stack pieces of each 1 m segment
+    for (const sm of tw.stackMembers) {
+      const l = loads[sm.segIndex - 1]; if (!l) continue;
+      DL.member.push({ member: sm.id, type: "UNI", vec: down, w: l.totalWithStrakes / 1 });
+      if (l.imposed) LL.member.push({ member: sm.id, type: "UNI", vec: down, w: l.imposed / 1 });
+    }
+    const ladderOn = T.ladderOnTower ?? true;
+    const lf = ladderOn ? (T.ladderFace ?? 1) : -1;
+    const ladderLegs = ladderOn ? tw.members.filter((m) => m.group === "leg" && (m.legIndex === lf || m.legIndex === (lf + 1) % 4)) : [];
+    const lw = input.allowances?.ladderUnitWeight ?? 45;
+    for (const m of ladderLegs) DL.member.push({ member: m.id, type: "UNI", vec: down, w: lw / 2 });
+    cases.push(DL, LL);
+    const TH = { id: "T", member: [], nodal: [] };
+    const d = T.duct; if (d && (d.Fx || d.Fy || d.Fz)) { const sn = tw.stackNodes[tw.stackEls.reduce((bi, e, i) => Math.abs(e - d.el) < Math.abs(tw.stackEls[bi] - d.el) ? i : bi, 0)]; TH.nodal.push({ node: sn, F: [d.Fx || 0, d.Fy || 0, d.Fz || 0, 0, 0, 0] }); }
+    cases.push(TH);
+    const zones = towerWindZones(input, tw, ka);
+    for (const [setName, stackW] of Object.entries(stackWindSets)) for (const deg of TOWER_DIRS) {
+      const th = deg * Math.PI / 180, dir = [Math.cos(th), 0, Math.sin(th)];
+      const corner = deg % 90 !== 0;
+      const W = { id: `${setName}${deg}`, member: [], nodal: [], dir: deg, corner, set: setName };
+      // stack: segment force spread over its pieces
+      for (const sm of tw.stackMembers) { const f3 = stackW[sm.segIndex - 1] || 0; if (f3) W.member.push({ member: sm.id, type: "UNI", vec: dir, w: f3 / 1 }); }
+      // tower: face wind on the two windward legs (report method), corner wind shared by the four legs
+      const proj = (L) => { const p = tw.nodes.get(tw.legBase[L]); return p[0] * dir[0] + p[2] * dir[2]; };
+      const pr = [0, 1, 2, 3].map(proj); const minP = Math.min(...pr);
+      const windLegs = corner ? [0, 1, 2, 3] : [0, 1, 2, 3].filter((L) => Math.abs(pr[L] - minP) < 1e-6);
+      for (const z of zones) {
+        const F = corner ? z.cornerForce : z.faceForce; const w = F / (windLegs.length * z.h);
+        for (const m of tw.members) if (m.group === "leg" && windLegs.includes(m.legIndex) && Math.abs(tw.nodes.get(m.i)[1] - z.y0) < 1e-6) W.member.push({ member: m.id, type: "UNI", vec: dir, w });
+      }
+      // cat ladder on the tower face: projected area x Cf, shared by the two legs of that face, full value in every direction
+      if (ladderOn) {
+        const sf = input.assumptions.shapeFactors;
+        for (const m of ladderLegs) { const y0 = tw.nodes.get(m.i)[1]; const z = zones.find((q) => Math.abs(q.y0 - y0) < 1e-6); if (z) W.member.push({ member: m.id, type: "UNI", vec: dir, w: z.pd * sf.ladderAreaPerM * sf.ladder / 2 }); }
+      }
+      // railing on the windward top face(s)
+      const zTop = zones[zones.length - 1]; const wr = T.railingArea * zTop.pd * T.railingCf;
+      const faceOf = { 0: [3], 90: [0], 180: [1], 270: [2], 45: [3, 0], 135: [0, 1], 225: [1, 2], 315: [2, 3] }[deg];
+      for (const m of perim) if (faceOf.includes(m.face)) W.member.push({ member: m.id, type: "UNI", vec: dir, w: wr / (corner ? Math.SQRT2 : 1) });
+      cases.push(W);
+    }
+    return { cases, zones, shares };
+  }
+
+  // ---- IS 800:2007 checks (kg, cm) ----
+  var TW_ALPHA = { a: 0.21, b: 0.34, c: 0.49, d: 0.76 };
+  function twBuckle(r, KLcm, fy, E, cls, gm0) {
+    const slr = KLcm / r, fcc = Math.PI ** 2 * E / slr ** 2, lam = Math.sqrt(fy / fcc), al = TW_ALPHA[cls] ?? 0.34;
+    const phi = 0.5 * (1 + al * (lam - 0.2) + lam * lam), chi = Math.min(1, 1 / (phi + Math.sqrt(phi * phi - lam * lam)));
+    return { slr, fcc, lam, phi, chi, fcd: Math.min(chi * fy / gm0, fy / gm0) };
+  }
+  function twClassPipe(s, fy) { const e2 = 250 / (fy * 0.0980665), Dt = s.D / s.t; return Dt <= 42 * e2 ? "plastic" : Dt <= 52 * e2 ? "compact" : Dt <= 146 * e2 ? "semi-compact" : "slender"; }
+  /** f: {P (+tension), M (resultant, kg cm), V (kg)} */
+  function memberCheckWS(s, f3, o) {
+    const { fy, E, KL, cls, inc = 1, Cm = 1 } = o;
+    const pipe = s.type === "pipe"; const klass = pipe ? twClassPipe(s, fy) : "plastic";
+    const b = o.b || twBuckle(s.r, KL, fy, E, pipe ? cls : "c", 1.1);
+    const fab = (klass === "plastic" || klass === "compact" ? 0.66 : 0.6) * fy * inc;
+    const fb = Math.abs(f3.M) / s.Ze, Av = s.Av ?? s.A / 2, tau = Math.abs(f3.V) / Av, shear = tau / (0.4 * fy * inc);
+    const out = { klass, KLr: b.slr, lam: b.lam, chi: b.chi, fcd: b.fcd, fb, fab, shear };
+    if (f3.P < 0) {
+      const fc = -f3.P / s.A, fac = 0.6 * b.fcd * inc, n = fc / fac, K = Math.min(1 + (b.lam - 0.2) * n, 1 + 0.8 * n);
+      out.fc = fc; out.fac = fac; out.stability = fc / fac + K * Cm * fb / fab; out.strength = fc / (0.6 * fy * inc) + fb / fab;
+      out.ratio = Math.max(out.stability, out.strength, shear); out.clause = out.ratio === out.stability ? "11.5.2(a)" : out.ratio === out.strength ? "11.5.2(b)" : "11.4.2";
+    } else {
+      const ft = f3.P / s.A, fat = 0.6 * fy * inc; out.ft = ft; out.fat = fat; out.tension = ft / fat + fb / fab;
+      out.ratio = Math.max(out.tension, shear); out.clause = out.ratio === out.tension ? "11.5.3" : "11.4.2";
+    }
+    return out;
+  }
+  function memberCheckLS(s, f3, o) {
+    const { fy, E, KL, cls, Cm = 1, gm0 = 1.1 } = o;
+    const pipe = s.type === "pipe"; const klass = pipe ? twClassPipe(s, fy) : "plastic";
+    const b = o.b || twBuckle(s.r, KL, fy, E, pipe ? cls : "c", gm0);
+    const Md = pipe ? Math.min((klass === "plastic" || klass === "compact" ? 1 : s.Ze / s.Zp) * s.Zp * fy / gm0, 1.2 * s.Ze * fy / gm0) : s.Ze * fy / gm0;
+    const Av = s.Av ?? s.A / 2, Vd = Av * fy / (Math.sqrt(3) * gm0), Nd = s.A * fy / gm0, n = Math.abs(f3.P) / Nd;
+    const Mnd = pipe ? Math.min(1.04 * Md * (1 - Math.min(n, 1) ** 1.7), Md) : Md * Math.max(0, 1 - n);
+    const M = Math.abs(f3.M);
+    const out = { klass, KLr: b.slr, lam: b.lam, chi: b.chi, fcd: b.fcd, Md, Vd, Nd, Mnd, shear: Math.abs(f3.V) / Vd };
+    out.section = pipe ? (Mnd > 0 ? (M / Mnd) ** 2 : 99) : n + M / Md;
+    if (f3.P < 0) { const Pd = s.A * b.fcd, ny = -f3.P / Pd, K = Math.min(1 + (b.lam - 0.2) * ny, 1 + 0.8 * ny); out.Pd = Pd; out.buckling = ny + K * Cm * M / Md; }
+    else out.buckling = 0;
+    out.ratio = Math.max(out.section, out.buckling, out.shear);
+    out.clause = out.ratio === out.buckling ? "9.3.2.2" : out.ratio === out.section ? "9.3.1.1" : "8.4";
+    return out;
+  }
+  function towerCombinations(windIds, eqIds = []) {
+    const ws = [{ id: "S1", name: "DL + LL", f: { DL: 1, LL: 1 }, hasLL: true }];
+    const ls = [{ id: "U1", name: "1.5 (DL + LL + T)", f: { DL: 1.5, LL: 1.5, T: 1.5 } }];
+    const lab = (w) => { const d = Number(String(w).replace(/^[A-Z]+/, "")); return `WL ${d}\u00B0${d % 90 ? " corner" : ""}`; };
+    for (const w of windIds) {
+      ws.push({ id: `S-${w}a`, name: `DL + LL + ${lab(w)} + T`, f: { DL: 1, LL: 1, [w]: 1, T: 1 }, hasLL: true, wind: w });
+      ws.push({ id: `S-${w}b`, name: `DL + ${lab(w)} + T`, f: { DL: 1, [w]: 1, T: 1 }, hasLL: false, wind: w });
+      ls.push({ id: `U-${w}a`, name: `1.2 (DL + LL + ${lab(w)} + T)`, f: { DL: 1.2, LL: 1.2, [w]: 1.2, T: 1.2 }, wind: w });
+      ls.push({ id: `U-${w}b`, name: `1.5 (DL + ${lab(w)} + T)`, f: { DL: 1.5, [w]: 1.5, T: 1.5 }, wind: w });
+      ls.push({ id: `U-${w}c`, name: `0.9 DL + 1.5 (${lab(w)} + T)`, f: { DL: 0.9, [w]: 1.5, T: 1.5 }, wind: w });
+    }
+    // Seismic (IS 800:2007 Table 4; IS 1893): each horizontal direction, both signs; the duct load T stays on
+    for (const e of eqIds) for (const sg of [1, -1]) {
+      const nm = `EL ${e === "EX" ? "x" : "z"}${sg > 0 ? "+" : "\u2212"}`, id = `${e}${sg > 0 ? "p" : "n"}`;
+      ws.push({ id: `S-${id}a`, name: `DL + LL + ${nm} + T`, f: { DL: 1, LL: 1, [e]: sg, T: 1 }, hasLL: true, seismic: true });
+      ws.push({ id: `S-${id}b`, name: `DL + ${nm} + T`, f: { DL: 1, [e]: sg, T: 1 }, hasLL: false, seismic: true });
+      ls.push({ id: `U-${id}a`, name: `1.2 (DL + LL + ${nm} + T)`, f: { DL: 1.2, LL: 1.2, [e]: 1.2 * sg, T: 1.2 }, seismic: true });
+      ls.push({ id: `U-${id}b`, name: `1.5 (DL + ${nm} + T)`, f: { DL: 1.5, [e]: 1.5 * sg, T: 1.5 }, seismic: true });
+      ls.push({ id: `U-${id}c`, name: `0.9 DL + 1.5 (${nm} + T)`, f: { DL: 0.9, [e]: 1.5 * sg, T: 1.5 }, seismic: true });
+    }
+    return { ws, ls };
+  }
+
+  // ---- tower seismic: IS 1893 response spectrum on the stack + tower frame, SRSS, missing mass ----
+  function towerSeismic(input, tw, fa, sp) {
+    if (!sp || !(sp.Z > 0)) return null;
+    const T = tw.T; const g = 9.80665;
+    const fLL = T.seismicLiveFraction ?? 0.25;                       // IS 1893 (Part 1) Table 10: 25 % of imposed load up to 3 kN/m2
+    const Fd = fa.results.get("DL").applied, Fl = fa.results.get("LL").applied;
+    const W = new Map(); fa.ids.forEach((id, k) => { const w = Math.abs(Fd[k * 6 + 1]) + fLL * Math.abs(Fl[k * 6 + 1]); if (w) W.set(id, w); });
+    const mass = new Map(); for (const [id, w] of W) mass.set(id, w / g);
+    const nModes = Math.max(3, Math.min(T.seismicModes ?? 12, 30));
+    const md = fa.modes(mass, nModes, 40, [0, 2]);
+    const R = T.responseReductionR ?? 4, I = sp.I, Z = sp.Z, df = sp.dampingFactor ?? 1;
+    const ahOf = (Tp) => Z / 2 * (I / R) * spectralAcceleration(Tp, sp.soil) * df;
+    const Md = md.Md, nf = Md.length;
+    const totalW = [...W.values()].reduce((a, b) => a + b, 0);
+    const station = {}, reaction = {}, rows = [];
+    const sum = { EX: 0, EZ: 0 };
+    for (const [dir, d] of [["EX", 0], ["EZ", 2]]) {
+      const caseIds = []; const resid = new Float64Array(nf);
+      for (let a = 0; a < nf; a++) if (md.dofOf(a) === d) resid[a] = Md[a];      // M * iota
+      md.forEach((m, k) => {
+        let L = 0, Mn = 0; for (let a = 0; a < nf; a++) { L += Md[a] * m.phi[a] * (md.dofOf(a) === d ? 1 : 0); Mn += Md[a] * m.phi[a] * m.phi[a]; }
+        const gam = L / Mn, meff = L * L / Mn * g, Ah = ahOf(m.period);
+        sum[dir] += meff;
+        rows.push({ dir, mode: k + 1, period: m.period, frequency: m.frequency, Ah, participation: meff / totalW });
+        const nodal = new Map();
+        for (let a = 0; a < nf; a++) { if (!Md[a]) continue; const F = Ah * gam * Md[a] * m.phi[a] * g; resid[a] -= gam * Md[a] * m.phi[a]; const n2 = md.nodeOf(a); const v = nodal.get(n2) || [0, 0, 0, 0, 0, 0]; v[md.dofOf(a)] += F; nodal.set(n2, v); }
+        const id = `${dir}m${k + 1}`; fa.run({ id, member: [], nodal: [...nodal].map(([node, F]) => ({ node, F })) }); caseIds.push(id);
+      });
+      // missing mass: the rigid residual at the zero-period acceleration (Sa/g = 1)
+      const Ah0 = Z / 2 * (I / R) * 1 * df; const nodalR = new Map();
+      for (let a = 0; a < nf; a++) { if (!resid[a]) continue; const n2 = md.nodeOf(a); const v = nodalR.get(n2) || [0, 0, 0, 0, 0, 0]; v[md.dofOf(a)] += Ah0 * resid[a] * g; nodalR.set(n2, v); }
+      const rid = `${dir}res`; fa.run({ id: rid, member: [], nodal: [...nodalR].map(([node, F]) => ({ node, F })) }); caseIds.push(rid);
+      // SRSS, signed by the mode with the largest contribution (IS 1893 (Part 1) cl 7.7.5.4)
+      const srss = (vecs) => { const n3 = vecs[0].length, o = new Array(n3).fill(0); for (let j = 0; j < n3; j++) { let s2 = 0, big = 0; for (const v of vecs) { s2 += v[j] * v[j]; if (Math.abs(v[j]) > Math.abs(big)) big = v[j]; } o[j] = Math.sign(big || 1) * Math.sqrt(s2); } return o; };
+      station[dir] = (mid, x) => srss(caseIds.map((c3) => fa.station(c3, mid, x)));
+      reaction[dir] = (node) => srss(caseIds.map((c3) => fa.results.get(c3).reactions.get(node)));
+    }
+    const baseShear = (dir) => { let v = 0; for (const n2 of [...tw.legBase, tw.stackNodes[0]]) { const r3 = reaction[dir](n2); v += Math.hypot(r3[0], r3[2]); } return v; };
+    return { station, reaction, summary: { Z, I, R, soil: sp.soil, dampingFactor: df, liveFraction: fLL, seismicWeight: totalW, modes: rows, participationX: sum.EX / totalW, participationZ: sum.EZ / totalW, nModes, baseShearX: baseShear("EX"), baseShearZ: baseShear("EZ"), legacyEdition: sp.legacy } };
+  }
+
+  // ---- full tower analysis ----
+  /** stackWind: {S: forces per segment (static gust), G: forces per segment (gust factor method)}; loads: per-segment stack loads */
+  function towerAnalysis(input, segments, loads, stackWind, ka, E_stack, ctx, seisParams) {
+    const t0 = Date.now();
+    const tw = ctx ? ctx.tw : buildTower(input, segments, E_stack);
+    const T = tw.T;
+    const fa = ctx ? ctx.fa : frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
+    const { cases, zones, shares } = towerLoadCases(input, tw, loads, stackWind, ka);
+    for (const lc of cases) fa.run(lc);
+    const seis = towerSeismic(input, tw, fa, seisParams);
+    const windS = cases.filter((c3) => c3.set === "S").map((c3) => c3.id);
+    const windG = cases.filter((c3) => c3.set === "G").map((c3) => c3.id);
+    const combos = towerCombinations(windS, seis ? ["EX", "EZ"] : []);
+    const reac = (cid, node) => seis && seis.reaction[cid] ? seis.reaction[cid](node) : fa.results.get(cid).reactions.get(node);
+    const comboReac = (f3, node) => { const r = [0, 0, 0, 0, 0, 0]; for (const [k, v] of Object.entries(f3)) { const x = reac(k, node); for (let d = 0; d < 6; d++) r[d] += v * x[d]; } return r; };
+    const LS = isLimitState(input);
+    // legs: reactions per combination (both sets reported; the design set follows the method)
+    const legReactions = (list) => list.map((cb) => ({ id: cb.id, name: cb.name, legs: tw.legBase.map((n2) => comboReac(cb.f, n2)), stack: comboReac(cb.f, tw.stackNodes[0]) }));
+    const wsReac = legReactions(combos.ws), lsReac = legReactions(combos.ls);
+    const envelope = (rows) => {
+      let comp = { v: -1e99 }, upl = { v: 1e99 }, shear = { v: 0 };
+      for (const r of rows) r.legs.forEach((x, L) => { if (x[1] > comp.v) comp = { v: x[1], combo: r.id, name: r.name, leg: L }; if (x[1] < upl.v) upl = { v: x[1], combo: r.id, name: r.name, leg: L }; const h = Math.hypot(x[0], x[2]); if (h > shear.v) shear = { v: h, combo: r.id, name: r.name, leg: L }; });
+      return { compression: comp, uplift: upl, shear };
+    };
+    // member checks
+    const NS = 12; const fy = T.fy, E = T.E;
+    const primary = ["DL", "LL", "T", ...windS, ...(seis ? ["EX", "EZ"] : [])];
+    const stationCache = new Map();
+    const st = (mid, x) => { const k = mid + "@" + x; if (stationCache.has(k)) return stationCache.get(k); const o = {}; for (const p of primary) o[p] = seis && seis.station[p] ? seis.station[p](mid, x) : fa.station(p, mid, x); stationCache.set(k, o); return o; };
+    const memberRows = [];
+    for (const m of tw.members) {
+      if (m.group === "stack") continue;
+      const e = fa.members.get(m.id); const L = e.L;
+      const KLm = T.effLengths[m.group] > 0 ? T.effLengths[m.group] : T.kFactor * L;
+      const KL = KLm * 100;
+      let ws = null, ls = null, compDLLL = false;
+      const bk = twBuckle(m.sec.r, KL, fy, E, m.sec.type === "pipe" ? T.bucklingClass : "c", 1.1);
+      for (let k = 0; k <= NS; k++) {
+        const x = L * k / NS; const s0 = st(m.id, x);
+        const comb = (f3) => { const r = [0, 0, 0, 0, 0, 0]; for (const [kk, v] of Object.entries(f3)) { const a = s0[kk]; if (a) for (let d = 0; d < 6; d++) r[d] += v * a[d]; } return r; };
+        const forces = (r) => ({ P: r[0], M: Math.hypot(r[4], r[5]) * 100, V: Math.hypot(r[1], r[2]) });
+        const g = comb({ DL: 1, LL: 1 }); if (g[0] < -1e-6) compDLLL = true;
+        for (const cb of combos.ws) { const f3 = forces(comb(cb.f)); const inc = cb.hasLL ? T.windIncrease : 1; const r = memberCheckWS(m.sec, f3, { fy, E, KL, cls: T.bucklingClass, inc, b: bk }); if (!ws || r.ratio > ws.ratio) ws = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; }
+        for (const cb of combos.ls) { const f3 = forces(comb(cb.f)); const r = memberCheckLS(m.sec, f3, { fy, E, KL, cls: T.bucklingClass, b: bk }); if (!ls || r.ratio > ls.ratio) ls = { ...r, combo: cb.id, comboName: cb.name, x, ...f3 }; }
+      }
+      const KLr = KL / m.sec.r;
+      const slLimit = m.group === "strut" || compDLLL ? 180 : 250;   // IS 800 Table 3 (i) / (iii)
+      memberRows.push({ id: m.id, group: m.group, section: m.secKey, L, KL: KLm, KLr, slLimit, slOk: KLr <= slLimit, compDLLL, ws, ls, design: LS ? ls : ws });
+    }
+    // stack fields from the frame: moment and shear at the bottom of every segment, worst wind direction
+    const stackField = (ids) => {
+      const mom = segments.map(() => 0), shr = segments.map(() => 0);
+      segments.forEach((s, i) => {
+        const y = s.elBottom; const sm = tw.stackMembers.find((q) => y >= q.y0 - 1e-9 && y < q.y1 - 1e-9) || tw.stackMembers[0];
+        const x = Math.max(0, y - sm.y0);
+        for (const id of ids) { const f3 = fa.station(id, sm.id, x); mom[i] = Math.max(mom[i], Math.hypot(f3[4], f3[5])); shr[i] = Math.max(shr[i], Math.hypot(f3[1], f3[2])); }
+      });
+      return { moment: mom, shear: shr };
+    };
+    const fieldS = stackField(windS), fieldG = windG.length ? stackField(windG) : fieldS;
+    let fieldEQ = null;
+    if (seis) {
+      fieldEQ = { moment: segments.map(() => 0), shear: segments.map(() => 0) };
+      segments.forEach((s, i) => {
+        const y = s.elBottom; const sm = tw.stackMembers.find((q) => y >= q.y0 - 1e-9 && y < q.y1 - 1e-9) || tw.stackMembers[0]; const x = Math.max(0, y - sm.y0);
+        for (const id of ["EX", "EZ"]) { const f3 = seis.station[id](sm.id, x); fieldEQ.moment[i] = Math.max(fieldEQ.moment[i], Math.hypot(f3[4], f3[5])); fieldEQ.shear[i] = Math.max(fieldEQ.shear[i], Math.hypot(f3[1], f3[2])); }
+      });
+    }
+    // stack top deflection (cm) under static wind, worst direction
+    const topNode = tw.stackNodes[tw.stackNodes.length - 1];
+    const topDefl = Math.max(...windS.map((id) => { const u = fa.disp(id, topNode); return Math.hypot(u[0], u[2]) * 100; }));
+    const towerTopDefl = Math.max(...windS.map((id) => Math.max(...tw.levelNodes.get(tw.top).legs.map((n2) => { const u = fa.disp(id, n2); return Math.hypot(u[0], u[2]) * 100; }))));
+    // modal: masses from the dead load case (vertical applied loads / g)
+    const Fdl = fa.results.get("DL").applied; const mass = new Map();
+    fa.ids.forEach((id, k) => { const w = Math.abs(Fdl[k * 6 + 1]); if (w) mass.set(id, w / 9.80665); });
+    const modes = fa.modes(mass, 3);
+    // leg anchor bolts (IS 800:2007 cl 11.6.2 / 10.3)
+    const bolts = legBoltCheck(input, T, LS ? lsReac : wsReac, LS);
+    const steelKg = tw.members.filter((m) => m.group !== "stack").reduce((s, m) => s + m.massPerM * fa.members.get(m.id).L, 0);
+    const groupsKg = {}; tw.members.filter((m) => m.group !== "stack").forEach((m) => { groupsKg[m.group] = (groupsKg[m.group] || 0) + m.massPerM * fa.members.get(m.id).L; });
+    const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
+    return {
+      config: T, method: LS ? "LS" : "WS", nodes: tw.nodes.size, members: tw.members.length, dof: fa.dofCount, ms: Date.now() - t0,
+      geometry: { W: tw.W, levels: tw.levels, top: tw.top, ties: tw.ties, tieHalfSize: tw.a },
+      model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack" })) },
+      zones, gratingArea: shares.reduce((s, x) => s + x.area, 0),
+      wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
+      memberRows, worstWS: worst("ws"), worstLS: worst("ls"), slenderFails: memberRows.filter((r) => !r.slOk),
+      fieldS, fieldG, fieldEQ, seismic: seis ? seis.summary : null, topDeflectionCm: topDefl, towerTopDeflectionCm: towerTopDefl, modes,
+      bolts, steelKg, steelKgWithFactor: steelKg * T.selfWeightFactor, groupsKg, weak: fa.weak
+    };
+  }
+  function legBoltCheck(input, T, reacRows, LS) {
+    const b = T.legBolts; const grade = String(b.grade);
+    const fub = (BOLT_FUB_MPA[grade] ?? 400) * KGCM2_PER_MPA, fyb = (BOLT_FYB_MPA[grade] ?? 240) * KGCM2_PER_MPA;
+    const d = b.dia / 10, Asb = Math.PI * d * d / 4, An = 0.78 * Asb;             // An: tensile stress area (cl 10.3.2 note)
+    const Tnb = Math.min(0.9 * fub * An, fyb * Asb * 1.25 / 1.1);                 // cl 10.3.5
+    const Vnsb = fub / Math.sqrt(3) * An;                                          // cl 10.3.3, threads in the shear plane
+    let worst = null;
+    for (const r of reacRows) r.legs.forEach((x, L) => {
+      const uplift = Math.max(0, -x[1]); const Mres = Math.hypot(x[3], x[5]);
+      const Tb = uplift / b.count + (b.pcd > 0 ? 4 * Mres / (b.count * b.pcd) : 0);
+      const Vb = Math.hypot(x[0], x[2]) / b.count;
+      let ratio, detail;
+      if (LS) { const Tdb = Tnb / 1.25, Vdsb = Vnsb / 1.25; ratio = (Vb / Vdsb) ** 2 + (Tb / Tdb) ** 2; detail = { Tdb, Vdsb, clause: "10.3.6" }; }
+      else { const inc = 1.25 * 0 + 1; const fatb = 0.6 * Tnb / Asb * inc, fasb = 0.6 * Vnsb / Asb * inc; const ftb = Tb / Asb, fsb = Vb / Asb; ratio = (fsb / fasb) ** 2 + (ftb / fatb) ** 2; detail = { fatb, fasb, ftb, fsb, clause: "11.6.2.5" }; }
+      if (!worst || ratio > worst.ratio) worst = { ratio, combo: r.id, name: r.name, leg: L, uplift, Tb, Vb, ...detail };
+    });
+    return { count: b.count, dia: b.dia, grade, pcd: b.pcd, Asb, An, Tnb, Vnsb, worst };
+  }
+
+  var defaultInput = {
+    project: { name: "\u2014", consultant: "\u2014", site: "Nellore", servedBy: "Boiler 1 No" },
+    geometry: {
+      totalHeight: 30,
+      baseElevation: 0.5,
+      topId: 650,
+      flareBottomId: 1900,
+      ladderFromEl: 30,
+      ladderToEl: 15.5,
+      staircaseFromEl: 0,
+      staircaseToEl: 0,
+      cylindricalZones: 3,
+      conicalZones: 3,
+      minZoneLength: 1.5,
+      /* The source workbook's own courses, carried explicitly now that lengths
+         are chosen rather than derived from a target. */
+      zoneOverrides: [
+        { length: 6, thickness: 10 },
+        { length: 6, thickness: 10.8 },
+        { length: 1, thickness: 14 },
+        { length: 6, thickness: 12 },
+        { length: 6, thickness: 12.1 },
+        { length: 5, thickness: 12 }
+      ],
+      platforms: [
+        { el: 28.5, sweep: 360, type: "Service" },
+        { el: 15, sweep: 360, type: "Service" }
+      ]
+    },
+    wind: {
+      basicWindSpeed: 50,
+      designLife: 25,
+      terrainCategory: 2,
+      upwindSlopeDeg: 0,
+      k3: 1,
+      cyclonic: true,
+      interferenceNearby: false
+    },
+    seismic: {
+      zone: "III",
+      customZ: 0.2,
+      soil: "Medium",
+      foundation: "Raft on Soil",
+      codeEdition: "IS 1893:2002",
+      soilFoundationBeta: 1.5,
+      dampingPct: 5,
+      performanceK: 1
+    },
+    materials: {
+      shellGrade: "E250",
+      shellDesignTemp: 275,
+      corrosionInternal: 4,
+      corrosionExternal: 0,
+      basePartsGrade: "E250",
+      basePartsDesignTemp: 55,
+      basePlateCA: 1,
+      topPlateCA: 1,
+      gussetCA: 1,
+      foundationBoltGrade: "4.6",
+      foundationBoltCA: 3,
+      flangeGrade: "E250",
+      flangeDesignTemp: 30,
+      flangeCA: 1.5,
+      flangeBoltGrade: "8.8",
+      flangeBoltCA: 3,
+      steelDensity: 7.85
+    },
+    dynamics: { dampingBeta: 0.02 },
+    allowances: {
+      platformUnitWeight: 160,
+      liveLoadService: 300,
+      liveLoadLanding: 150,
+      ladderUnitWeight: 45,
+      staircaseUnitWeight: 130,
+      miscAllowance: 1200,
+      liningDensity: 0,
+      liningThickness: 0,
+      insulationDensity: 0,
+      insulationThickness: 0,
+      strakeThickness: 6
+    },
+    base: { foundationBoltDia: 52, concreteGrade: "M20", overrides: {} },
+    // Trial concrete footing -- sizes against the SAME governing moment
+    // and FOS threshold as the global stability check above, but adds the
+    // footing's own weight and backfill as resisting mass instead of
+    // relying on the steel chimney alone. allowableBearingKpa <= 0 means
+    // "no soil report yet" -- the check stays visible but inert until a
+    // real site value is entered; nothing here is a guessed default for
+    // that one field on purpose.
+    footing: { allowableBearingKpa: 0, backfillDepthM: 0.5, concreteDensity: 2400, soilDensity: 1800, padSideM: 0, padThicknessMm: 0, pedestalSideM: 0, pedestalHeightM: 0.5, fck: 25, fy: 500, coverMm: 50, padBarDia: 16, pedestalBarDia: 20 },
+    flanges: { boltSize: 24, overrides: [] },
+    design: { method: "WS" },
+    support: { type: "self", tower: defaultTower },
+    combinations: defaultCombinations,
+    assumptions: defaultAssumptions
+  };
+
+  function towerModal(input, segments, loads, E_stack, refStackForces) {
+    const tw = buildTower(input, segments, E_stack);
+    const fa = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
+    const { cases } = towerLoadCases(input, tw, loads, {}, 1);
+    fa.run(cases.find((c3) => c3.id === "DL"));
+    const Fdl = fa.results.get("DL").applied; const mass = new Map();
+    fa.ids.forEach((id, k) => { const w = Math.abs(Fdl[k * 6 + 1]); if (w) mass.set(id, w / 9.80665); });
+    const mode = fa.modes(mass, 1)[0];
+    let refDeflectionCm;
+    if (refStackForces) {
+      const ref = { id: "REF", member: tw.stackMembers.map((sm) => ({ member: sm.id, type: "UNI", vec: [1, 0, 0], w: refStackForces[sm.segIndex - 1] || 0 })), nodal: [] };
+      fa.run(ref); refDeflectionCm = fa.disp("REF", tw.stackNodes[tw.stackNodes.length - 1])[0] * 100;
+    }
+    return { ...mode, refDeflectionCm, ctx: { tw, fa } };
+  }
+  // src/engine/validation.ts
+  var f = (severity, id, title, detail, where, clause) => ({ id, severity, title, detail, where, clause });
+  var round2 = (v, d = 1) => Number(v.toFixed(d));
+  function validate(r) {
+    const out = [];
+    const i = r.input;
+    const g = i.geometry;
+    const H = g.totalHeight;
+    if (r.designMethod === "LS") out.push(f("info", "method-LS", "Limit-state design method selected",
+      "Foundation bolts, base / top / anchor plates, gussets, concrete bearing and bond, cone breakout and shell flange joints are checked on factored loads (IS 800:2007 Table 4) against IS 800:2007 design strengths. The shell stability check (IS 6533-2 cl 9.1.1), deflection, frequency, footing stability and lifting lugs keep their working-stress / code basis. Anchor bolts and embedment come out lighter than under working stress because IS 800:2007 carries a lower overall factor of safety on bolts than the 1.5 on bolt moment used in the reference reports; the 1.5 is not applied again in limit state (assumption lsBoltMomentFactor = 1).",
+      "Design method", "IS 800:2007 cl 10.3, 8.2, 7.1.2; IS 456:2000 cl 26.2.1.1, 34.4"));
+    if (r.tower) {
+      const tw = r.tower, T = tw.config, m = tw.method;
+      out.push(f("warning", "tower-preliminary", "Preliminary — not for construction", "Structurally supported design is preliminary in this version. Still on the free-standing (cantilever) basis: gust factor, across-wind / strakes, top deflection limit, P-delta, overturning and sliding (stack alone), stack base plate and anchors, stack footing. Not yet checked: tie brackets and local shell stress at the ties, tower connections, tower leg base plates and footings, foundation of the whole system. Check these by hand before issue.", "Supporting structure", "Stack Studio applicability audit, steps 2–3"));
+      const worstM = m === "LS" ? tw.worstLS : tw.worstWS, wr = worstM ? (m === "LS" ? worstM.ls : worstM.ws) : null;
+      out.push(f("info", "tower-model", "Structurally supported stack: 3D frame analysis", `Stack and ${round2(T.baseWidth, 2)} m square tower analysed as one frame (${tw.nodes} nodes, ${tw.members} members), 8 wind directions including wind onto a corner. The stack's wind moments and shears, its top deflection and the first frequency come from this model instead of the free-standing cantilever.`, "Supporting structure", "IS 875 (Part 3):2015 cl 7.4.3.5; IS 800:2007"));
+      if (wr && wr.ratio > 1) out.push(f("error", "tower-member", `Tower member over-stressed: ratio ${round2(wr.ratio, 2)}`, `${worstM.group} member ${worstM.id} (${worstM.section}) in ${wr.comboName}, clause ${wr.clause}. ${tw.memberRows.filter((x) => x.design.ratio > 1).length} member(s) exceed 1.0.`, "Supporting structure", m === "LS" ? "IS 800:2007 Sections 7-9" : "IS 800:2007 Section 11"));
+      if (tw.slenderFails.length) out.push(f("error", "tower-slender", `${tw.slenderFails.length} member(s) exceed the slenderness limit`, `Worst KL/r ${round2(Math.max(...tw.slenderFails.map((x) => x.KLr)), 1)} (${tw.slenderFails[0].group}). Limit 180 where the member is in compression under dead + imposed load, 250 where compression comes only from wind. Effective length factor K = ${T.kFactor}; cl 7.2.4 allows 0.7 to 1.0 for members of braced frames.`, "Supporting structure", "IS 800:2007 cl 3.8, Table 3"));
+      if ((tw.bolts.worst?.ratio ?? 0) > 1) out.push(f("error", "tower-bolts", "Leg anchor bolts over-stressed", `Interaction ${round2(tw.bolts.worst.ratio, 2)} in ${tw.bolts.worst.name}.`, "Supporting structure", "IS 800:2007 cl 11.6.2.5 / 10.3.6"));
+      const isCorner = (x) => /^S-S(45|135|225|315)[ab]$/.test(x.id); const face = tw.wsReactions.filter((x) => !isCorner(x)); const corner = tw.wsReactions.filter(isCorner);
+      const maxC = (rows) => Math.max(...rows.flatMap((x) => x.legs.map((l) => l[1])));
+      if (corner.length && maxC(corner) > 1.05 * maxC(face)) out.push(f("warning", "tower-corner", "Wind onto a corner governs the legs", `Largest leg compression ${Math.round(maxC(corner))} kg with wind onto a corner against ${Math.round(maxC(face))} kg with wind onto a face. A design checked for face wind only would miss this.`, "Supporting structure", "IS 875 (Part 3):2015 cl 7.4.3.5, Table 34"));
+      out.push(f("warning", "tower-fy", `Tower tube yield strength taken as ${T.fy} kg/cm2`, "IS 1239 (Part 1) gives a minimum tensile strength (320 MPa) but no yield strength. The yield strength used must be guaranteed by the purchase specification or mill certificates.", "Supporting structure", "IS 1239 (Part 1):2004 cl 14.1"));
+      if (tw.seismic) {
+        const sz = tw.seismic;
+        out.push(f("info", "tower-seismic", "Seismic by response spectrum on the stack + tower frame", `${sz.nModes} modes, SRSS, plus the missing-mass residual at zero period. R = ${sz.R} (braced frame), I = ${sz.I}, Z = ${sz.Z}, seismic weight ${Math.round(sz.seismicWeight)} kg (dead + ${Math.round(sz.liveFraction * 100)} % imposed). Base shear ${Math.round(sz.baseShearX)} kg (x) / ${Math.round(sz.baseShearZ)} kg (z). The stack's seismic moments for the shell, flanges and base come from this analysis.`, "Supporting structure", "IS 1893 (Part 1):2016 cl 7.7.5; Table 9"));
+        if (Math.min(sz.participationX, sz.participationZ) < 0.9) out.push(f("advice", "tower-mass", `Modal mass participation ${Math.round(Math.min(sz.participationX, sz.participationZ) * 100)} %`, "Below 90 % in the modes computed; the missing mass is added as a rigid residual at Sa/g = 1, as IS 1893 allows.", "Supporting structure", "IS 1893 (Part 1):2016 cl 7.7.5.2"));
+        if (sz.legacyEdition) out.push(f("warning", "tower-seis-edition", "Tower seismic uses the IS 1893:2002/2016 spectrum", "IS 1893:1984 is selected for the stack; the supporting tower is analysed with the current spectrum and R from Table 9.", "Supporting structure"));
+      } else out.push(f("warning", "tower-seismic", "Seismic not analysed for the supporting tower", "No seismic zone factor available.", "Supporting structure", "IS 1893"));
+      if (tw.modes[0].frequency < 1) out.push(f("warning", "tower-dynamic", `First frequency ${round2(tw.modes[0].frequency, 2)} Hz is below 1 Hz`, "Structures below 1 Hz must be examined for dynamic wind effects. The tower is analysed with static (3 s gust) wind only.", "Supporting structure", "IS 875 (Part 3):2015 cl 9.1"));
+      if (tw.zones.some((z) => z.phiOutside)) out.push(f("warning", "tower-phi", "Solidity ratio above 0.5", "Table 34 stops at 0.5; the last row has been used.", "Supporting structure", "IS 875 (Part 3):2015 Table 34"));
+      if (tw.members && JSON.stringify(T).includes("ISMC")) out.push(f("advice", "tower-channel", "Strut channel properties to confirm", "Channel struts use SP 6 section properties; confirm against the purchase standard. Channels are checked with buckling class c.", "Supporting structure"));
+      if (tw.config.uniformDiameter ?? true) out.push(f("info", "tower-uniform", "Uniform stack diameter (no flare)", `Structurally supported: the stack is one cylinder, ID ${g.topId} mm from base to top. The flare inputs on the Geometry tab are not used.`, "Supporting structure"));
+      if (tw.config.ladderOnTower ?? true) out.push(f("info", "tower-ladder", "Cat ladder on the tower, outside", `The ladder runs outside the tower face from ground to the top platform (EL ${round2(tw.geometry.top, 2)} m). Its weight and wind act on the two legs of that face; the stack ladder inputs are not used.`, "Supporting structure"));
+      if (tw.geometry.top > H + 1e-9) out.push(f("error", "tower-tall", "Tower is taller than the stack", `Top platform at ${round2(tw.geometry.top, 2)} m is above the stack top at ${H} m. Lower the tower levels.`, "Supporting structure"));
+      const askedTies = (T.tieLevels || []).map(Number); const usedTies = tw.geometry.ties;
+      if (askedTies.some((v) => !usedTies.some((u) => Math.abs(u - v) < 1e-6))) out.push(f("warning", "tower-ties", "Some tie levels were not used", `Tie levels must be horizontal levels and not above the stack top. Entered: ${askedTies.join(", ")} m; used: ${usedTies.join(", ") || "none"} m.`, "Supporting structure"));
+      if (!usedTies.length) out.push(f("error", "tower-noties", "The stack is not tied to the tower", "No usable tie level: the stack is analysed as a free cantilever inside the tower.", "Supporting structure"));
+      if (tw.weak.length) out.push(f("error", "tower-weak", "Unrestrained degrees of freedom in the tower model", `${tw.weak.length} free degree(s) of freedom had no stiffness.`, "Supporting structure"));
+    }
+    if (H <= 0) out.push(f("error", "H-zero", "Total height must be greater than zero", "Nothing can be calculated until a height is set.", "Geometry"));
+    else if (H < 6) out.push(f("warning", "H-small", `Total height of ${H} m is unusually short`, "Below about 6 m a self-supporting stack is rarely the right form \u2014 check whether a guyed or braced stack is intended.", "Geometry"));
+    if (g.flareBottomId < g.topId) {
+      out.push(f("error", "flare-inverted", "Flare bottom is narrower than the top", `Bottom ID ${g.flareBottomId} mm is less than top ID ${g.topId} mm, which inverts the taper.`, "Geometry"));
+    } else {
+      const min = minimumFlareBottomId(i);
+      if (g.flareBottomId < min && !(r.tower && (r.tower.config.uniformDiameter ?? true))) {
+        out.push(f("warning", "flare-min", "Flare bottom diameter below the code minimum", `${g.flareBottomId} mm against a minimum of ${min} mm derived from the top-plate sizing chain.`, "Geometry", "IS 6533-2 cl.7.2.4(c)"));
+      }
+    }
+    const flareH = r.geometryInfo.flareHeight;
+    {
+      const coneLen = r.zones.filter((z) => z.type === "cone").reduce((a, z) => a + z.length, 0);
+      if (flareH > 0 && Math.abs(coneLen - flareH) > 0.01) out.push(f("error", "flare-cone-mismatch", "Conical zones do not match the flare height", `The conical zones add up to ${round2(coneLen, 2)} m but the flare height is ${round2(flareH, 2)} m. The analysis tapers the shell over ${round2(flareH, 2)} m while the fabrication zones assume ${round2(coneLen, 2)} m, so the drawings and the calculation describe different shells. Make the conical zone lengths add up to the flare height (or set the flare height to ${round2(coneLen, 2)} m).`, "Geometry", "IS 6533-2 cl 7.2.4"));
+    }
+    if (flareH > H) out.push(f("error", "flare-tall", "Flare height exceeds the total height", `Flare of ${flareH} m in a ${H} m stack leaves no cylindrical section.`, "Geometry"));
+    else if (!r.tower && flareH < H / 3 - 1e-6) out.push(f("warning", "flare-third", "Flare height is less than H/3", `${flareH} m against the ${round2(H / 3, 2)} m the clause sets as the lower bound. Auto value would be ${autoFlareHeight(i)} m.`, "Geometry", "IS 6533-2 cl.7.2.4(a)"));
+    const baseOd = r.segments[r.segments.length - 1]?.avgOd ?? 0;
+    const slenderness = baseOd > 0 ? H * 1e3 / baseOd : 0;
+    if (!r.tower && slenderness > 30) out.push(f("advice", "slender", "Very slender stack", `Height-to-base-diameter ratio of ${round2(slenderness, 1)}. Expect deflection and vortex shedding to govern rather than stress.`, "Geometry"));
+    if (Math.abs(r.geometryInfo.zoneLengthSum - H) > 1e-6) {
+      out.push(f("error", "zone-sum", "Zone lengths do not sum to the total height", `Zones total ${round2(r.geometryInfo.zoneLengthSum, 3)} m against H = ${H} m.`, "Shell zones"));
+    }
+    const stubs = r.zones.filter((z) => z.length < g.minZoneLength);
+    if (stubs.length) {
+      out.push(f("warning", "zone-stub", "Very short shell course", `Zone ${stubs.map((z) => `${z.index} (${z.length} m)`).join(", ")} \u2014 shorter than the ${g.minZoneLength} m minimum you set. A stub is awkward to roll and buys an extra circumferential seam for nothing. Reduce the course count for that run, or set the lengths by hand.`, "Shell fabrication zones"));
+    }
+    for (const z of r.zones) {
+      const floor = codeFloorThickness(z.bottomId, i);
+      if (z.thickness < floor - 1e-9) {
+        out.push(f("error", `t-floor-${z.index}`, `Zone ${z.index} is below the code minimum thickness`, `${z.thickness} mm nominal against a floor of ${floor} mm \u2014 max(6, OD/500), which the corrosion allowance sits inside rather than on top of.`, "Shell zones", "IS 6533-2 cl.7.3.1"));
+      } else if (z.thickness < z.governingThickness - 1e-9) {
+        const rows = r.stability.filter((row) => row.zoneIndex === z.index);
+        const worst2 = rows.length ? rows.reduce((a, b) => b.ratio > a.ratio ? b : a) : null;
+        out.push(f(
+          "warning",
+          `t-gov-${z.index}`,
+          `Zone ${z.index} thickness does not satisfy the buckling check`,
+          worst2?.diagnosis.note || `${z.thickness} mm fitted; ${z.governingThickness} mm needed to bring utilisation inside the allowable.`,
+          "Shell zones",
+          "IS 6533-2 Annex C"
+        ));
+      }
+    }
+    const thinFlanges = r.flanges.filter((fl) => fl.thickness < 6);
+    if (thinFlanges.length) {
+      out.push(f("error", "flange-min", "Flange plate below the 6 mm minimum", `Flange ${thinFlanges.map((x) => x.index).join(", ")} at ${thinFlanges.map((x) => x.thickness).join(", ")} mm. The minimum applies to the nominal plate, corrosion allowance included.`, "Shell flange joints", "IS 6533-2 cl.7.3.4"));
+    }
+    if (r.base.slopingAngleStatus !== "PASS") {
+      out.push(f(r.base.slopingAngle < 58 ? "error" : "warning", "chair-angle", "Gusset sloping edge below 60\xB0", `${round2(r.base.slopingAngle, 1)}\xB0 to the horizontal. Raise the chair height or narrow the gusset \u2014 at a fixed 60\xB0 the chair must be at least gusset width \xD7 tan 60\xB0.`, "Base design", "IS 6533-2 cl.10.2"));
+    }
+    if (r.pDelta && r.pDelta.anyDiverged) {
+      out.push(f("error", "pdelta-diverged", "P-delta iteration did not settle", `The second-order iteration did not converge for at least one load case. The vertical load is close to the elastic critical load (P/Pcr about ${round2(r.pDelta.pOverPcr, 2)}). The shell is too slender or too heavy for this analysis; stiffen it before relying on any result.`, "Stability", "Second-order analysis"));
+    } else if (r.pDelta && r.pDelta.significant) {
+      const w = r.pDelta.rows.find((x) => x.key === "WLG");
+      out.push(f(r.pDelta.applied ? "advice" : "warning", "pdelta-significant", r.pDelta.applied ? "P-delta effect is significant (included)" : "P-delta effect is significant and not included", `Second-order effects raise the base moment by ${round2(w ? w.increasePct : 0, 1)} % under wind (P/Pcr about ${round2(r.pDelta.pOverPcr, 3)}). ${r.pDelta.applied ? "It is included in the design moments." : "Switch P-delta on under Assumptions to include it in the design."}`, "Stability", "Second-order analysis"));
+    }
+    if (r.ovalling && r.ovalling.anyNeeded) {
+      const bad = r.ovalling.rows.filter((x) => x.ringsNeeded).map((x) => `zone ${x.index} (t ${round2(x.thicknessMm, 1)} mm against D/300 = ${round2(x.minThicknessMm, 1)} mm)`).join(", ");
+      out.push(f("warning", "ovalling", "Stiffening rings required against ovalling", `${bad}. IS 6533 Part 2 cl. A-9: add stiffening rings at the top${r.ovalling.ringsLowerDown ? " and lower down (height exceeds 20 diameters)" : ""}, at most 1500 \xD7 shell thickness apart, with circumferential stiffness at least that of a shell D/200 thick. A ring design is in the Stability section of the report (${round2(r.ovalling.ringWeightKg, 0)} kg of rings, not yet included in the loads).`, "Shell", "IS 6533-2 cl. A-9"));
+    }
+    if (r.base.geometry.gussetHeight < r.base.minClearGap - 1e-6) {
+      out.push(f("warning", "chair-gap", "Clear gap between plates is small", `The gap between base plate and top plate is ${r.base.geometry.gussetHeight} mm against the minimum of ${round2(r.base.minClearGap, 0)} mm set under Base design. Welding and nut access get tight. Raise the chair height or clear the chair-height entry to let it size itself.`, "Base design", "Shop practice (assumed minimum)"));
+    }
+    if (!r.base.gussetReachesEdge) {
+      out.push(f("warning", "chair-reach", "Gussets do not reach the base plate edge", `Gusset width ${r.base.geometry.gussetAvgWidth} mm against an overhang of ${round2((r.base.geometry.basePlateOd - (r.zones[r.zones.length - 1].bottomId + 2 * r.zones[r.zones.length - 1].thickness)) / 2, 0)} mm. The plate is unsupported beyond the gusset.`, "Base design", "IS 6533-2 cl.10.2"));
+    }
+    if (r.base.skirtAtChairStatus !== "PASS") {
+      out.push(f(r.base.skirtUtilisation > 1 ? "error" : "warning", "skirt-chair", "Skirt too thin for local bending at the chair", `Eq 10.59 asks for ${round2(r.base.skirtRequiredAtChair, 2)} mm of sound wall; ${round2(r.base.skirtFitted, 1)} mm is fitted less corrosion allowance. Raising the chair helps only as 1/\u221Ah \u2014 adding gussets is usually the better move, since it cuts both the bolt load and the arc between them.`, "Base design", "B&Y Eq 10.59"));
+    }
+    if (r.base.geometry.gussetThickness < r.base.gussetRequiredThickness) {
+      out.push(f("warning", "gusset-column", "Gusset thinner than the column check requires", `${r.base.geometry.gussetThickness} mm fitted against ${round2(r.base.gussetRequiredThickness, 2)} mm required, corrosion allowance included. No credit is taken for the shell-to-gusset weld.`, "Base design", "Brownell & Young Ch.10"));
+    }
+    if (r.base.embedmentStatus !== "PASS") {
+      out.push(f("error", "bolt-embedment", "Anchor bolt embedment below the required length", `${round2(r.base.embedmentProvided, 0)} mm provided against ${round2(r.base.embedmentRequired, 0)} mm required, the larger of bond ${round2(r.base.embedmentBondRequired, 0)} mm (IS 456:2000 cl 26.2.1) and concrete cone breakout ${round2(r.base.embedmentConeRequired, 0)} mm (ACI 318 Ch 17; IS has no cone provision). Clear the override to let the tool size it, or lengthen the bolt.`, "Base design", "IS 456 cl 26.2.1 / ACI 318 Ch 17"));
+    }
+    const bg = r.base.geometry;
+    const thinParts = [];
+    if (bg.basePlateThickness < 8) thinParts.push(`base plate ${bg.basePlateThickness} mm`);
+    if (bg.topPlateThickness < 8) thinParts.push(`top plate ${bg.topPlateThickness} mm`);
+    if (bg.gussetThickness < 8) thinParts.push(`gusset ${bg.gussetThickness} mm`);
+    if (thinParts.length) {
+      out.push(f("warning", "support-min", "Supporting steelwork below the 8 mm minimum", `${thinParts.join(", ")}. Steelwork exposed to weather takes 8 mm rather than the 6 mm that applies to the shell.`, "Base design", "IS 6533-2 cl.7.3"));
+    }
+    const allowance = i.materials.corrosionInternal + i.materials.corrosionExternal;
+    for (const z of r.zones) {
+      const sound = z.thickness - allowance;
+      if (sound <= 0) {
+        out.push(f("error", `t-sound-${z.index}`, `Zone ${z.index} has no wall left after corrosion`, `${z.thickness} mm nominal less ${allowance} mm allowance leaves ${round2(sound, 1)} mm to carry load.`, "Shell zones"));
+      } else if (sound < 3) {
+        out.push(f("warning", `t-thin-${z.index}`, `Zone ${z.index} has a very thin corroded wall`, `${z.thickness} mm nominal less ${allowance} mm allowance leaves ${round2(sound, 1)} mm. The stability check runs on that, not on the plate you buy.`, "Shell zones", "IS 6533-2 Annex C"));
+      }
+    }
+    const hotBolts = r.flanges.filter((fl) => fl.boltRatio > 1);
+    if (hotBolts.length) {
+      out.push(f("error", "flange-bolt", "Flange bolts are overstressed", `Joint ${hotBolts.map((x) => x.index).join(", ")} at ${hotBolts.map((x) => Math.round(x.boltRatio * 100) + " %").join(", ")} of allowable. Thickening the plate will not help \u2014 increase the bolt count or size.`, "Shell flange joints"));
+    }
+    const run = g.ladderFromEl - g.ladderToEl;
+    if (run < 0) out.push(f("error", "ladder-inverted", "Ladder runs downwards", `From EL ${g.ladderFromEl} m to EL ${g.ladderToEl} m.`, "Geometry"));
+    else if (run > 20) {
+      const cuts = [g.ladderToEl, ...g.platforms.map((p) => p.el).filter((e) => e > g.ladderToEl && e < g.ladderFromEl), g.ladderFromEl].sort((a, b) => a - b);
+      let longest = 0;
+      for (let k = 1; k < cuts.length; k++) longest = Math.max(longest, cuts[k] - cuts[k - 1]);
+      if (longest > 20) out.push(f("warning", "ladder-long", "Ladder section exceeds 20 m without an intermediate landing", `Longest unbroken section is ${round2(longest, 1)} m (ladder EL ${g.ladderFromEl} to ${g.ladderToEl} m, ${run > 20 ? "total " + round2(run, 1) + " m" : ""}). Add a landing platform inside the ladder range to break it.`, "Geometry", "IS 6533-2 cl.10.10.2.2"));
+    }
+    const outside = g.platforms.filter((p) => p.el < 0 || p.el > H);
+    if (outside.length) out.push(f("error", "plat-range", "Platform outside the stack", `${outside.length} platform(s) at an elevation below 0 or above ${H} m.`, "Platforms"));
+    const els = g.platforms.map((p) => p.el);
+    if (new Set(els).size !== els.length) out.push(f("warning", "plat-dup", "Two platforms share an elevation", "Their loads and wind areas will both be applied to the same segment.", "Platforms"));
+    const ca = allowance;
+    if (ca === 0) out.push(f("warning", "ca-zero", "No corrosion allowance", "A flue-gas stack with no allowance on either face is unusual \u2014 confirm the service is genuinely dry and non-corrosive.", "Materials"));
+    const ktRef = temperatureFactorKtReference(i.materials.shellDesignTemp);
+    if (i.assumptions.ktMode === "manual" && Math.abs(i.assumptions.ktAnnexC - ktRef) > 0.02) {
+      const generous = i.assumptions.ktAnnexC > ktRef;
+      out.push(f(
+        generous ? "warning" : "advice",
+        "kt-mismatch",
+        `Kt is set by hand${generous ? ", above the code table" : ""}`,
+        `Using ${i.assumptions.ktAnnexC} against ${round2(ktRef, 3)} interpolated from Table 4 at ${i.materials.shellDesignTemp} \xB0C \u2014 ${generous ? `${round2((i.assumptions.ktAnnexC / ktRef - 1) * 100, 1)} % more allowable stress than the clause permits` : "more conservative than the clause requires"}. Allowable buckling stress scales directly with this. Switch Kt to "from table" to follow the code.`,
+        "Assumptions",
+        "IS 6533-2 Annex C Table 4"
+      ));
+    }
+    if (i.materials.shellDesignTemp > 400) out.push(f("warning", "temp-high", "Design temperature beyond the tabulated range", `Table 4 ends at 400 \xB0C; ${i.materials.shellDesignTemp} \xB0C requires creep-range design data.`, "Materials"));
+    if (i.materials.steelDensity < 7.6 || i.materials.steelDensity > 8) {
+      out.push(f("warning", "density", "Steel density outside the usual range", `${i.materials.steelDensity} g/cc \u2014 structural steel is 7.85.`, "Materials"));
+    }
+    if (i.wind.basicWindSpeed < 33 || i.wind.basicWindSpeed > 55) {
+      out.push(f("warning", "vb-range", "Basic wind speed outside the mapped range", `${i.wind.basicWindSpeed} m/s. IS 875-3 Fig. 1 covers 33 to 55 m/s.`, "Wind", "IS 875-3 Fig. 1"));
+    }
+    if (![5, 25, 50, 100].includes(i.wind.designLife)) {
+      out.push(f("advice", "life-snap", "Design life snapped to the nearest tabulated row", `${i.wind.designLife} years is not a row in Table 1; k\u2081 = ${round2(r.wind.factors.k1, 3)} was taken from the closest.`, "Wind", "IS 875-3 Table 1"));
+    }
+    {
+      const k3v = Number(i.wind.k3 ?? 1);
+      if (!(k3v >= 1 && k3v <= 1.36)) out.push(f("error", "k3-range", "Topography factor k3 outside the code range", `k3 = ${k3v}. IS 875-3:2015 cl 6.3.3 gives k3 between 1.0 and 1.36.`, "Wind", "IS 875-3 cl 6.3.3"));
+      else if (i.wind.upwindSlopeDeg > 3 && k3v === 1) out.push(f("warning", "k3", "Upwind slope above 3\xB0 but k3 is still 1.0", `Upwind slope of ${i.wind.upwindSlopeDeg}\xB0 exceeds 3\xB0, so k3 must be worked out from IS 875-3 Annex C (hill or escarpment height, slope length and site position) and entered.`, "Wind", "IS 875-3 cl 6.3.3, Annex C"));
+      else if (i.wind.upwindSlopeDeg <= 3 && k3v > 1) out.push(f("advice", "k3-flat", "k3 above 1.0 on a flat site", `k3 = ${k3v} is entered but the upwind slope is ${i.wind.upwindSlopeDeg}\xB0. IS 875-3 cl 6.3.3 gives 1.0 at 3\xB0 or less \u2014 the higher value is conservative; record the reason for it.`, "Wind", "IS 875-3 cl 6.3.3"));
+    }
+    if (i.seismic.zone === "Custom" && (i.seismic.customZ < 0.1 || i.seismic.customZ > 0.36)) {
+      out.push(f("warning", "z-range", "Custom zone factor outside the code range", `Z = ${i.seismic.customZ}; the tabulated values run 0.10 to 0.36.`, "Seismic", "IS 1893-1 Table 2"));
+    }
+    if (i.assumptions.importanceFactorI < 1.5) {
+      out.push(f("advice", "imp-factor", "Importance factor below 1.5", `I = ${i.assumptions.importanceFactorI}. Table 9 gives 1.5 for a steel stack.`, "Assumptions", "IS 1893 (Part 4):2015 Table 9"));
+    }
+    if (i.dynamics.dampingBeta < 0.01 || i.dynamics.dampingBeta > 0.05) {
+      out.push(f("warning", "damping", "Damping outside the usual range", `\u03B2 = ${i.dynamics.dampingBeta}. Welded steel is normally 0.02; the gust factor is sensitive to this.`, "Dynamic data"));
+    }
+    const pair = (d, t, name, where) => {
+      if (d > 0 !== t > 0) {
+        out.push(f("warning", `${name}-half`, `${name} is only half specified`, `Density ${d} and thickness ${t} \u2014 one is zero and the other is not, so the weight comes out as zero.`, where));
+      }
+    };
+    pair(i.allowances.liningDensity, i.allowances.liningThickness, "Lining", "Unit weights & allowances");
+    pair(i.allowances.insulationDensity, i.allowances.insulationThickness, "Insulation", "Unit weights & allowances");
+    if (r.across.required && i.allowances.strakeThickness <= 0) {
+      out.push(f("error", "strake-t", "Strakes are required but have no thickness", "The across-wind check calls for helical strakes; their weight and wind area are being taken as zero.", "Unit weights & allowances"));
+    }
+    const assumed = i.assumptions.assumedBasePartsKg;
+    const computed = r.base.computedWeight;
+    const drift = assumed > 0 ? Math.abs(computed - assumed) / assumed : 1;
+    if (drift > 0.2) {
+      out.push(f("warning", "base-parts", "Assumed base-parts weight is out of step with the detail", `Assumed ${round2(assumed, 0)} kg; the plates, gussets and bolts as detailed come to ${round2(computed, 0)} kg. This is a fixed point rather than a judgement \u2014 use "Resolve base parts from the detail" under Assumptions to settle it. It feeds the total weight, the frequency and the seismic base shear.`, "Assumptions"));
+    }
+    if (!r.padFooting.specified) {
+      out.push(f("advice", "footing-unspecified", "Concrete footing not yet checked against real soil data", `The overturning check above (FOS ${round2(r.globalStability.fosOverturning, 2)}) uses only the chimney's own steel weight, which cannot resist overturning on its own on a stack this tall. A pad ${round2(r.padFooting.L, 1)} m square \xD7 ${round2(r.padFooting.Dmm, 0)} mm is shown for reference, but the pass/fail check stays inactive until your site's allowable soil bearing capacity is entered under Concrete footing.`, "10b \xB7 Concrete footing"));
+    } else if (r.padFooting.status === "CHECK") {
+      const p = r.padFooting, reasons = [];
+      if (p.fos < p.requiredFos) reasons.push(`FOS ${round2(p.fos, 2)} against ${round2(p.requiredFos, 2)} required`);
+      if (p.e > p.kern) reasons.push(`eccentricity ${round2(p.e, 2)} m exceeds the ${round2(p.kern, 2)} m kern limit \u2014 the far edge would see soil tension`);
+      if (p.qMax > p.allowableBearingKpa) reasons.push(`peak bearing pressure ${round2(p.qMax, 0)} kPa exceeds the ${round2(p.allowableBearingKpa, 0)} kPa allowable`);
+      if (!p.flexOk) reasons.push("pad flexure exceeds the limiting moment of the section");
+      if (!p.shearOk) reasons.push(`one-way shear ${round2(p.tauV, 2)} N/mm\xB2 exceeds ${round2(p.tauC, 2)}`);
+      if (!p.punchOk) reasons.push(`punching shear ${round2(p.tauPunch, 2)} N/mm\xB2 exceeds ${round2(p.tauPunchAll, 2)}`);
+      if (!p.embedOk) reasons.push(`anchor bolt embedment ${round2(p.embedmentMm, 0)} mm does not fit in ${round2(p.embedAvail, 0)} mm of pedestal and pad`);
+      if (!p.pedestal.ok) reasons.push("pedestal bending exceeds the limiting moment of the section");
+      out.push(f("warning", "footing-fail", "RC pad footing does not clear one or more checks", `${reasons.join("; ")}. Enlarge the pad or pedestal, or leave the sizes at 0 to size them automatically.`, "10b \xB7 Concrete footing"));
+    }
+    if (r.base.anchorPlateOverrideWasTooSmall) {
+      out.push(f("warning", "anchor-plate-floor", "Anchor plate override was too small to be physically meaningful", `The entered side length didn't clear the nut across-flats and left no positive net bearing area once the bolt hole is subtracted. Raised to ${round2(r.base.anchorPlateSide, 0)} mm, the smallest geometrically valid size \u2014 the bearing and bending checks below reflect that corrected size, not the value entered.`, "10 \xB7 Base design"));
+    }
+    if (r.base.anchorPlateThicknessIsAutoSized) {
+      out.push(f("warning", "anchor-plate-thickness-unverified", "Anchor plate thickness is an interpolated estimate, not a verified design value", `${round2(r.base.anchorPlateThickness, 0)} mm is a quadratic interpolation through the only three real, independently documented thicknesses available (25 mm at a 30 mm bolt, 32 mm at a 42 mm bolt, 45 mm at a 56 mm bolt), floored by this tool's own cantilever-plate bending check as a lower bound. That fit matches all three real designs exactly, but three points fit to three unknowns leaves no spare data to confirm it with \u2014 it's the same limitation an earlier linear (two-point) version of this estimate had, and that version was directly disproven by a third real design once it appeared (predicted ~21 mm at a 30 mm bolt; the real design used 25 mm). Reliable within 30-56 mm bolts, unconfirmed further out. Confirm this thickness against a structural engineer's own calculation, a vendor standard, or more reference designs before fabrication.`, "10 \xB7 Base design"));
+    }
+    if (r.base.anchorPlateBearingStatus === "CHECK" || r.base.anchorPlateBendingStatus === "CHECK") {
+      out.push(f("warning", "anchor-plate-check", "Anchor plate does not clear its own bearing or bending check", `Bearing ${round2(r.base.anchorPlateBearingStress, 1)} vs ${round2(r.base.anchorPlateBearingAllowable, 1)} kg/cm\xB2, bending ${round2(r.base.anchorPlateBendingStress, 1)} vs ${round2(r.base.allowableBending, 1)} kg/cm\xB2. Side length is set to 3\xD7 the bolt diameter, verified against two real designs; the bending check itself is the known-incomplete one flagged separately above. A full concrete cone-breakout check (IS 2911 or ACI 318 Appendix D) is not implemented.`, "10 \xB7 Base design"));
+    } else if (r.base.anchorPlateBearingStatus === "REVIEW" || r.base.anchorPlateBendingStatus === "REVIEW") {
+      out.push(f("advice", "anchor-plate-review", "Anchor plate is close to its own bearing or bending limit", `Bearing at ${round2(r.base.anchorPlateBearingStress / r.base.anchorPlateBearingAllowable * 100, 0)} % of allowable, bending at ${round2(r.base.anchorPlateBendingStress / r.base.allowableBending * 100, 0)} % \u2014 within margin, but close enough that a reviewer will ask about it.`, "10 \xB7 Base design"));
+    }
+    const flangeRings = r.flanges.reduce((s, fl) => s + flangeRingMassKg(fl, i.materials.steelDensity), 0);
+    if (flangeRings > 0.01 * r.summary.totalWeight) {
+      out.push(f("advice", "flange-mass", "Flange weight included via a second load pass", `The ${r.flanges.length} bolted joints weigh about ${round2(flangeRings, 0)} kg (${round2(flangeRings / r.summary.totalWeight * 100, 1)} % of the total). This is now folded into total weight, frequency and seismic base shear at each joint's real elevation -- see the Assumptions note on scope for what this second pass does and doesn't re-touch.`, "Unit weights & allowances"));
+    }
+    const crit = r.summary.criticalSection;
+    if (!crit.atBase && crit.baseVsPeak < 0.85) {
+      const junction = round2(H - r.geometryInfo.flareHeight, 1);
+      out.push(f("advice", "critical-not-base", "The base is not the critical section", `Peak utilisation is ${round2(crit.ratio * 100, 1)} % at EL ${round2(crit.el, 1)} m, near the flare junction at EL ${junction} m; the base runs at ${round2(crit.baseRatio * 100, 1)} %, only ${round2(crit.baseVsPeak * 100, 0)} % of the peak. Below the junction the section modulus grows faster than the moment, so plate added at the bottom does little for stability \u2014 check whether the base thickness is being driven by the anchorage, rolling or handling instead.`, "Stability", "IS 6533-2 Annex C"));
+    }
+    if (r.summary.status.deflection === "CHECK") {
+      out.push(f("warning", "deflection", "Deflection at the top exceeds the serviceability limit", `${round2(r.summary.topDeflectionCm, 2)} cm against ${round2(r.wind.allowableDeflectionCm, 2)} cm \u2014 H/${i.assumptions.deflectionLimitRatio} per cl.7.4.`, "Wind"));
+    } else if (r.summary.status.deflection === "REVIEW") {
+      out.push(f("advice", "deflection-near", "Deflection at the top is within 10 % of the serviceability limit", `${round2(r.summary.topDeflectionCm, 2)} cm against ${round2(r.wind.allowableDeflectionCm, 2)} cm (${round2(r.summary.topDeflectionCm / r.wind.allowableDeflectionCm * 100, 0)} %) \u2014 H/${i.assumptions.deflectionLimitRatio} per cl.7.4. Within the limit, so this passes.`, "Wind"));
+    }
+    out.push(f("advice", "gust-edition", "Gust factor follows the newer IS 875 (Part 3) method", `G = ${round2(r.gust.G, 3)}. The gust effectiveness factor is computed from the equations (turbulence intensity, length scale, background, size and energy factors), not read from the 1987 charts that older Dynastac-style reports use. Against four reference designs the tool's G ranged from 14 % below to 15 % above those reports, and the sign changes with height and terrain, so the two methods are not interchangeable. The terrain 2 and 3 turbulence intensity is interpolated between the category 1 and 4 expressions and has not been checked against the code text (LOOKUP). Treat gust-governed moments, bolt loads and base plate stresses accordingly, and compare with an older report only with this in mind.`, "Wind", "IS 875-3"));
+    const T = r.frequency.period;
+    const corner = i.seismic.soil === "Hard/Rock" ? 0.4 : i.seismic.soil === "Medium" ? 0.55 : 0.67;
+    if (T > corner) {
+      out.push(f("advice", "spectrum-branch", "Period is beyond the spectrum corner", `T = ${round2(T, 3)} s against a corner of ${corner} s, so Sa/g uses the descending branch. A source design that held the 2.5 plateau would give higher seismic forces.`, "Seismic", "IS 1893-1 Annex B"));
+    }
+    if (r.frequency.f1 < 0.5) {
+      out.push(f("advice", "flexible", "Flexible stack", `f\u2081 = ${round2(r.frequency.f1, 3)} Hz. Dynamic response will dominate; check the gust-factor result carefully against the static case.`, "Load cases"));
+    }
+    const cRatio = r.across.slendernessC / r.across.allowableC;
+    if (!r.across.required && cRatio > 0.9) {
+      out.push(f("advice", "across-margin", "Across-wind check passes by a narrow margin", `C = ${round2(r.across.slendernessC, 3)} against an allowable of ${r.across.allowableC}. A small change in mass or stiffness will call for strakes.`, "Wind", "BS 4076 cl.B3.3"));
+    }
+    if (i.strakesOverride === "No" && r.across.computed === "Yes") {
+      out.push(f("error", "strake-override-unsafe", "Strakes suppressed against the across-wind result", `The check calls for strakes \u2014 C = ${round2(r.across.slendernessC, 3)} against an allowable of ${r.across.allowableC}${r.across.check1 ? ", and the critical wind speed sits inside the dangerous range" : ""}. Setting the override to "No" removes them from the model but does not remove the vortex-shedding response.`, "Unit weights & allowances", "IS 6533-2 Annex A / BS 4076 cl.B3.3"));
+    } else if (i.strakesOverride) {
+      out.push(f("advice", "strake-override", `Strake decision manually set to "${i.strakesOverride}"`, `The computed decision was "${r.across.computed}".`, "Unit weights & allowances"));
+    }
+    const enabled = i.combinations.filter((c) => c.enabled);
+    if (enabled.length === 0) out.push(f("error", "no-combos", "No load combination is enabled", "Every section will report zero utilisation.", "Load combinations"));
+    if (!enabled.some((c) => c.foundation)) out.push(f("warning", "no-found-combo", "No combination feeds the foundation envelope", "The base design is being sized against zero moment.", "Load combinations"));
+    const order = { error: 0, warning: 1, advice: 2 };
+    return out.sort((a, b) => order[a.severity] - order[b.severity]);
+  }
+  var countBySeverity = (findings) => ({
+    error: findings.filter((x) => x.severity === "error").length,
+    warning: findings.filter((x) => x.severity === "warning").length,
+    advice: findings.filter((x) => x.severity === "advice").length
+  });
+
+  // src/engine/modal.ts
+  function unitLoadDeflections(segments, nodeCount, loadNode) {
+    const nodeMoment = [];
+    for (let i = 0; i < nodeCount; i += 1) {
+      const lever = i - loadNode;
+      nodeMoment.push(lever > 0 ? lever : 0);
+    }
+    const field = curvature(segments, nodeMoment);
+    const out = [];
+    for (let n2 = 0; n2 < nodeCount; n2 += 1) {
+      let d = 0;
+      for (let s = n2; s < field.phi.length; s += 1) {
+        d += field.phi[s] * 100 * (field.x[s] - n2 * 100);
+      }
+      out.push(d);
+    }
+    return out;
+  }
+  function modalAnalysis(segments, nodes, maxModes = 3) {
+    const n2 = nodes.length;
+    const masses = nodes.map((x) => x.mass);
+    const F = [];
+    for (let j = 0; j < n2; j += 1) F.push(unitLoadDeflections(segments, n2, j));
+    const Fij = Array.from({ length: n2 }, (_, i) => Array.from({ length: n2 }, (_2, j) => F[j][i]));
+    let maxAbs = 0;
+    let recipErr = 0;
+    for (let i = 0; i < n2; i += 1) {
+      for (let j = 0; j < n2; j += 1) {
+        maxAbs = Math.max(maxAbs, Math.abs(Fij[i][j]));
+        recipErr = Math.max(recipErr, Math.abs(Fij[i][j] - Fij[j][i]));
+      }
+    }
+    const reciprocityError = maxAbs > 0 ? recipErr / maxAbs : 0;
+    const D = Fij.map((row) => row.map((v, j) => v * masses[j]));
+    const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+    const massDot = (a, b) => a.reduce((s, v, i) => s + masses[i] * v * b[i], 0);
+    const modes = [];
+    const found = [];
+    let converged = true;
+    for (let m = 0; m < Math.min(maxModes, n2 - 1); m += 1) {
+      let v = Array.from({ length: n2 }, (_, i) => Math.sin((m + 1) * Math.PI * (n2 - 1 - i) / (2 * (n2 - 1))) || 1e-3);
+      let lambda = 0;
+      let ok = false;
+      for (let iter = 0; iter < 2e3; iter += 1) {
+        for (const f2 of found) {
+          const c = massDot(v, f2) / massDot(f2, f2);
+          v = v.map((x, i) => x - c * f2[i]);
+        }
+        const w = D.map((row) => dot(row, v));
+        const norm = Math.sqrt(dot(w, w));
+        if (!Number.isFinite(norm) || norm === 0) {
+          ok = false;
+          break;
+        }
+        const next = w.map((x) => x / norm);
+        const delta = Math.max(...next.map((x, i) => Math.abs(Math.abs(x) - Math.abs(v[i]))));
+        v = next;
+        lambda = norm;
+        if (delta < 1e-12) {
+          ok = true;
+          break;
+        }
+      }
+      if (!ok) converged = false;
+      const omega = lambda > 0 ? Math.sqrt(G_ACCEL / lambda) : 0;
+      const top = v[0] || 1;
+      const shape = v.map((x) => x / top);
+      const sumMPhi = shape.reduce((s, p, i) => s + masses[i] * p, 0);
+      const sumMPhi2 = shape.reduce((s, p, i) => s + masses[i] * p * p, 0);
+      const totalMass = masses.reduce((s, x) => s + x, 0);
+      modes.push({
+        index: m + 1,
+        frequency: omega / (2 * Math.PI),
+        period: omega > 0 ? 2 * Math.PI / omega : 0,
+        shape,
+        participation: sumMPhi2 > 0 ? sumMPhi / sumMPhi2 : 0,
+        massParticipation: sumMPhi2 > 0 && totalMass > 0 ? sumMPhi * sumMPhi / (sumMPhi2 * totalMass) : 0
+      });
+      found.push(v);
+    }
+    return {
+      modes,
+      cumulativeMass: modes.reduce((s, x) => s + x.massParticipation, 0),
+      reciprocityError,
+      converged
+    };
+  }
+
+  // src/engine/solve.ts
+  var worst = (a, b) => a === "CHECK" || b === "CHECK" ? "CHECK" : a === "REVIEW" || b === "REVIEW" ? "REVIEW" : "PASS";
+  function solve(input0) {
+    // Structurally supported with the ladder on the tower (default): the stack carries no ladder; the cat ladder
+    // runs outside one tower face from ground to the top platform and its weight and wind go to the tower legs.
+    let input = (input0.support?.type === "structural" && (input0.support?.tower?.ladderOnTower ?? true))
+      ? { ...input0, geometry: { ...input0.geometry, ladderFromEl: 0, ladderToEl: 0 }, stackLadderMoved: { fromEl: input0.geometry.ladderFromEl, toEl: input0.geometry.ladderToEl } }
+      : input0;
+    // Structurally supported stacks are a uniform cylinder (top diameter = bottom diameter, no flare): the tower,
+    // not a flared base, takes the overturning. The flare inputs are kept but not used unless "flared" is chosen
+    // (for example an existing flared stack that is being extended and braced, as at Ankleshwar).
+    if (input.support?.type === "structural" && (input.support?.tower?.uniformDiameter ?? true)) {
+      const g0 = input.geometry;
+      input = { ...input, geometry: { ...g0, flareHeightOverride: 0, flareBottomId: g0.topId, cylindricalZones: Math.max(1, Math.round(g0.cylindricalZones || 1)) + Math.max(0, Math.round(g0.conicalZones || 0)), conicalZones: 0 } };
+    }
+    E_ACTIVE = femElasticModulus(input);
+    const useFem = !!input.assumptions.femSolver;
+    const zones = buildZones(input);
+    const segments = buildSegments(input, zones);
+    const flareH = flareHeight(input);
+    const noStrakes = { required: false, topSegments: 0, widthMm: 0 };
+    const preLoads = computeLoads(input, zones, segments, noStrakes);
+    const nodes1 = lumpedMasses(input, segments, preLoads);
+    let frequency1 = naturalFrequency(segments, nodes1);
+    if (useFem) {
+      const m1 = femModal(input, segments, nodes1, 1).modes[0];
+      frequency1 = { ...frequency1, f1: m1.frequency, period: m1.period };
+    }
+    const structural = isStructural(input);
+    let towerRefDeflCm, towerCtx;
+    if (structural) {
+      // Structurally supported: the first frequency comes from the stack + tower frame model, not the free cantilever.
+      const tm = towerModal(input, segments, preLoads, E_ACTIVE, lateralForces(input, zones, segments, segments.map(() => 101.9716), {}));
+      frequency1 = { ...frequency1, f1: tm.frequency, period: tm.period };
+      towerRefDeflCm = tm.refDeflectionCm; towerCtx = tm.ctx;
+    }
+    const across = acrossWind(input, zones, segments, preLoads, frequency1.f1, structural ? towerRefDeflCm : void 0);
+    const loads1 = computeLoads(input, zones, segments, {
+      required: across.required,
+      topSegments: across.topThirdSegments,
+      widthMm: across.strakeWidthMm
+    });
+    const grandTotal1 = loads1.reduce((s, l) => s + l.totalWithStrakes, 0) + input.assumptions.assumedBasePartsKg;
+    const totalImposed = loads1.reduce((s, l) => s + l.imposed, 0);
+    const area = projectedArea(input, segments);
+    const ka = areaAveragingKa(area);
+    const gustPressures = designPressures(input, segments, ka, "gust");
+    const sf = input.assumptions.shapeFactors;
+    const deflectionForces = lateralForces(
+      input,
+      zones,
+      segments,
+      gustPressures.map((p) => p.pd),
+      { uniform: sf.deflectionUniform || void 0 }
+    );
+    const momentAreaDeflectionCm = topDeflection(segments, deflectionForces);
+    const femDeflection = femStatic(input, segments, deflectionForces);
+    let topDeflectionCm = useFem ? femDeflection.topDeflectionCm : momentAreaDeflectionCm;
+    const deflectionCase = assembleCase(deflectionForces);
+    const strakeOpt = { required: across.required, topSegments: across.topThirdSegments };
+    const staticComponents = lateralForceComponents(
+      input,
+      zones,
+      segments,
+      gustPressures.map((p) => p.pd),
+      { strakes: strakeOpt, includeDuct: true }
+    );
+    const staticWind = assembleCase(staticComponents.map((f2) => f2.total));
+    const gust = gustFactor(input, segments, frequency1.f1);
+    const hourlyPressures = designPressures(input, segments, ka, "hourly");
+    const gefComponents = lateralForceComponents(
+      input,
+      zones,
+      segments,
+      hourlyPressures.map((p) => p.pd),
+      { strakes: strakeOpt, gain: gust.G, includeDuct: true }
+    );
+    const gefWind = assembleCase(gefComponents.map((f2) => f2.total));
+    let tower = null;
+    if (structural) {
+      // Stack wind fields come from the 3D frame (stack tied to the tower), worst of 8 wind directions.
+      tower = towerAnalysis(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total) }, ka, E_ACTIVE, towerCtx, (() => {
+        const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
+        return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
+      })());
+      staticWind.moment = tower.fieldS.moment; staticWind.shear = tower.fieldS.shear;
+      staticWind.baseMoment = tower.fieldS.moment[tower.fieldS.moment.length - 1] ?? 0; staticWind.baseShear = tower.fieldS.shear[tower.fieldS.shear.length - 1] ?? 0;
+      gefWind.moment = tower.fieldG.moment; gefWind.shear = tower.fieldG.shear;
+      gefWind.baseMoment = tower.fieldG.moment[tower.fieldG.moment.length - 1] ?? 0; gefWind.baseShear = tower.fieldG.shear[tower.fieldG.shear.length - 1] ?? 0;
+      topDeflectionCm = tower.topDeflectionCm;
+    }
+    const seismic1 = seismicLoads(input, segments, nodes1, grandTotal1, frequency1.period, frequency1.cgHeight);
+    const nSegAll = segments.length;
+    const axialDL1 = [];
+    const axialLL = [];
+    let accDL1 = 0;
+    let accLL = 0;
+    for (let i = 0; i < nSegAll; i += 1) {
+      accDL1 += loads1[i].totalWithStrakes;
+      accLL += loads1[i].imposed;
+      axialDL1.push(accDL1);
+      axialLL.push(accLL);
+    }
+    const fields1 = {
+      DL: axialDL1,
+      LL: axialLL,
+      EQV: axialDL1.map((w) => 2 / 3 * seismic1.Ah * w),
+      moment: {
+        WLS: staticWind.moment,
+        WLG: gefWind.moment,
+        EQ: segments.map((_, i) => seismic1.distribution[i + 1]?.moment ?? 0)
+      },
+      shear: {
+        WLS: staticWind.shear,
+        WLG: gefWind.shear,
+        EQ: segments.map((_, i) => seismic1.distribution[i + 1]?.shear ?? 0)
+      }
+    };
+    const flanges1 = flangeDesign(input, zones, loads1, fields1);
+    const flangeMassBySegment = new Array(segments.length).fill(0);
+    for (const fl of flanges1) {
+      const mass = flangeRingMassKg(fl, input.materials.steelDensity);
+      const idx = segments.findIndex((s, i) => fl.el >= s.elBottom && fl.el < s.elTop + (i === 0 ? 1e-4 : 0));
+      const target = idx >= 0 ? idx : 0;
+      flangeMassBySegment[target] += mass;
+    }
+    const loads = loads1.map((l, i) => ({
+      ...l,
+      totalMass: l.totalMass + flangeMassBySegment[i],
+      totalWithStrakes: l.totalWithStrakes + flangeMassBySegment[i]
+    }));
+    const nodes = lumpedMasses(input, segments, loads);
+    const frequencySimple = naturalFrequency(segments, nodes);
+    const femModes = femModal(input, segments, nodes, 10);
+    const frequency = structural && tower ? { ...frequencySimple, f1: tower.modes[0].frequency, period: tower.modes[0].period, source: "stack + tower frame" }
+      : useFem ? { ...frequencySimple, f1: femModes.modes[0].frequency, period: femModes.modes[0].period } : frequencySimple;
+    const grandTotal = loads.reduce((s, l) => s + l.totalWithStrakes, 0) + input.assumptions.assumedBasePartsKg;
+    const seismicStatic = seismicLoads(input, segments, nodes, grandTotal, frequency.period, frequency.cgHeight);
+    const rsSpectrum = seismicSpectrum(input, segments, nodes, femModes, seismicStatic);
+    const useSpectrum = (input.assumptions.seismicMethod ?? 0) === 1;
+    const seismic = useSpectrum
+      ? { ...seismicStatic, method: rsSpectrum.method, baseShear: rsSpectrum.baseShear, baseMoment: rsSpectrum.baseMoment, distribution: rsSpectrum.distribution, staticBaseShear: seismicStatic.baseShear, staticBaseMoment: seismicStatic.baseMoment, spectrum: rsSpectrum }
+      : { ...seismicStatic, method: "IS 1893 equivalent static (Cv, Dm, Dv)", staticBaseShear: seismicStatic.baseShear, staticBaseMoment: seismicStatic.baseMoment, spectrum: rsSpectrum };
+    const axialDL = [];
+    let accDL = 0;
+    for (let i = 0; i < nSegAll; i += 1) {
+      accDL += loads[i].totalWithStrakes;
+      axialDL.push(accDL);
+    }
+    const fields = {
+      ...fields1,
+      DL: axialDL,
+      EQV: axialDL.map((w) => 2 / 3 * seismic.Ah * w),
+      moment: { ...fields1.moment, EQ: segments.map((_, i) => seismic.distribution[i + 1]?.moment ?? 0) },
+      shear: { ...fields1.shear, EQ: segments.map((_, i) => seismic.distribution[i + 1]?.shear ?? 0) }
+    };
+    if (tower && tower.fieldEQ) {
+      // Structurally supported: the stack's seismic moments and shears come from the response spectrum on the stack + tower frame
+      for (const fl of [fields, fields1]) { fl.moment.EQ = tower.fieldEQ.moment.slice(); fl.shear.EQ = tower.fieldEQ.shear.slice(); }
+    }
+    const pdCases = [["WLS", "Wind, 3 s gust (static)"], ["WLG", "Wind, gust factor method"], ["EQ", "Seismic"]];
+    const pdRows = [];
+    const pdMode = input.assumptions.pDeltaMode ?? 0;
+    for (const [key, label] of pdCases) {
+      const res = pDeltaSolve(segments, loads, fields.moment[key], fields.shear[key]);
+      if (!res) continue;
+      pdRows.push({ key, label, ...res, moment2: void 0, extra: void 0 });
+      if (pdMode === 1 && res.converged) fields.moment[key] = res.moment2;
+    }
+    const pdWind = pdRows.find((x) => x.key === "WLG");
+    const pDelta = {
+      mode: pdMode,
+      applied: pdMode === 1,
+      rows: pdRows,
+      pOverPcr: pdWind && pdWind.amplification > 1 ? 1 - 1 / pdWind.amplification : 0,
+      weightKg: loads.reduce((s2, l) => s2 + l.totalWithStrakes, 0),
+      significant: pdRows.some((x) => x.increasePct > 5),
+      anyDiverged: pdRows.some((x) => x.diverged || !x.converged)
+    };
+    const stability = stabilityCheck(input, segments, fields);
+    for (const z of zones) {
+      const maxRatio = Math.max(0, ...stability.filter((r) => r.zoneIndex === z.index).map((r) => r.ratio));
+      z.governingThickness = Math.round(Math.max(z.thickness, z.thickness * maxRatio * 1.05) * 10) / 10;
+      z.status = z.thickness >= z.governingThickness ? "PASS" : "CHECK";
+    }
+    const nSeg = segments.length;
+    const foundationCombos = activeCombinations(input.combinations).filter((c) => c.foundation);
+    // Minimum dead weight for uplift / overturning: corroded shell (end of life) with everything else as built -- the "minimum dead
+    // load" of IS 6533-2 cl 9.1.1 and the dead load IS 456 cl 20.1 lets you count as restoring.
+    const corrosionLoss = loads.reduce((s2, l) => s2 + (l.shellUncorroded - l.shellCorroded), 0);
+    const grandTotalMin = grandTotal - corrosionLoss;
+    const eqvBase = fields.EQV ? fields.EQV[nSeg - 1] ?? 0 : 0;
+    let designShear = 0;
+    let designMoment = 0;
+    let governingCombo = foundationCombos[0]?.id ?? "\u2014";
+    const foundationSets = foundationCombos.map((c) => {
+      const lateralFactor = Math.max(1, c.factors.WLS ?? 0, c.factors.WLG ?? 0, c.factors.EQ ?? 0);
+      const m = comboMoment(c, fields, nSeg - 1) / lateralFactor;
+      const v = comboShear(c, fields, nSeg - 1) / lateralFactor;
+      if (m > designMoment) { designMoment = m; governingCombo = c.id; }
+      if (v > designShear) designShear = v;
+      const fDL = c.factors.DL ?? 0, fLL = c.factors.LL ?? 0, fEV = c.factors.EQV ?? 0;
+      // With imposed load: as-built dead weight (largest compression). Without it: minimum (corroded) dead weight (largest uplift).
+      const deadW = fDL * (fLL > 0 ? grandTotal : grandTotalMin);
+      const vertical = deadW + fLL * totalImposed + fEV * (fLL > 0 ? eqvBase : eqvBase * grandTotalMin / Math.max(grandTotal, 1));
+      return { id: c.id, name: c.name, clause: c.clause, W: vertical, Wdead: Math.min(deadW, vertical), M: m, V: v, lateralFactor };
+    });
+    if (!foundationSets.length) foundationSets.push({ id: "\u2014", name: "none", W: grandTotal + totalImposed, Wdead: grandTotal, M: 0, V: 0, lateralFactor: 1 });
+    // Limit state: base chair, bolts and plates are designed on FACTORED combinations (no division by the lateral factor). Footing stability and
+    // soil pressure stay on the unfactored sets above (IS 456 cl 20 uses factors of safety); the RC footing factors its own loads.
+    const designIsLS = isLimitState(input);
+    const baseLoadSets = designIsLS ? lsCombinations.filter((c) => c.enabled).map((c) => {
+      const fDL = c.factors.DL ?? 0, fLL = c.factors.LL ?? 0, fEV = c.factors.EQV ?? 0;
+      const asBuilt = fDL >= 1;   // DL factor >= 1: largest compression, as-built weight; 0.9: minimum (corroded) weight for uplift
+      const deadW = fDL * (asBuilt ? grandTotal : grandTotalMin);
+      const vertical = deadW + fLL * totalImposed + fEV * (asBuilt ? eqvBase : eqvBase * grandTotalMin / Math.max(grandTotal, 1));
+      return { id: c.id, name: c.name, clause: c.clause, W: vertical, Wdead: Math.min(deadW, vertical), M: comboMoment(c, fields, nSeg - 1), V: comboShear(c, fields, nSeg - 1), lateralFactor: 1 };
+    }) : foundationSets;
+    // Base chair, bolts and concrete: designed for every foundation combination; the governing one (highest utilisation) is reported.
+    const baseRatio = (b) => Math.max(b.boltTensileStress / b.allowableBoltTensile, b.concreteStressOuter / b.allowableConcrete, b.boltShearStress / b.allowableBoltShear,
+      b.basePlateStress / b.allowableBending, b.topPlateStress / b.allowableBending, b.gussetStress / b.gussetAllowable);
+    const basePerCombination = baseLoadSets.map((st) => {
+      const b = baseDesign(input, zones, st.W, st.V, st.M, st.Wdead);
+      return { set: st, b, ratio: baseRatio(b) };
+    });
+    let baseGov = basePerCombination[0];
+    basePerCombination.forEach((x) => { if (x.ratio > baseGov.ratio) baseGov = x; });
+    const base = {
+      ...baseGov.b,
+      governingCombo: baseGov.set.id,
+      perCombination: basePerCombination.map((x) => ({ id: x.set.id, name: x.set.name, clause: x.set.clause, W: x.set.W, V: x.set.V, M: x.set.M,
+        boltStress: x.b.boltTensileStress, concreteStress: x.b.concreteStressOuter, basePlateStress: x.b.basePlateStress, topPlateStress: x.b.topPlateStress,
+        gussetStress: x.b.gussetStress, boltLoad: x.b.boltLoad, ratio: x.ratio }))
+    };
+    // Steel stack alone: lightest dead weight against the largest moment and shear (IS 456 cl 20.1 / 20.2 basis).
+    const globalStability = globalStabilityCheck(
+      grandTotalMin,
+      base.geometry.basePlateOd,
+      designMoment,
+      designShear,
+      input.assumptions.slidingFriction,
+      input.assumptions.overturningFosRequired,
+      input.assumptions.slidingFosRequired
+    );
+    const padFooting = padFootingDesign(foundationSets, base.geometry.basePlateOd, input.footing, input.assumptions.overturningFosRequired, base.embedmentProvided);
+    const footing = padFooting;
+    const flanges = flangeDesign(input, zones, loads, fields);
+    const stabilityStatus = stability.reduce((a, r) => worst(a, r.status), "PASS");
+    const flangeStatus = flanges.reduce((a, r) => worst(a, r.status), "PASS");
+    const baseStatus = Object.values(base.checks).reduce((a, s) => worst(a, s), "PASS");
+    const allowableDeflectionCm = input.geometry.totalHeight * 100 / input.assumptions.deflectionLimitRatio;
+    const deflectionStatus = topDeflectionCm > allowableDeflectionCm ? "CHECK" : topDeflectionCm > 0.9 * allowableDeflectionCm ? "REVIEW" : "PASS";
+    const thicknessStatus = zones.reduce((a, z) => worst(a, z.status), "PASS");
+    const ovalling = ovallingCheck(input, zones);
+    const clause911 = clause911Check(stability, fields);
+    const liftingLugs = liftingLugCheck(input, segments, loads, flanges);
+    const globalStabilityStatus = worst(globalStability.overturningStatus, globalStability.slidingStatus);
+    const band = (x) => x > 1 ? "CHECK" : x > 0.9 ? "REVIEW" : "PASS";
+    const towerStatus = tower ? [band(Math.max(...tower.memberRows.map((r3) => r3.design.ratio))), tower.slenderFails.length ? "CHECK" : "PASS", band(tower.bolts.worst?.ratio ?? 0)].reduce(worst, "PASS") : "PASS";
+    const overall = [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, globalStabilityStatus, footing.status, padFooting.specified ? padFooting.status : "PASS", ovalling.status, liftingLugs.status, clause911.status, towerStatus].reduce(worst, "PASS");
+    const governingName = input.combinations.find((c) => c.id === governingCombo)?.name ?? governingCombo;
+    const governingCase = `${governingCombo} \u2014 ${governingName}`;
+    const result = {
+      input,
+      zones,
+      segments,
+      loads,
+      nodes,
+      frequency,
+      /** Mode shapes and higher frequencies. Rayleigh remains the reported f₁
+          for continuity with the workbook; the modal f₁ sits alongside it. */
+      modal: modalAnalysis(segments, nodes, 3),
+      fem: {
+        active: useFem,
+        E: femDeflection.E,
+        topDeflectionCm: femDeflection.topDeflectionCm,
+        momentAreaDeflectionCm,
+        deflectionDiffPct: momentAreaDeflectionCm > 0 ? (femDeflection.topDeflectionCm / momentAreaDeflectionCm - 1) * 100 : 0,
+        modes: femModes.modes,
+        cumulativeParticipation: femModes.modes.reduce((a, m) => { a.push((a[a.length - 1] ?? 0) + m.massParticipation); return a; }, []),
+        modesFor90: (() => { let c = 0; for (let k = 0; k < femModes.modes.length; k += 1) { c += femModes.modes[k].massParticipation; if (c >= 0.9) return k + 1; } return femModes.modes.length; })(),
+        momentAreaF1: frequencySimple.f1,
+        f1DiffPct: frequencySimple.f1 > 0 ? (femModes.modes[0].frequency / frequencySimple.f1 - 1) * 100 : 0
+      },
+      across,
+      gust,
+      seismic,
+      stability,
+      base,
+      globalStability,
+      ovalling,
+      liftingLugs,
+      clause911,
+      pDelta,
+      footing,
+      padFooting,
+      flanges,
+      cases: fields,
+      combinations: input.combinations,
+      designMethod: designIsLS ? "LS" : "WS",
+      geometryInfo: {
+        flareHeight: flareH,
+        autoFlareHeight: autoFlareHeight(input),
+        minFlareBottomId: minimumFlareBottomId(input),
+        zoneLengthSum: zones.reduce((s, z) => s + z.length, 0),
+        platformDims: input.geometry.platforms.map((p) => ({
+          ...p,
+          id: p.id ?? odAtElevation(zones, input.geometry.totalHeight, p.el) / 1e3,
+          od: p.od ?? odAtElevation(zones, input.geometry.totalHeight, p.el) / 1e3 + 1.6,
+          area: platformArea(input, zones, p)
+        }))
+      },
+      wind: {
+        factors: windFactors(input),
+        projectedArea: area,
+        ka,
+        gustPressures,
+        hourlyPressures,
+        staticWind,
+        gefWind,
+        staticComponents,
+        gefComponents,
+        deflectionCase,
+        nodeDisplacementCm: femDeflection.displacement,
+        nodeRotationRad: femDeflection.rotation,
+        topDeflectionCm,
+        allowableDeflectionCm
+      },
+      summary: {
+        totalHeight: input.geometry.totalHeight,
+        totalWeight: grandTotal,
+        totalImposed,
+        naturalFrequency: frequency.f1,
+        period: frequency.period,
+        cgHeight: frequency.cgHeight,
+        strakesRequired: across.required,
+        topDeflectionCm,
+        designShear,
+        designMoment,
+        governingCase,
+        governingCombo,
+        foundationSets,
+        minimumDeadWeight: grandTotalMin,
+        /**
+         * Where the shell is actually working hardest. On a flared stack this is
+         * rarely the base: the moment grows monotonically downwards, but once the
+         * cone opens out Z ∝ D²t grows faster still, so the peak sits near the
+         * flare junction and the stress falls away below it.
+         */
+        criticalSection: (() => {
+          const worst2 = stability.reduce((a, b) => b.ratio > a.ratio ? b : a, stability[0]);
+          const base2 = stability[stability.length - 1];
+          return {
+            segment: worst2.segment,
+            el: worst2.el,
+            ratio: worst2.ratio,
+            zoneIndex: worst2.zoneIndex,
+            baseRatio: base2.ratio,
+            /** Base demand as a fraction of the peak. Well below 1 means the base is not critical. */
+            baseVsPeak: worst2.ratio > 0 ? base2.ratio / worst2.ratio : 1,
+            atBase: worst2.segment === base2.segment
+          };
+        })(),
+        status: {
+          overall,
+          stability: stabilityStatus,
+          flange: flangeStatus,
+          base: baseStatus,
+          deflection: deflectionStatus,
+          thickness: thicknessStatus,
+          globalStability: globalStabilityStatus,
+          footing: padFooting.specified ? padFooting.status : "PASS",
+          ovalling: ovalling.status,
+          liftingLugs: liftingLugs.status,
+          clause911: clause911.status,
+          tower: towerStatus
+        }
+      },
+      support: { type: structural ? "structural" : "self" },
+      tower
+    };
+    return { ...result, findings: validate(result) };
+  }
+
+  // src/engine/units.ts
+  var G = 9.80665;
+  var SPEC = {
+    force: { mks: "kg", si: "kN", factor: G / 1e3, dpMks: 2, dpSi: 3 },
+    moment: { mks: "kg\xB7m", si: "kN\xB7m", factor: G / 1e3, dpMks: 2, dpSi: 3 },
+    stress: { mks: "kg/cm\xB2", si: "MPa", factor: G / 100, dpMks: 2, dpSi: 3 },
+    pressure: { mks: "kg/m\xB2", si: "kN/m\xB2", factor: G / 1e3, dpMks: 2, dpSi: 4 },
+    lineload: { mks: "kg/m", si: "kN/m", factor: G / 1e3, dpMks: 2, dpSi: 4 },
+    area: { mks: "cm\xB2", si: "mm\xB2", factor: 100, dpMks: 2, dpSi: 0 },
+    sectionMod: { mks: "cm\xB3", si: "mm\xB3", factor: 1e3, dpMks: 1, dpSi: 0 },
+    inertia: { mks: "cm\u2074", si: "mm\u2074", factor: 1e4, dpMks: 0, dpSi: 0 },
+    len_cm: { mks: "cm", si: "mm", factor: 10, dpMks: 3, dpSi: 2 },
+    none: { mks: "", si: "", factor: 1, dpMks: 3, dpSi: 3 }
+  };
+  function units(system) {
+    const si = system === "SI";
+    const label = (d) => si ? SPEC[d].si : SPEC[d].mks;
+    const v = (value, d) => si ? value * SPEC[d].factor : value;
+    const q = (value, d, dp) => {
+      const out = v(value, d);
+      const places = dp ?? (si ? SPEC[d].dpSi : SPEC[d].dpMks);
+      return Number.isFinite(out) ? Number(out.toFixed(places)) : NaN;
+    };
+    const col = (heading, d) => {
+      const u = label(d);
+      return u ? `${heading} (${u})` : heading;
+    };
+    return { system, label, v, q, col };
+  }
+  var MKS = units("MKS");
+
+  // src/engine/version.ts
+  var ENGINE_VERSION = "2.6.2";
+  var ENGINE_DATE = "2026-11-04";
+  var ENGINE_CHANGELOG = [
+    { version: "2.3.0", change: "Load combinations now follow IS 6533-2 cl 6.5 (a) to (d), each tagged with its clause: DL + WL and DL + EQ without imposed load added (C10, C11, C12); C5 removed (a wind stress increase that cl 7.10 does not allow); C6 0.9 DL + 1.5 WL kept but off, as it has no IS 6533 basis. Foundation is designed for every foundation combination, the way STAAD support reactions feed a foundation design: anchor bolts, chair, concrete and RC pad are checked per combination and the governing one reported, with new per-combination tables. Combinations without imposed load use the minimum (corroded) dead weight. Overturning and sliding now use IS 456 cl 20.1 / 20.2 (only dead load restoring, FOS 1.4/0.9 = 1.56) instead of an un-cited 1.5 that counted the imposed load as restoring. Old design files are upgraded on opening, with a note." },
+    { version: "2.2.2", change: "Topography factor k3 is now an input (IS 875-3 cl 6.3.3, 1.0 to 1.36 from Annex C) and is applied to both the 3-second gust and hourly-mean speeds; it was fixed at 1.0. New error when the conical zone lengths do not add up to the flare height (the analysis and the fabrication zones described different shells). Flange thickness optimiser no longer throws. Deflection between 90 % and 100 % of the limit is now reported as near the limit, not as exceeding it." },
+    { version: "2.2.1", change: "Auto-sized anchor bolt embedment is now the larger of bond length (IS 456:2000 cl 26.2.1) and concrete cone breakout depth (ACI 318 Ch 17, used because IS has no cone provision). Embedment and cone checks now count in the base and overall status. Previously only bond sized the embedment and the cone result was information-only, so a design could show PASS while failing its own cone check (Kandla 11 m x 400: 261 mm auto against 322 mm needed)." },
+    { version: "2.2.0", change: "Foundation anchor bolt embedment and total bolt length now checked, not assumed. A rebar-style straight-bond formula was tried first and rejected \u2014 it returned ~39\xD7 diameter (2 m for a 52 mm bolt), the wrong physical model for a smooth shank; replaced with the 20\xD7dia + nut/washer EPC convention, clearly labelled as such. Total bolt length (embedment + chair run + nut/washer projection) replaces a flat, unchecked 300 mm that had been silently feeding bolt weight and the bolt schedule." },
+    { version: "2.1.0", change: "Kt (Annex C temperature factor) now shipped correctly derived from IS 6533-2 Table 4 at the shell design temperature \u2014 a fix from an earlier session had been made in the working copy but never reached the shipped build. Peak stability utilisation on the reference design moves from 63.2% to 71.6% (still PASS) as a result. Added per-section stability diagnosis: for any failing or near-failing section, reports which stress dominates (bending vs direct), which slenderness factor is limiting (He/D or D/t), and the thickness that would clear the check \u2014 verified by applying the suggestion to a full re-solve, not just trusted from the formula." },
+    { version: "2.0.1", change: "Design files record the engine version and migrate pre-v2 course lengths, so an older file reopens with its geometry unchanged instead of being silently re-divided." },
+    { version: "2.0.0", change: "Zone division is now by COURSE COUNT per run, not by a target length. Lengths default to an equal division and are individually editable. The target-length input and the fill/even strategy are gone; the reference design carries its courses explicitly." },
+    { version: "1.9.0", change: 'Zone lengths editable per course; "even" division strategy added to avoid unbuildable stubs; stub warning. Override slots now keyed to the zone index rather than array position.' },
+    { version: "1.8.0", change: "Across-wind cliff comparison: optimises both configurations and refuses to recommend suppressing strakes when the check calls for them. Unsafe strake override upgraded from advice to error." },
+    { version: "1.7.0", change: "Shell section properties selectable: exact annulus (default) or thin-shell A = \u03C0Dt, Z = (\u03C0/4)D\xB2t. Under 0.3 % apart on stress." },
+    { version: "1.6.0", change: "Modal eigenanalysis added (3 modes, verified to 0.02% against the closed-form cantilever). IS 1893:1984 seismic edition selectable \u2014 reproduces the Dynastac coefficient to 0.077. Shape-factor presets." },
+    { version: "1.5.0", change: "Allowable deflection corrected from a hardcoded 15 cm to H/200 (cl.7.4). Found by comparison against a 15 m Dynastac reference, where the limit is 7.50 cm." },
+    { version: "1.4.0", change: "Base-parts weight resolvable as a fixed point rather than a typed assumption." },
+    { version: "1.3.0", change: "Base chair: Eq 10.59 skirt check, gusset column check, cl.10.2 sloping-edge and plate-edge geometry. B&Y imperial constants converted explicitly." },
+    { version: "1.2.0", change: "Flange bolt tensile stress checked (previously the plate only). Table 10.3 reading made an explicit setting." },
+    { version: "1.1.0", change: "cl.7.3.1 minimum corrected to nominal-inclusive; OD limb as closed form t \u2265 ID/498. Annex C factor A curve replaces the 0.5 step; He measured from the top; factor B clamped at zero." },
+    { version: "1.0.0", change: "Ported from chimney_design_tool.xlsx; 37 quantities reconciled." }
+  ];
+
+  // src/engine/fabrication.ts
+  var rho = (r) => r.input.materials.steelDensity * 1e3;
+  function developZone(r, zoneIndex) {
+    const z = r.zones[zoneIndex];
+    const t = z.thickness;
+    const dTop = z.topId + t;
+    const dBot = z.bottomId + t;
+    const lengthMm = z.length * 1e3;
+    const maxW = r.input.assumptions.plateWidthLimit;
+    const maxL = r.input.assumptions.plateLengthLimit;
+    const isCone = Math.abs(dBot - dTop) > 1e-6;
+    const rTop = dTop / 2;
+    const rBot = dBot / 2;
+    const slant = isCone ? Math.hypot(rBot - rTop, lengthMm) : lengthMm;
+    let developedLength;
+    let developedWidth;
+    let innerRadius;
+    let outerRadius;
+    let includedAngle;
+    if (isCone) {
+      outerRadius = slant * rBot / (rBot - rTop);
+      innerRadius = outerRadius - slant;
+      includedAngle = 360 * rBot / outerRadius;
+      developedLength = Math.PI * outerRadius * 2 * includedAngle / 360;
+      developedWidth = slant;
+    } else {
+      developedLength = Math.PI * dTop;
+      developedWidth = lengthMm;
+    }
+    const nest = (long, across) => Math.ceil(long / maxL) * Math.ceil(across / maxW);
+    const plateCount = Math.max(1, Math.min(nest(developedLength, developedWidth), nest(developedWidth, developedLength)));
+    const areaM2 = isCone ? Math.PI * (rTop + rBot) * slant / 1e6 : Math.PI * dTop * lengthMm / 1e6;
+    const massKg = areaM2 * (t / 1e3) * rho(r);
+    return {
+      zone: z.index,
+      type: isCone ? "Conical" : "Cylindrical",
+      thickness: t,
+      meanDiaTop: dTop,
+      meanDiaBottom: dBot,
+      slant,
+      developedLength,
+      developedWidth,
+      innerRadius,
+      outerRadius,
+      includedAngle,
+      plateCount,
+      longitudinalSeams: plateCount,
+      areaM2,
+      massKg
+    };
+  }
+  var developAll = (r) => r.zones.map((_, i) => developZone(r, i));
+  function billOfMaterials(r) {
+    const items = [];
+    const grade = r.input.materials.shellGrade;
+    const d = rho(r);
+    developAll(r).forEach((p) => {
+      items.push({
+        item: `Shell zone ${p.zone}`,
+        description: `${p.type} course, ${Math.round(p.meanDiaTop)}\u2192${Math.round(p.meanDiaBottom)} mm mean dia \xD7 ${Math.round(p.developedWidth)} mm`,
+        material: `${grade} plate ${p.thickness} mm`,
+        qty: p.plateCount,
+        unit: "plate",
+        unitMass: p.massKg / p.plateCount,
+        totalMass: p.massKg
+      });
+    });
+    r.flanges.forEach((fl) => {
+      const area = Math.PI / 4 * (Math.pow(fl.outerDia / 1e3, 2) - Math.pow(fl.innerDia / 1e3, 2));
+      const mass = area * (fl.thickness / 1e3) * d;
+      items.push({
+        item: `Flange ${fl.index}`,
+        description: `Ring at EL ${fl.el.toFixed(1)} m, OD ${fl.outerDia} / ID ${fl.innerDia} mm`,
+        material: `${r.input.materials.flangeGrade} plate ${fl.thickness} mm`,
+        qty: 2,
+        unit: "ring",
+        unitMass: mass,
+        totalMass: mass * 2
+      });
+    });
+    const b = r.base.geometry;
+    const ring = (od, id, t) => Math.PI / 4 * (Math.pow(od / 1e3, 2) - Math.pow(id / 1e3, 2)) * (t / 1e3) * d;
+    items.push({
+      item: "Base plate",
+      description: `OD ${b.basePlateOd} / ID ${b.basePlateId} mm`,
+      material: `${r.input.materials.basePartsGrade} plate ${b.basePlateThickness} mm`,
+      qty: 1,
+      unit: "no",
+      unitMass: ring(b.basePlateOd, b.basePlateId, b.basePlateThickness),
+      totalMass: ring(b.basePlateOd, b.basePlateId, b.basePlateThickness)
+    });
+    items.push({
+      item: "Top plate",
+      description: `OD ${b.topPlateOd} / ID ${b.topPlateId} mm`,
+      material: `${r.input.materials.basePartsGrade} plate ${b.topPlateThickness} mm`,
+      qty: 1,
+      unit: "no",
+      unitMass: ring(b.topPlateOd, b.topPlateId, b.topPlateThickness),
+      totalMass: ring(b.topPlateOd, b.topPlateId, b.topPlateThickness)
+    });
+    const gussetMass = b.gussetAvgWidth / 1e3 * (b.gussetHeight / 1e3) * (b.gussetThickness / 1e3) * d;
+    items.push({
+      item: "Gusset",
+      description: `${b.gussetAvgWidth} \xD7 ${b.gussetHeight} mm chair plate`,
+      material: `${r.input.materials.basePartsGrade} plate ${b.gussetThickness} mm`,
+      qty: b.gussetCount,
+      unit: "no",
+      unitMass: gussetMass,
+      totalMass: gussetMass * b.gussetCount
+    });
+    const boltMass = Math.PI / 4 * Math.pow(b.boltDia / 1e3, 2) * (r.base.foundationBoltTotalLength / 1e3) * d;
+    items.push({
+      item: "Foundation bolt",
+      description: `M${b.boltDia} \xD7 ${r.base.foundationBoltTotalLength} mm with nut and washer (${r.base.embedmentProvided} mm embedded)`,
+      material: `Grade ${r.input.materials.foundationBoltGrade}`,
+      qty: b.boltCount,
+      unit: "no",
+      unitMass: boltMass,
+      totalMass: boltMass * b.boltCount
+    });
+    const anchorPlateHoleAreaM2 = Math.PI / 4 * Math.pow(b.boltDia / 1e3, 2);
+    const anchorPlateMass = ((r.base.anchorPlateSide / 1e3) ** 2 - anchorPlateHoleAreaM2) * (r.base.anchorPlateThickness / 1e3) * d;
+    items.push({
+      item: "Anchor plate",
+      description: `${r.base.anchorPlateSide} \xD7 ${r.base.anchorPlateSide} mm square, ${b.boltDia} mm centre hole, at buried end of each bolt`,
+      material: `${r.input.materials.basePartsGrade} plate ${r.base.anchorPlateThickness} mm`,
+      qty: b.boltCount,
+      unit: "no",
+      unitMass: anchorPlateMass,
+      totalMass: anchorPlateMass * b.boltCount
+    });
+    r.geometryInfo.platformDims.filter((p) => p.el > 0).forEach((p, k) => {
+      const mass = platformArea(r.input, r.zones, p) * r.input.allowances.platformUnitWeight;
+      items.push({
+        item: `Platform ${k + 1}`,
+        description: `EL ${p.el.toFixed(1)} m, ID ${p.id.toFixed(2)} / OD ${p.od.toFixed(2)} m, ${p.sweep}\xB0`,
+        material: "Grating, handrail and supports",
+        qty: 1,
+        unit: "no",
+        unitMass: mass,
+        totalMass: mass
+      });
+    });
+    const g = r.input.geometry;
+    const ladderRun = Math.max(g.ladderFromEl - g.ladderToEl, 0);
+    if (r.tower && (r.tower.config.ladderOnTower ?? true)) {
+      const run2 = r.tower.geometry.top;
+      items.push({ item: "Cat ladder on tower", description: `Outside the tower face, EL 0 to ${run2} m (top platform), with safety cage`, material: "Fabricated steel", qty: Math.round(run2 * 10) / 10, unit: "m", unitMass: r.input.allowances.ladderUnitWeight, totalMass: run2 * r.input.allowances.ladderUnitWeight });
+    }
+    if (ladderRun > 0) {
+      items.push({
+        item: "Cat ladder",
+        description: `EL ${g.ladderToEl} to ${g.ladderFromEl} m with safety cage`,
+        material: "Fabricated steel",
+        qty: Math.round(ladderRun * 10) / 10,
+        unit: "m",
+        unitMass: r.input.allowances.ladderUnitWeight,
+        totalMass: ladderRun * r.input.allowances.ladderUnitWeight
+      });
+    }
+    if (r.across.required) {
+      const strakeMass = r.loads.reduce((s, l) => s + l.strakes, 0);
+      items.push({
+        item: "Helical strakes",
+        description: `3 strips, ${r.across.strakeWidthMm} mm projection over the upper ${r.across.topThirdSegments} m`,
+        material: `${grade} flat ${r.input.allowances.strakeThickness} mm`,
+        qty: 3,
+        unit: "strip",
+        unitMass: strakeMass / 3,
+        totalMass: strakeMass
+      });
+    }
+    items.push({
+      item: "Miscellaneous",
+      description: "Cleats, stiffeners, lugs and fixings allowance",
+      material: "\u2014",
+      qty: 1,
+      unit: "lot",
+      unitMass: r.input.allowances.miscAllowance,
+      totalMass: r.input.allowances.miscAllowance
+    });
+    return items;
+  }
+  function reconcileBom(r) {
+    const items = billOfMaterials(r);
+    const bomTotal = items.reduce((s, x) => s + x.totalMass, 0);
+    const flangeMass = items.filter((x) => x.item.startsWith("Flange")).reduce((s, x) => s + x.totalMass, 0);
+    const baseItems = ["Base plate", "Top plate", "Gusset", "Foundation bolt", "Anchor plate"];
+    const baseComputed = items.filter((x) => baseItems.includes(x.item)).reduce((s, x) => s + x.totalMass, 0);
+    const baseAssumed = r.input.assumptions.assumedBasePartsKg;
+    const difference = bomTotal - r.summary.totalWeight;
+    const explained = baseComputed - baseAssumed;
+    return {
+      bomTotal,
+      analysisTotal: r.summary.totalWeight,
+      flangeMass,
+      baseAssumed,
+      baseComputed,
+      difference,
+      explained,
+      unexplained: difference - explained
+    };
+  }
+  function boltSchedule(r) {
+    const b = r.base.geometry;
+    const rows = [{
+      location: "Foundation",
+      qty: b.boltCount,
+      size: `M${b.boltDia}`,
+      grade: r.input.materials.foundationBoltGrade,
+      pcd: b.pcd,
+      gripLength: b.basePlateThickness + b.topPlateThickness + b.chairHeight,
+      boltLength: r.base.foundationBoltTotalLength,
+      nutAcrossFlats: b.nutAcrossFlats
+    }];
+    r.flanges.forEach((f2) => {
+      const grip = f2.thickness * 2;
+      rows.push({
+        location: `Flange ${f2.index} \u2014 EL ${f2.el.toFixed(1)} m`,
+        qty: f2.boltCount,
+        size: `M${f2.boltSize}`,
+        grade: r.input.materials.flangeBoltGrade,
+        pcd: f2.pcd,
+        gripLength: grip,
+        // Grip + nut + washer + two threads clear, rounded up to 5 mm.
+        boltLength: Math.ceil((grip + 0.8 * f2.boltSize + 2 * 3 + 5) / 5) * 5,
+        nutAcrossFlats: Math.round(1.73 * f2.boltSize)
+      });
+    });
+    return rows;
+  }
+  function weldSchedule(r) {
+    const dev = developAll(r);
+    const rows = [];
+    dev.forEach((p) => {
+      rows.push({
+        location: `Zone ${p.zone} longitudinal`,
+        type: "Full penetration butt",
+        qty: p.longitudinalSeams,
+        lengthEach: p.developedWidth / 1e3,
+        totalLength: p.longitudinalSeams * p.developedWidth / 1e3
+      });
+    });
+    r.zones.slice(1).forEach((z, i) => {
+      const dia = z.topId + 2 * z.thickness;
+      rows.push({
+        location: `Zone ${r.zones[i].index}\u2013${z.index} circumferential`,
+        type: "Full penetration butt",
+        qty: 1,
+        lengthEach: Math.PI * dia / 1e3,
+        totalLength: Math.PI * dia / 1e3
+      });
+    });
+    const b = r.base.geometry;
+    rows.push({
+      location: "Shell to base plate",
+      type: "Double fillet",
+      qty: 2,
+      lengthEach: Math.PI * (r.zones[r.zones.length - 1].bottomId + 2 * r.zones[r.zones.length - 1].thickness) / 1e3,
+      totalLength: 2 * Math.PI * (r.zones[r.zones.length - 1].bottomId + 2 * r.zones[r.zones.length - 1].thickness) / 1e3
+    });
+    rows.push({
+      location: "Gusset to shell and plates",
+      type: "Fillet",
+      qty: b.gussetCount * 3,
+      lengthEach: b.chairHeight / 1e3,
+      totalLength: b.gussetCount * 3 * b.chairHeight / 1e3
+    });
+    return rows;
+  }
+
+  // src/engine/sheets.ts
+  var n = (v, d = 0) => Number.isFinite(v) ? Number(v.toFixed(d)) : "\u2014";
+  function buildSheets(r, system = "MKS") {
+    const H = r.input.geometry.totalHeight;
+    const nSeg = r.segments.length;
+    const u = units(system);
+    const comboMomentAt = (c, i) => (c.factors.WLS ?? 0) * (r.cases.moment.WLS[i] ?? 0) + (c.factors.WLG ?? 0) * (r.cases.moment.WLG[i] ?? 0) + (c.factors.EQ ?? 0) * (r.cases.moment.EQ[i] ?? 0);
+    const comboShearAt = (c, i) => (c.factors.WLS ?? 0) * (r.cases.shear.WLS[i] ?? 0) + (c.factors.WLG ?? 0) * (r.cases.shear.WLG[i] ?? 0) + (c.factors.EQ ?? 0) * (r.cases.shear.EQ[i] ?? 0);
+    const q = (value, d, dp) => u.q(value, d, dp);
+    const col = (heading, d) => u.col(heading, d);
+    const zoneTable = {
+      title: "Zone geometry \u2014 fabrication zones",
+      note: "Workbook sheet: ZoneGeometry. Thickness floor per IS 6533-2 cl.7.3.1.",
+      columns: ["Zone", "Type", "EL top (m)", "EL bottom (m)", "Length (m)", "Cum top (m)", "Cum bottom (m)", "Top ID (mm)", "Bottom ID (mm)", "Bottom OD (mm)", "t (mm)", "Code floor (mm)", "Governing (mm)", "Result"],
+      rows: r.zones.map((z) => [
+        z.index,
+        z.type === "cyl" ? "Cylindrical" : "Conical",
+        n(z.elTop, 2),
+        n(z.elBottom, 2),
+        n(z.length, 2),
+        n(H - z.elTop, 2),
+        n(H - z.elBottom, 2),
+        n(z.topId, 1),
+        n(z.bottomId, 1),
+        n(z.bottomId + 2 * z.thickness, 1),
+        n(z.thickness, 1),
+        n(z.codeFloorThickness, 1),
+        n(z.governingThickness, 1),
+        z.status
+      ]),
+      status: r.zones.map((z) => z.status),
+      total: [
+        "",
+        "Total",
+        "",
+        "",
+        n(r.geometryInfo.zoneLengthSum, 2),
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        r.geometryInfo.zoneLengthSum === H ? "OK \u2014 matches H" : "CHECK"
+      ]
+    };
+    const segmentTable = {
+      title: "Analysis segments \u2014 1 m subdivision",
+      note: "Workbook sheet: ZoneGeometry (lower block). Diameters interpolate through each tapered zone.",
+      columns: ["Seg", "Zone", "EL top (m)", "EL bot (m)", "ID top (mm)", "ID bot (mm)", "Avg ID (mm)", "Avg OD (mm)", "t (mm)", "t corroded (mm)"],
+      rows: r.segments.map((s) => [
+        s.index,
+        s.zoneIndex,
+        n(s.elTop, 1),
+        n(s.elBottom, 1),
+        n(s.idTop, 1),
+        n(s.idBottom, 1),
+        n(s.avgId, 1),
+        n(s.avgOd, 1),
+        n(s.thickness, 1),
+        n(s.corrodedThickness, 1)
+      ])
+    };
+    const platformTable = {
+      title: "Platforms",
+      note: "Inner diameter follows the shell OD at that elevation; width per cl.10.4.",
+      columns: ["No", "EL (m)", "Type", "ID (m)", "OD (m)", "Sweep (deg)", "Area (m\xB2)"],
+      rows: r.geometryInfo.platformDims.map((p, i) => [
+        i + 1,
+        n(p.el, 2),
+        p.type,
+        n(p.id, 3),
+        n(p.od, 3),
+        p.sweep,
+        n(p.area, 3)
+      ])
+    };
+    const loadsTable = {
+      title: "Loads \u2014 dead and imposed, per segment",
+      note: `Workbook sheet: Loads. All values in ${u.label("force")}.`,
+      columns: [
+        "Seg",
+        col("Shell uncorr.", "force"),
+        col("Shell corr.", "force"),
+        col("Ladder/stair", "force"),
+        col("Platform steel", "force"),
+        col("Lining", "force"),
+        col("Insulation", "force"),
+        col("Misc", "force"),
+        col("Total Wu", "force"),
+        col("Imposed", "force"),
+        col("Strakes", "force"),
+        col("Total P", "force")
+      ],
+      rows: r.loads.map((l, i) => [
+        i + 1,
+        q(l.shellUncorroded, "force"),
+        q(l.shellCorroded, "force"),
+        q(l.ladderStair, "force"),
+        q(l.platformSteel, "force"),
+        q(l.lining, "force"),
+        q(l.insulation, "force"),
+        q(l.misc, "force"),
+        q(l.totalMass, "force"),
+        q(l.imposed, "force"),
+        q(l.strakes, "force"),
+        q(l.totalWithStrakes, "force")
+      ]),
+      total: [
+        "\u03A3",
+        ...["shellUncorroded", "shellCorroded", "ladderStair", "platformSteel", "lining", "insulation", "misc", "totalMass"].map((k) => q(r.loads.reduce((s2, l) => s2 + l[k], 0), "force")),
+        q(r.summary.totalImposed, "force"),
+        q(r.loads.reduce((s2, l) => s2 + l.strakes, 0), "force"),
+        q(r.loads.reduce((s2, l) => s2 + l.totalWithStrakes, 0), "force")
+      ]
+    };
+    const weightTable = {
+      title: "Weight roll-up",
+      note: "Workbook sheet: Loads (footer). Base parts are an assumption \u2014 see the assumptions list.",
+      columns: ["Item", col("Weight", "force")],
+      rows: [
+        ["Total Wu (all segments, excluding strakes)", q(r.loads.reduce((s2, l) => s2 + l.totalMass, 0), "force", 3)],
+        ["Helical strakes", q(r.loads.reduce((s2, l) => s2 + l.strakes, 0), "force", 3)],
+        ["Total P (including strakes)", q(r.loads.reduce((s2, l) => s2 + l.totalWithStrakes, 0), "force", 3)],
+        ["+ Base parts (assumed)", q(r.input.assumptions.assumedBasePartsKg, "force", 3)],
+        ["GRAND TOTAL", q(r.summary.totalWeight, "force", 3)],
+        ["Imposed (platform live) load", q(r.summary.totalImposed, "force", 3)],
+        ["Dead + imposed, for foundation", q(r.base.deadPlusImposed, "force", 3)]
+      ]
+    };
+    const massTable = {
+      title: "Lumped mass, cantilever action and deflected shape",
+      note: "Workbook sheets: LumpedMass, NaturalFrequency. The stack is laid on its side as a cantilever under its own mass; \u0394 is the resulting moment-area deflection that Rayleigh needs.",
+      columns: ["Node", "EL (m)", "Mass M\u2099 (kg)", "h\xB7M\u2099 (kg\xB7m)", "Shear (kg)", "BM (kg\xB7m)", "\u0394\u2099 (cm)", "M\u2099\xB7\u0394\u2099", "M\u2099\xB7\u0394\u2099\xB2"],
+      rows: r.nodes.map((nd, i) => {
+        const d = r.frequency.deflection[i] ?? 0;
+        return [
+          nd.index,
+          n(nd.el, 1),
+          n(nd.mass, 2),
+          n(nd.el * nd.mass, 1),
+          n(r.frequency.nodeShear[i] ?? 0, 2),
+          n(r.frequency.nodeMoment[i] ?? 0, 2),
+          n(d, 4),
+          n(nd.mass * d, 2),
+          n(nd.mass * d * d, 2)
+        ];
+      }),
+      total: [
+        "\u03A3",
+        "",
+        n(r.frequency.totalWeight, 2),
+        n(r.nodes.reduce((s, nd) => s + nd.el * nd.mass, 0), 1),
+        "",
+        "",
+        "",
+        n(r.frequency.sumMd, 2),
+        n(r.frequency.sumMd2, 2)
+      ]
+    };
+    const rayleighTable = {
+      title: "Natural frequency \u2014 Rayleigh method",
+      note: "Workbook sheet: NaturalFrequency. IS 1893 (Part 4) cl.14.2:  f\u2081 = (1/2\u03C0)\xB7\u221A( g\xB7\u03A3(M\u2099\u0394\u2099) / \u03A3(M\u2099\u0394\u2099\xB2) )",
+      columns: ["Quantity", "Symbol", "Value", "Unit"],
+      rows: [
+        ["Young's modulus of steel", "E", n(r.fem.E, 0), "kg/cm\xB2"],
+        ["Acceleration due to gravity", "g", 980, "cm/s\xB2"],
+        ["Number of lumped masses", "n", r.nodes.length, "nodes"],
+        ["Total lumped weight", "\u03A3M\u2099", n(r.frequency.totalWeight, 2), "kg"],
+        ["Height of CG above base", "h\u0304", n(r.frequency.cgHeight, 4), "m"],
+        ["Deflection at top (own weight)", "\u0394\u2081", n(r.frequency.deflection[0] ?? 0, 4), "cm"],
+        ["Rayleigh numerator", "\u03A3(M\u2099\u0394\u2099)", n(r.frequency.sumMd, 3), "kg\xB7cm"],
+        ["Rayleigh denominator", "\u03A3(M\u2099\u0394\u2099\xB2)", n(r.frequency.sumMd2, 3), "kg\xB7cm\xB2"],
+        ["g \xB7 \u03A3(M\u2099\u0394\u2099) / \u03A3(M\u2099\u0394\u2099\xB2)", "\u03C9\xB2", n(980 * r.frequency.sumMd / (r.frequency.sumMd2 || 1), 4), "1/s\xB2"],
+        ["Circular frequency", "\u03C9", n(Math.sqrt(980 * r.frequency.sumMd / (r.frequency.sumMd2 || 1)), 4), "rad/s"],
+        ["Fundamental frequency", "f\u2081 = \u03C9/2\u03C0", n(r.frequency.f1, 5), "Hz"],
+        ["Period of oscillation", "T = 1/f\u2081", n(r.frequency.period, 5), "s"]
+      ]
+    };
+    const pDeltaTable = {
+      title: "Second-order (P-delta) effects",
+      note: "Dead weight acting through the sway deflection adds moment. For each load case the first-order moment profile is taken, the extra moment W\u00B7(\u03B4 above \u2212 \u03B4 at section) is added, the deflection is recomputed with the same moment-area stiffness, and this repeats until it settles. Dead weight only (no imposed load). " + (r.pDelta.applied ? "INCLUDED in the design moments and stresses." : "Shown for information; NOT included in the design moments (set 'P-delta' in Assumptions to include it). STAAD, in the Hyderabad report, was run without P-delta.") + " Estimated P/Pcr from the wind amplification: " + n(r.pDelta.pOverPcr, 4) + ".",
+      columns: ["Load case", "Top deflection 1st order (cm)", "Top deflection 2nd order (cm)", "Base moment 1st order (kg\u00B7m)", "Base moment 2nd order (kg\u00B7m)", "Increase %", "Iterations", "Converged"],
+      rows: r.pDelta.rows.map((x) => [x.label, n(x.topDeflection1Cm, 3), n(x.topDeflection2Cm, 3), n(x.baseMoment1, 0), n(x.baseMoment2, 0), n(x.increasePct, 2), x.iterations, x.converged ? "Yes" : "No"])
+    };
+    const femTable = {
+      title: "Beam FEM cross-check (stiffness-matrix solver, as STAAD)",
+      note: "Every 1 m segment is a Timoshenko beam element on the same corroded section, mass and load used elsewhere. It runs alongside the moment-area method and the two are compared. When 'Beam FEM solver' is switched on in Assumptions, the deflection and frequencies below drive the rest of the design.",
+      columns: ["Quantity", "Moment-area / Rayleigh", "Beam FEM", "Difference %", "Used in design"],
+      rows: [
+        ["Young's modulus E (kg/cm\xB2)", n(r.fem.E, 0), n(r.fem.E, 0), "", ""],
+        ["Top deflection, wind (cm)", n(r.fem.momentAreaDeflectionCm, 3), n(r.fem.topDeflectionCm, 3), n(r.fem.deflectionDiffPct, 2), r.fem.active ? "FEM" : "Moment-area"],
+        ["Fundamental frequency f\u2081 (Hz)", n(r.fem.momentAreaF1, 4), n(r.fem.modes[0].frequency, 4), n(r.fem.f1DiffPct, 2), r.fem.active ? "FEM" : "Rayleigh"],
+        ["Mode 2 (Hz)", "", n(r.fem.modes[1]?.frequency ?? 0, 3), "", ""],
+        ["Mode 3 (Hz)", "", n(r.fem.modes[2]?.frequency ?? 0, 3), "", ""],
+        ["Modes needed for 90 % mass", "", r.fem.modesFor90, "", r.fem.cumulativeParticipation[r.fem.modesFor90 - 1] >= 0.9 ? "reached" : "not reached in 10 modes"],
+        ["Mass captured by first 3 modes (%)", "", n((r.fem.cumulativeParticipation[2] ?? 0) * 100, 1), "", ""],
+        ["Mass captured by modes used for 90 % (%)", "", n((r.fem.cumulativeParticipation[r.fem.modesFor90 - 1] ?? 0) * 100, 1), "", ""]
+      ]
+    };
+    const spectrumTable = {
+      title: "Seismic: response spectrum vs equivalent static",
+      note: "Response spectrum on the beam-FEM mode shapes with the IS 1893 spectrum, modal forces Ah\u2096\u00B7\u0393\u2096\u00B7\u03C6\u00B7W, SRSS combination and a missing-mass term at the zero-period acceleration (STAAD: SPECTRUM SRSS). Static is the IS 1893 hand method with Cv. 'Seismic method' in Assumptions picks which one feeds the load combinations.",
+      columns: ["Mode", "T (s)", "Sa/g", "Mass part. %", "Base shear (kg)", "Base moment (kg\u00B7m)"],
+      rows: r.seismic.spectrum.modes.map((m) => [m.index, n(m.period, 3), n(m.sa, 3), n(m.massParticipation * 100, 1), n(m.baseShear, 1), n(m.baseMoment, 0)]).concat([
+        ["Missing mass (ZPA)", "", n(r.seismic.spectrum.zpaSa, 3), n((1 - r.seismic.spectrum.massCaptured) * 100, 1), n(r.seismic.spectrum.zpaBaseShear, 1), ""],
+        ["Response spectrum, SRSS", "", "", n(r.seismic.spectrum.massCaptured * 100, 1), n(r.seismic.spectrum.baseShear, 1), n(r.seismic.spectrum.baseMoment, 0)],
+        ["IS 1893 equivalent static", n(r.seismic.T, 3), n(r.seismic.saOverG, 3), "", n(r.seismic.staticBaseShear, 1), n(r.seismic.staticBaseMoment, 0)],
+        ["Used in design", "", "", "", r.seismic.method, ""]
+      ])
+    };
+    const modalTable = {
+      title: "Modal analysis",
+      note: "Flexibility-matrix eigenanalysis on the corroded section. Rayleigh (above) gives f\u2081 only and over-estimates by construction; this gives mode shapes and higher modes. Verified against the closed-form uniform cantilever to 0.02 % on the first three modes.",
+      columns: ["Mode", "Frequency (Hz)", "Period (s)", "Participation Cr", "Mass participation %", "Shape at top", "Shape at mid"],
+      rows: r.modal.modes.map((mm) => [
+        mm.index,
+        n(mm.frequency, 4),
+        n(mm.period, 4),
+        n(mm.participation, 4),
+        n(mm.massParticipation * 100, 1),
+        n(mm.shape[0], 3),
+        n(mm.shape[Math.floor(mm.shape.length / 2)], 3)
+      ]),
+      total: ["\u03A3", "", "", "", n(r.modal.cumulativeMass * 100, 1), "", ""]
+    };
+    const modeShapeTable = {
+      title: "First mode shape",
+      note: "Deflection normalised to the top. Drives the seismic distribution and the deflected-shape display.",
+      columns: ["Node", "EL (m)", "x/h", "\u0394\u2099 (cm)", "\u0394\u2099 / \u0394_top"],
+      rows: r.nodes.map((nd, i) => {
+        const d = r.frequency.deflection[i] ?? 0;
+        const top = r.frequency.deflection[0] || 1;
+        return [nd.index, n(nd.el, 1), n((H - nd.el) / H, 4), n(d, 4), n(d / top, 5)];
+      })
+    };
+    const stiffnessTable = {
+      title: "Section stiffness",
+      note: "Workbook sheet: NaturalFrequency (helper block). I = \u03C0\xB7(D/2)\xB3\xB7t on the corroded section.",
+      columns: ["Seg", "Mean dia (cm)", "t corr. (cm)", "I (cm\u2074)", "x from top (cm)", "\u03C6 = M/EI (1/cm)"],
+      rows: r.segments.map((s, i) => [
+        s.index,
+        n((s.avgOd - s.corrodedThickness) / 10, 3),
+        n(s.corrodedThickness / 10, 3),
+        n(r.frequency.curvature.inertia[i], 0),
+        n(r.frequency.curvature.x[i], 0),
+        Number(r.frequency.curvature.phi[i].toExponential(3))
+      ])
+    };
+    const staticWindTable = {
+      title: "Static wind \u2014 3-second gust",
+      note: "Workbook sheet: WindLoad. Pd includes Ka and the interference factor.",
+      columns: [
+        "Seg",
+        "EL mid (m)",
+        "k\u2082",
+        "Vz (m/s)",
+        col("Pz", "pressure"),
+        col("Pd", "pressure"),
+        col("Shell", "force"),
+        col("Platform", "force"),
+        col("Ladder/stair", "force"),
+        col("Duct", "force"),
+        col("Wind load", "force"),
+        col("Shear", "force"),
+        col("BM", "moment")
+      ],
+      rows: r.wind.gustPressures.map((p, i) => {
+        const c = r.wind.staticComponents[i];
+        return [
+          p.segment,
+          n(p.elMid, 1),
+          n(p.k2, 4),
+          n(p.vz, 2),
+          q(p.pz, "pressure"),
+          q(p.pd, "pressure"),
+          q(c.shell, "force"),
+          q(c.platform, "force"),
+          q(c.ladderStair, "force"),
+          q(c.duct, "force"),
+          q(r.wind.staticWind.force[i], "force"),
+          q(r.wind.staticWind.shear[i], "force"),
+          q(r.wind.staticWind.moment[i], "moment")
+        ];
+      })
+    };
+    const gefWindTable = {
+      title: "Gust-factor wind \u2014 dynamic method",
+      note: `Workbook sheet: WindLoadGEF. Hourly-mean k\u2082; every force multiplied by G = ${n(r.gust.G, 4)}.`,
+      columns: [
+        "Seg",
+        "EL mid (m)",
+        "k\u2082 hourly",
+        "Vz (m/s)",
+        col("Pz", "pressure"),
+        col("Pd", "pressure"),
+        col("Shell", "force"),
+        col("Platform", "force"),
+        col("Ladder/stair", "force"),
+        col("Duct", "force"),
+        col("Wind load", "force"),
+        col("Shear", "force"),
+        col("BM", "moment")
+      ],
+      rows: r.wind.hourlyPressures.map((p, i) => {
+        const c = r.wind.gefComponents[i];
+        return [
+          p.segment,
+          n(p.elMid, 1),
+          n(p.k2, 4),
+          n(p.vz, 2),
+          q(p.pz, "pressure"),
+          q(p.pd, "pressure"),
+          q(c.shell, "force"),
+          q(c.platform, "force"),
+          q(c.ladderStair, "force"),
+          q(c.duct, "force"),
+          q(r.wind.gefWind.force[i], "force"),
+          q(r.wind.gefWind.shear[i], "force"),
+          q(r.wind.gefWind.moment[i], "moment")
+        ];
+      })
+    };
+    const gustTable = {
+      title: "Gust factor derivation",
+      note: "IS 875-3 cl.10.2.",
+      columns: ["Quantity", "Symbol", "Value"],
+      rows: [
+        ["Turbulence intensity", "I\u2095", n(r.gust.Ih, 5)],
+        ["Roughness factor", "r", n(r.gust.r, 5)],
+        ["Peak factor", "g\u1D65", r.gust.gv],
+        ["Turbulence length scale", "L\u2095", n(r.gust.Lh, 3)],
+        ["Effective breadth", "b", n(r.gust.breadth, 4)],
+        ["Background factor", "B\u209B", n(r.gust.Bs, 5)],
+        ["Factor", "\u03C6", n(r.gust.phi, 5)],
+        ["Reduced frequency", "N", n(r.gust.N, 5)],
+        ["Spectrum of turbulence", "E", n(r.gust.E, 5)],
+        ["Size reduction factor", "S", n(r.gust.S, 5)],
+        ["Height factor", "H\u209B", n(r.gust.Hs, 3)],
+        ["Peak factor, resonant", "g_R", n(r.gust.gR, 5)],
+        ["Damping", "\u03B2", n(r.gust.beta, 4)],
+        ["Gust factor", "G", n(r.gust.G, 5)]
+      ]
+    };
+    const speedTable = {
+      title: "Design wind speed at the top of the stack",
+      note: "Workbook sheet: AcrossWind, Part A. Hourly-mean basis, used by the across-wind and gust-factor work.",
+      columns: ["Quantity", "Symbol", "Value", "Unit"],
+      rows: [
+        ["Height for wind calculation, H + base elevation", "H_wind", n(r.wind.factors.hWind, 2), "m"],
+        ["Aerodynamic roughness length (terrain " + r.input.wind.terrainCategory + ")", "z\u2080", r.wind.factors.z0, "m"],
+        ["Basic wind speed", "Vb", r.input.wind.basicWindSpeed, "m/s"],
+        ["Risk coefficient (Table 1, nearest tabulated Vb)", "k\u2081", n(r.wind.factors.k1, 4), ""],
+        ["Height multiplier, hourly mean", "k\u2082", n(0.1423 * Math.log(r.wind.factors.hWind / r.wind.factors.z0) * Math.pow(r.wind.factors.z0, 0.0706), 6), ""],
+        ["Topography factor (IS 875-3 cl 6.3.3; 1.0 unless upwind slope > 3\xB0, then Annex C)", "k\u2083", n(r.wind.factors.k3, 3), ""],
+        ["Cyclonic importance factor", "k\u2084", n(r.wind.factors.k4, 3), ""],
+        ["Offshore factor", "k\u209B", n(r.wind.factors.ks, 3), ""],
+        ["Design speed at top", "Vmax = Vb\xB7k\u2081\xB7k\u2082\xB7k\u2083\xB7k\u2084\xB7k\u209B", n(r.wind.factors.vMax, 5), "m/s"]
+      ]
+    };
+    const acrossTable = {
+      title: "Across-wind response",
+      note: "Workbook sheet: AcrossWind. IS 6533-2 Annex A and BS 4076 cl.B3.3.",
+      columns: ["Quantity", "Value", "Basis"],
+      rows: [
+        ["Segments in upper third, N\u2083", r.across.topThirdSegments, "ROUNDUP(H/3)"],
+        ["Mean OD over upper third (m)", n(r.across.avgTopOd, 4), "geometry"],
+        ["Design hourly-mean speed Vmax (m/s)", n(r.across.vMax, 3), "Vb\xB7k\u2081\xB7k\u2082\xB7k\u2083\xB7k\u2084"],
+        ["Critical wind speed Vcr (m/s)", n(r.across.criticalSpeed, 3), "5\xB7D\xB7f\u2081"],
+        ["Dangerous range (m/s)", `${n(r.across.dangerLow, 2)} \u2013 ${n(r.across.dangerHigh, 2)}`, "Annex A"],
+        ["Check 1 \u2014 Vcr inside range", r.across.check1 ? "YES \u2014 strakes" : "No", "Annex A"],
+        ["Support-condition constant k", r.input.assumptions.bs4076K, "BS 4076 Table 4"],
+        ["OD at top of chimney, Dt (m)", n(r.segments[0].avgOd / 1e3, 4), "geometry"],
+        ["Mass per metre, upper third (kg/m)", n(r.across.massPerMetre, 2), "Loads"],
+        ["Deflection under 1 kN/m\xB2 (cm)", n(r.across.referenceDeflection, 4), "moment-area"],
+        ["Deflection as used in C (m)", n(r.across.referenceDeflection / 100, 6), "\u0394/100"],
+        ["Slenderness factor C", n(r.across.slendernessC, 5), "BS 4076 B3.3"],
+        ["Allowable C", r.across.allowableC, "assumption"],
+        ["Check 2 \u2014 C above allowable", r.across.check2 ? "YES \u2014 strakes" : "No", "BS 4076"],
+        ["Computed decision", r.across.computed, "either check"],
+        ["Applied decision", r.across.required ? "Strakes fitted" : "No strakes", r.input.strakesOverride ? "manual override" : "computed"]
+      ]
+    };
+    const deflectionCaseTable = {
+      title: "Static deflection case \u2014 uniform shape factor",
+      note: `Workbook sheet: WindLoad, Part B. Same moment-area method as the frequency calculation, with ${r.input.assumptions.shapeFactors.deflectionUniform ? `a uniform force coefficient of ${r.input.assumptions.shapeFactors.deflectionUniform}` : "the actual shell, ladder and platform force coefficients (as STAAD)"}.`,
+      columns: ["Seg", col("Force", "force"), col("Shear", "force"), col("BM", "moment")],
+      rows: r.wind.deflectionCase.force.map((f2, i) => [
+        i + 1,
+        q(f2, "force", 3),
+        q(r.wind.deflectionCase.shear[i], "force", 3),
+        q(r.wind.deflectionCase.moment[i], "moment", 3)
+      ])
+    };
+    const deflectionTable = {
+      title: "Deflection check",
+      columns: ["Quantity", "Value", "Allowable", "Result"],
+      rows: [[
+        "Deflection at top (cm)",
+        n(r.wind.topDeflectionCm, 3),
+        r.wind.allowableDeflectionCm,
+        r.summary.status.deflection
+      ]],
+      status: [r.summary.status.deflection]
+    };
+    const seismicParams = {
+      title: "Seismic parameters",
+      note: "Workbook sheet: SeismicLoads, Part A. IS 1893 Part 1 and Part 4.",
+      columns: ["Quantity", "Symbol", "Value"],
+      rows: [
+        ["Code edition", "", r.seismic.edition],
+        ["Zone factor", r.seismic.edition === "IS 1893:1984" ? "F\u2080" : "Z", n(r.seismic.Z, 3)],
+        ["Importance factor", "I", r.seismic.I],
+        ["Response reduction factor", "R", r.seismic.R],
+        ["Period of oscillation (s)", "T", n(r.seismic.T, 5)],
+        ["Spectral acceleration", "Sa/g", n(r.seismic.saOverG, 5)],
+        ...r.seismic.edition === "IS 1893:1984" ? [
+          ["Soil-foundation coefficient", "\u03B2", n(r.seismic.beta ?? 0, 3)],
+          ["Performance factor", "K", n(r.seismic.K ?? 0, 3)]
+        ] : [["Response reduction factor", "R", r.seismic.R]],
+        ["Design horizontal coefficient", r.seismic.edition === "IS 1893:1984" ? "\u03B1\u2095 = K\xB7\u03B2\xB7I\xB7F\u2080\xB7(Sa/g)" : "A\u2095 = (Z/2)(I/R)(Sa/g)", n(r.seismic.Ah, 6)],
+        ["Base OD (cm)", "D", n(r.seismic.baseOd, 3)],
+        ["Base ID corroded (cm)", "d", n(r.seismic.baseIdCorroded, 3)],
+        ["Second moment of area (cm\u2074)", "I", n(r.seismic.momentOfInertia, 0)],
+        ["Sectional area (cm\xB2)", "A", n(r.seismic.area, 2)],
+        ["Radius of gyration (cm)", "r\u2091", n(r.seismic.radiusOfGyration, 3)],
+        ["Slenderness ratio", "\u03BB = h/r\u2091", n(r.seismic.slenderness, 3)],
+        ["Coefficient (Table 6)", "C\u1D65", n(r.seismic.Cv, 5)],
+        ["Total weight (kg)", "W", n(r.frequency.totalWeight, 2)],
+        ["Base shear (kg)", "V = C\u1D65\xB7A\u2095\xB7W", n(r.seismic.baseShear, 2)],
+        ["Height of CG (m)", "h\u0304", n(r.seismic.cgHeight, 4)],
+        ["Base moment (kg\xB7m)", "M = V\xB7h\u0304", n(r.seismic.baseMoment, 2)]
+      ]
+    };
+    const seismicDist = {
+      title: "Seismic distribution along height",
+      note: `Workbook sheet: SeismicLoads, Part B. Table 10 factors for ${r.input.seismic.foundation}.`,
+      columns: ["Node", "EL (m)", "X (m)", "X/h", "Dm", col("Moment", "moment"), "Dv", col("Shear", "force")],
+      rows: r.seismic.distribution.map((d) => [
+        d.node,
+        n(d.el, 1),
+        n(H - d.el, 1),
+        n(d.xOverH, 4),
+        n(d.Dm, 4),
+        q(d.moment, "moment"),
+        n(d.Dv, 4),
+        q(d.shear, "force")
+      ])
+    };
+    const stabilityBasis = {
+      title: "Stability check basis",
+      note: "Workbook sheet: StabilityCheck, header block. Kt is the ratio of the shell yield stress at design temperature to its room-temperature value.",
+      columns: ["Quantity", "Symbol", "Value", "Unit"],
+      rows: [
+        ["Shell material grade", "", r.input.materials.shellGrade, ""],
+        ["Room-temperature yield stress", "f_yo", STEEL_GRADES[r.input.materials.shellGrade], "kg/cm\xB2"],
+        ["Shell design temperature", "", r.input.materials.shellDesignTemp, "\xB0C"],
+        [r.input.assumptions.ktMode === "manual" ? "Temperature factor used (manual entry, Annex C)" : "Temperature factor used (IS 6533-2 Table 4, from design temperature)", "Kt", n(r.input.assumptions.ktMode === "manual" ? r.input.assumptions.ktAnnexC : temperatureFactorKtReference(r.input.materials.shellDesignTemp), 4), ""],
+        [
+          "Reference Kt from IS 6533-2 Table 4 at this temperature",
+          "Kt_ref",
+          n(temperatureFactorKtReference(r.input.materials.shellDesignTemp), 4),
+          ""
+        ],
+        ["Allowable stress expression", "\u03C3_all", "0.5 \xB7 f_yo \xB7 Kt \xB7 A \xB7 B", "kg/cm\xB2"],
+        [
+          "Base allowable before A and B",
+          "0.5\xB7f_yo\xB7Kt",
+          n(0.5 * STEEL_GRADES[r.input.materials.shellGrade] * (r.input.assumptions.ktMode === "manual" ? r.input.assumptions.ktAnnexC : temperatureFactorKtReference(r.input.materials.shellDesignTemp)), 2),
+          "kg/cm\xB2"
+        ],
+        ["He/D threshold for factor A = 1.0", "", r.input.assumptions.factorAThreshold, ""],
+        ["Factor A above that threshold", "A", "1 / [0.84 + (0.019\xB7He/D)\xB2]", ""],
+        ["He basis", "", "Height from the top of the stack to the section", ""],
+        ["D/t threshold for factor B = 1.0", "", 130, ""],
+        ["Sections checked", "n", r.stability.length, "nos"]
+      ]
+    };
+    const stabilityTable = {
+      title: "Shell stability \u2014 every 1 m section",
+      note: `Workbook sheet: StabilityCheck. \u03C3_all = 0.5\xB7f_yo\xB7Kt\xB7A\xB7B, IS 6533-2 Annex C. Stresses in ${u.label("stress")}. "Combo" names the load combination that governs that section.`,
+      columns: [
+        "Seg",
+        "EL (m)",
+        "Zone",
+        "Combo",
+        col("Axial", "force"),
+        col("Area", "area"),
+        col("\u03C3 direct", "stress"),
+        col("Design BM", "moment"),
+        col("Z", "sectionMod"),
+        col("\u03C3 bending", "stress"),
+        col("\u03C3 combined", "stress"),
+        "He (m)",
+        col("Mean dia D", "len_cm"),
+        "He/D",
+        "Factor A",
+        col("Corr. t", "len_cm"),
+        "D/t",
+        "Factor B",
+        col("\u03C3 allowable", "stress"),
+        "Util. %",
+        "Result"
+      ],
+      rows: r.stability.map((s) => [
+        s.segment,
+        n(s.el, 1),
+        s.zoneIndex,
+        s.governingCombo,
+        q(s.axialLoad, "force"),
+        q(s.area, "area"),
+        q(s.directStress, "stress"),
+        q(s.designMoment, "moment"),
+        q(s.sectionModulus, "sectionMod"),
+        q(s.bendingStress, "stress"),
+        q(s.combinedStress, "stress"),
+        n(s.He, 2),
+        q(s.meanDia, "len_cm"),
+        n(s.heOverD, 4),
+        n(s.factorA, 3),
+        q(s.corrodedThickness, "len_cm"),
+        n(s.dOverT, 2),
+        n(s.factorB, 4),
+        q(s.allowableStress, "stress"),
+        n(s.ratio * 100, 2),
+        s.status
+      ]),
+      status: r.stability.map((s) => s.status)
+    };
+    const notPassing = r.stability.filter((s) => s.status !== "PASS");
+    const stabilityDiagnosisTable = {
+      title: "Sections needing attention",
+      note: 'Required thickness holds the current governing axial load and moment fixed \u2014 thickening a zone shifts total weight and therefore the real wind and seismic loads slightly, so re-run after applying it. "\u2014" means thickness alone cannot resolve it within a practical range; the load itself needs to change.',
+      columns: [
+        "Seg",
+        "EL (m)",
+        "Zone",
+        "Result",
+        "Dominant stress",
+        "Limiting factor",
+        "Required thickness (mm)",
+        "What to change"
+      ],
+      rows: notPassing.length ? notPassing.map((s) => [
+        s.segment,
+        n(s.el, 1),
+        s.zoneIndex,
+        s.status,
+        s.diagnosis.dominantStress === "bending" ? "Bending (wind/seismic)" : "Direct (self-weight)",
+        { none: "\u2014", A: "Slenderness (He/D)", B: "Shell thinness (D/t)", both: "Both He/D and D/t" }[s.diagnosis.limitingFactor],
+        Number.isFinite(s.diagnosis.requiredThicknessMm) ? n(s.diagnosis.requiredThicknessMm, 1) : "\u2014",
+        s.diagnosis.note
+      ]) : [["\u2014", "\u2014", "\u2014", "PASS", "\u2014", "\u2014", "\u2014", "Every section clears the check \u2014 nothing to change."]]
+    };
+    const b = r.base.geometry;
+    const baseGeom = {
+      title: "Base assembly geometry",
+      note: "Workbook Input section 10. Auto-sized from the shell unless overridden.",
+      columns: ["Item", "Value", "Unit"],
+      rows: [
+        ["Base plate outer diameter", b.basePlateOd, "mm"],
+        ["Base plate inner diameter", b.basePlateId, "mm"],
+        ["Base plate thickness", b.basePlateThickness, "mm"],
+        ["Top plate outer diameter", b.topPlateOd, "mm"],
+        ["Top plate inner diameter", b.topPlateId, "mm"],
+        ["Top plate thickness", b.topPlateThickness, "mm"],
+        ["Chair height", b.chairHeight, "mm"],
+        ["Gusset height", b.gussetHeight, "mm"],
+        ["Gusset average width", b.gussetAvgWidth, "mm"],
+        ["Gusset thickness", b.gussetThickness, "mm"],
+        ["Number of gussets", b.gussetCount, "nos"],
+        ["Foundation bolt diameter", b.boltDia, "mm"],
+        ["Nut width across flats", b.nutAcrossFlats, "mm"],
+        ["Number of foundation bolts", b.boltCount, "nos"],
+        ["Bolt circle diameter (PCD)", b.pcd, "mm"],
+        ["Embedment required by bond — IS 456:2000 cl 26.2.1", n(r.base.embedmentBondRequired, 0), "mm"],
+        ["Embedment required by concrete cone breakout — ACI 318 Ch 17 (no IS provision)", n(r.base.embedmentConeRequired, 0), "mm"],
+        ["Embedment required (larger of the two; governed by " + (r.base.embedmentGoverning === "cone" ? "cone breakout" : "bond") + ")", n(r.base.embedmentRequired, 0), "mm"],
+        ["Embedment provided", n(r.base.embedmentProvided, 0), "mm"],
+        ["Nut + washer projection above top plate", r.base.boltTopProjection, "mm"],
+        ["Total foundation bolt length (embedment + chair + projection)", n(r.base.foundationBoltTotalLength, 0), "mm"],
+        ["Anchor plate side (square, at buried end of each bolt)", n(r.base.anchorPlateSide, 0), "mm"],
+        ["Anchor plate thickness", n(r.base.anchorPlateThickness, 0), "mm"]
+      ]
+    };
+    const baseCalc = {
+      title: "Foundation bolt design",
+      note: "Workbook sheet: BaseDesign. Brownell & Young Ch.10, two-pass neutral-axis iteration.",
+      columns: ["Quantity", "Symbol", "Value"],
+      rows: [
+        ["Dead + imposed load (kg)", "W_D+I", n(r.base.deadPlusImposed, 2)],
+        ["Design shear (kg)", "V", n(r.base.designShear, 2)],
+        ["Design moment (kg\xB7m)", "M", n(r.base.designMoment, 2)],
+        ["Moment for bolt design (kg\xB7m)", r.base.designMethod === "LS" ? "\u03B3_f\xB7M (factored)" : "1.5\xB7M", n(r.base.boltDesignMoment, 2)],
+        ["Bolt tensile stress area, corroded (mm\xB2)", "A_b", n(r.base.boltArea, 3)],
+        [r.base.designMethod === "LS" ? "Design tension strength of bolt, IS 800:2007 cl 10.3.5 (kg/cm\xB2)" : "Allowable tensile stress in bolt (kg/cm\xB2)", "\u03C3_allow", r.base.allowableBoltTensile],
+        ["Bolt circle diameter (cm)", "d", n(r.base.boltCircleDia, 2)],
+        ["Modular ratio (Es/Ec)", "n", r.base.modularRatio],
+        ["Equivalent tension band (cm)", "t\u2081", n(r.base.t1, 5)],
+        ["Equivalent compression band (cm)", "t\u2082", n(r.base.t2, 5)],
+        ["Neutral axis ratio (converged)", "k", n(r.base.k, 6)],
+        ["Coefficient", "C_c", n(r.base.Cc, 5)],
+        ["Coefficient", "C_t", n(r.base.Ct, 5)],
+        ["Coefficient", "z", n(r.base.z, 5)],
+        ["Coefficient", "j", n(r.base.j, 5)]
+      ]
+    };
+    const passRow = (label, key, dp) => [label, n(r.base.pass1[key], dp), n(r.base.pass2[key], dp)];
+    const baseIteration = {
+      title: "Neutral-axis iteration",
+      note: "Workbook sheet: BaseDesign, Part B. Pass 1 assumes the allowable bolt stress; pass 2 re-solves from pass 1's induced stresses. Pass 2 is the design value.",
+      columns: ["Quantity", "Pass 1", "Pass 2 (converged)"],
+      rows: [
+        passRow("Assumed bolt stress fa (kg/cm\xB2)", "fa", 2),
+        passRow("Assumed concrete stress fc (kg/cm\xB2)", "fc", 3),
+        passRow("Neutral axis ratio k", "k", 6),
+        passRow("Coefficient Cc", "Cc", 6),
+        passRow("Coefficient Ct", "Ct", 6),
+        passRow("Coefficient z", "z", 6),
+        passRow("Coefficient j", "j", 6),
+        passRow("Tensile resultant Ft (kg)", "Ft", 3),
+        passRow("Induced bolt tensile stress fs (kg/cm\xB2)", "fs", 4),
+        passRow("Compressive resultant Fc (kg)", "Fc", 3),
+        passRow("Induced concrete stress at PCD (kg/cm\xB2)", "fcInduced", 4)
+      ]
+    };
+    const basePartD = {
+      title: "Base plate, top plate and gusset working",
+      note: "Workbook sheet: BaseDesign, Part D. Base plate: Brownell & Young Table 10.3 with 2/3 fc(max), fitted to four reports. Top plate: Brownell & Young Ch.10 expression, as in the Hyderabad report. The Brownell & Young chair expressions carry imperial constants (72 000 and 961); they are evaluated in lb/in/psi and converted back, since feeding them kg and mm understates the requirement by roughly 47\xD7.",
+      columns: ["Quantity", "Value", "Unit"],
+      rows: [
+        [r.base.designMethod === "LS" ? "Design bending strength (fy / \u03B3m0, IS 800:2007 cl 8.2)" : "Allowable bending stress (0.66\xB7fy)", n(r.base.allowableBending, 2), "kg/cm\xB2"],
+        ["Base plate free length l (skirt OD to plate OD, fitted), l/b", n(r.base.basePlateOverhang, 3) + ", " + n(r.base.basePlateOverhang / r.base.gussetSpacing, 3), "cm"],
+        ["Base plate corroded thickness", n(r.base.basePlateCorrodedT, 3), "cm"],
+        ["BM in base plate = |My|\xB7(2/3)\xB7fc(max)\xB7l\xB2 (B&Y Table 10.3)", n(r.base.basePlateMoment, 4), "kg\xB7cm/cm"],
+        ["Induced bending stress in base plate", n(r.base.basePlateStress, 4), "kg/cm\xB2"],
+        ["Top plate overhang beyond bolt circle, l", n(r.base.topPlateOverhang, 3), "cm"],
+        ["Top plate corroded thickness", n(r.base.topPlateCorrodedT, 3), "cm"],
+        ["Bolt load P (per bolt, at induced stress)", n(r.base.boltLoad, 4), "kg"],
+        ["Gusset spacing b = \u03C0\xB7PCD / N gussets", n(r.base.gussetSpacing, 4), "cm"],
+        ["Gusset design load = bolt load \xD7 gusset load factor (B&Y Eq. 10.44: P / 2lt)", n(r.base.gussetLoadKg, 1), "kg"],
+        ["Top plate design load = bolt load \xD7 top plate load factor (B&Y Eq. 10.40: P is the whole bolt load)", n(r.base.topPlateLoadKg, 1), "kg"],
+        ["Top plate l (skirt OD to plate OD), b/l ratio, \u03B31", n(r.base.topPlateL, 1) + " mm, " + n(Math.max(r.base.topPlateL / (r.base.gussetSpacing * 10), (r.base.gussetSpacing * 10) / r.base.topPlateL), 3) + ", " + n(r.base.topPlateGamma1, 3), ""],
+        ["BM in top plate = P/(4\u03C0)\u00B7[1.3\u00B7ln(2l/(\u03C0c)) + 1 \u2212 \u03B31], c = 0.865\u00B7d (B&Y Ch.10)", n(r.base.topPlateMoment, 4), "kg\xB7cm/cm"],
+        ["Induced bending stress in top plate", n(r.base.topPlateStress, 4), "kg/cm\xB2"],
+        ["Gusset corroded thickness", n(r.base.gussetCorrodedT, 3), "cm"],
+        ["Gusset compressive stress", n(r.base.gussetStress, 4), "kg/cm\xB2"],
+        ["Gusset radius of gyration ry = t/\u221A12", n(r.base.gussetRadiusGyration, 6), "cm"],
+        ["Gusset slenderness \u03BB = height/ry", n(r.base.gussetSlenderness, 4), ""],
+        ["Allowable compressive stress (IS 800:1984 cl. 5.1, n = 1.4)", n(r.base.gussetAllowable, 4), "kg/cm\xB2"],
+        ["\u2014 chair and gusset, Brownell & Young Ch.10 \u2014", "", ""],
+        ["Radial distance skirt OD to bolt circle, a", n(r.base.boltOffset, 1), "mm"],
+        ["Arc between gussets, m = 2 \xD7 bolt spacing", n(r.base.gussetArc, 1), "mm"],
+        ["Chair height, h", r.base.geometry.chairHeight, "mm"],
+        ["Skirt thickness required at chair (Eq 10.59)", n(r.base.skirtRequiredAtChair, 3), "mm"],
+        ["Skirt thickness fitted", n(r.base.skirtFitted, 1), "mm"],
+        ["Skirt utilisation at the chair", n(r.base.skirtUtilisation * 100, 1), "%"],
+        ["Gusset thickness required as a column", n(r.base.gussetRequiredThickness, 3), "mm"],
+        ["Gusset thickness fitted", r.base.geometry.gussetThickness, "mm"],
+        ["Sloping edge to horizontal (cl.10.2 \u2265 60\xB0)", n(r.base.slopingAngle, 2), "\xB0"],
+        ["Gusset reaches the base plate edge", r.base.gussetReachesEdge ? "Yes" : "No", ""]
+      ]
+    };
+    const baseChecks = {
+      title: "Foundation checks",
+      columns: ["Check", "Induced", "Allowable", "Unit", "Util. %", "Result"],
+      rows: [
+        ...[
+          ["Bolt tensile stress", r.base.boltTensileStress, r.base.allowableBoltTensile, r.base.checks.bolt],
+          ["Concrete bearing at outer fibre", r.base.concreteStressOuter, r.base.allowableConcrete, r.base.checks.concrete],
+          ["Bolt shear stress", r.base.boltShearStress, r.base.allowableBoltShear, r.base.checks.shear],
+          ["Base plate bending", r.base.basePlateStress, r.base.allowableBending, r.base.checks.basePlate],
+          ["Top plate bending", r.base.topPlateStress, r.base.allowableBending, r.base.checks.topPlate],
+          ["Gusset compression", r.base.gussetStress, r.base.gussetAllowable, r.base.checks.gusset],
+          ["Anchor plate bearing on concrete", r.base.anchorPlateBearingStress, r.base.anchorPlateBearingAllowable, r.base.anchorPlateBearingStatus],
+          ["Anchor plate bending", r.base.anchorPlateBendingStress, r.base.allowableBending, r.base.anchorPlateBendingStatus]
+        ].map(([label, induced, allow, status]) => [label, q(induced, "stress"), q(allow, "stress"), u.label("stress"), n(induced / allow * 100, 1), status]),
+        // Interaction ratio, not a stress: ft/Ft + fs/Fs <= 1 (IS 800 cl. 8.9.4.5, as in the Hyderabad report).
+        [r.base.designMethod === "LS" ? "Bolt tension + shear interaction (Tb/Tdb)\u00B2 + (Vsb/Vdb)\u00B2, IS 800:2007 cl 10.3.6" : "Bolt tension + shear interaction (ft/Ft)\u00B2 + (fs/Fs)\u00B2, IS 800 cl 8.9.4.5", n(r.base.boltInteraction, 3), r.base.interactionLimit, "\u2014", n(r.base.boltInteraction / r.base.interactionLimit * 100, 1), r.base.checks.interaction],
+        // Length check, not a stress ratio — kept out of the map above so it
+        // isn't run through the stress unit conversion.
+        [
+          "Anchor bolt embedment",
+          n(r.base.embedmentProvided, 0),
+          n(r.base.embedmentRequired, 0),
+          "mm",
+          n(r.base.embedmentProvided / r.base.embedmentRequired * 100, 1),
+          r.base.embedmentStatus
+        ],
+        [
+          "Concrete cone breakout — ACI 318 Ch 17, no IS provision (demand / φNcb, kg)",
+          n(r.base.coneDemandKg, 0),
+          n(r.base.coneCapacityKg, 0),
+          "kg",
+          n(r.base.coneRatio * 100, 1),
+          r.base.coneStatus
+        ]
+      ],
+      status: [r.base.checks.bolt, r.base.checks.concrete, r.base.checks.shear, r.base.checks.interaction, r.base.checks.basePlate, r.base.checks.topPlate, r.base.checks.gusset, r.base.anchorPlateBearingStatus, r.base.anchorPlateBendingStatus, r.base.embedmentStatus, r.base.coneStatus]
+    };
+    const flangeTable = {
+      title: "Shell flange joints",
+      note: `Workbook sheet: ShellFlangeDesign. Bolt tension per B&Y Eq 10.40; compressive side from Table 10.3 read on the "${r.input.assumptions.plateMomentConvention}" convention. Allowable plate stress ${r.input.assumptions.flangeAllowableFactor} \xB7 f_y. Bolt and plate are checked separately \u2014 thickness cures the plate and does nothing for the bolt.`,
+      columns: [
+        "No",
+        "EL (m)",
+        "Zone idx",
+        "OD (mm)",
+        "ID (mm)",
+        "PCD (mm)",
+        "Bolts",
+        "Size",
+        "t (mm)",
+        "Radial width b (mm)",
+        "Bolt pitch l (mm)",
+        "Design BM (kg\xB7m)",
+        "Wh dead max (kg)",
+        "Wl dead min, corroded shell (kg)",
+        col("Bolt tension P", "force"),
+        "My tension",
+        "Mx,My comp",
+        "Governing M",
+        col("\u03C3 bolt", "stress"),
+        col("\u03C3 bolt allow", "stress"),
+        "Bolt util. %",
+        col("\u03C3 induced", "stress"),
+        col("\u03C3 allow", "stress"),
+        "Plate util. %",
+        "Result"
+      ],
+      rows: r.flanges.map((f2) => [
+        f2.index,
+        n(f2.el, 2),
+        f2.zoneIndex,
+        f2.outerDia,
+        f2.innerDia,
+        f2.pcd,
+        f2.boltCount,
+        `M${f2.boltSize}`,
+        f2.thickness,
+        n(f2.radialWidth, 2),
+        n(f2.boltPitch, 2),
+        n(f2.designMoment, 2),
+        n(f2.wDeadMax, 2),
+        n(f2.wDeadMin, 2),
+        q(f2.boltTension, "force"),
+        n(f2.myTension, 2),
+        n(f2.mComp, 2),
+        f2.governingMoment,
+        q(f2.boltStress, "stress"),
+        q(f2.allowableBoltStress, "stress"),
+        n(f2.boltRatio * 100, 1),
+        q(f2.inducedStress, "stress"),
+        q(f2.allowableStress, "stress"),
+        n(f2.ratio * 100, 1),
+        f2.status
+      ]),
+      status: r.flanges.map((f2) => f2.status)
+    };
+    const nSegLast = nSeg - 1;
+    const caseTable = {
+      title: "Primary load cases",
+      note: "Base values are at the bottom of the lowest segment. Axial cases carry no lateral force and lateral cases carry no axial load; the combinations below mix them.",
+      columns: ["Case", "Description", "Type", col("Base axial", "force"), col("Base shear", "force"), col("Base moment", "moment")],
+      rows: PRIMARY_CASES.map((c) => {
+        const axial = c.id === "DL" ? r.cases.DL[nSegLast] : c.id === "LL" ? r.cases.LL[nSegLast] : 0;
+        const shear = c.kind === "lateral" ? r.cases.shear[c.id][nSegLast] ?? 0 : 0;
+        const moment = c.kind === "lateral" ? r.cases.moment[c.id][nSegLast] ?? 0 : 0;
+        return [
+          c.id,
+          c.name,
+          c.kind === "axial" ? "Axial" : "Lateral",
+          q(axial, "force"),
+          q(shear, "force"),
+          q(moment, "moment")
+        ];
+      })
+    };
+    const baseJoint = nSeg + 1;
+    const enabledCombos = r.combinations.filter((c) => c.enabled);
+    const reactionRows = [];
+    PRIMARY_CASES.forEach((c) => {
+      const lat = c.kind === "lateral";
+      const ax = c.id === "DL" ? r.cases.DL[nSegLast] : c.id === "LL" ? r.cases.LL[nSegLast] : c.id === "EQV" ? (r.cases.EQV ? r.cases.EQV[nSegLast] ?? 0 : 0) : 0;
+      reactionRows.push([baseJoint, c.id, q(lat ? -(r.cases.shear[c.id][nSegLast] ?? 0) : 0, "force"), q(ax, "force"), q(0, "force"), q(0, "moment"), q(0, "moment"), q(lat ? r.cases.moment[c.id][nSegLast] ?? 0 : 0, "moment")]);
+    });
+    enabledCombos.forEach((c) => {
+      reactionRows.push([baseJoint, c.id, q(-comboShearAt(c, nSegLast), "force"), q(comboAxial(c, r.cases, nSegLast), "force"), q(0, "force"), q(0, "moment"), q(0, "moment"), q(comboMomentAt(c, nSegLast), "moment")]);
+    });
+    const fsets = r.summary.foundationSets || [];
+    const foundationComboTable = {
+      title: "Foundation design per combination",
+      note: `Same basis as taking the STAAD support reactions for each load combination into a foundation design. Every combination marked Foundation is carried to the base. Vertical load: as-built dead weight plus imposed load where the combination has it; minimum dead weight (shell corroded, ${n(r.summary.minimumDeadWeight, 0)} kg) where it does not, since less weight means more uplift. ${r.designMethod === "LS" ? "Limit state: moment and shear are the FACTORED combination values (IS 800:2007 Table 4), compared with design strengths; combinations with a dead-load factor of 0.9 use the minimum dead weight, the others the as-built weight." : "Moment and shear are the combination values divided by their lateral factor (a combination with 1.5 WL is not used at 1.5 in working stress)."} Ratio = largest of bolt tension, concrete bearing, bolt shear, base plate, top plate and gusset stress over their allowables. The governing combination is the one reported in Foundation checks.`,
+      columns: ["Combo", "Code basis", col("Vertical W", "force"), col("Shear V", "force"), col("Moment M", "moment"), "Bolt load (kg)", col("Bolt stress", "stress"), col("Concrete", "stress"), col("Base plate", "stress"), "Ratio", "Governs"],
+      rows: (r.base.perCombination || []).map((x) => [x.id, x.clause || "user defined", q(x.W, "force"), q(x.V, "force"), q(x.M, "moment"), n(x.boltLoad, 0), q(x.boltStress, "stress"), q(x.concreteStress, "stress"), q(x.basePlateStress, "stress"), n(x.ratio, 3), x.id === r.base.governingCombo ? "governs" : ""])
+    };
+    const reactionTable = {
+      title: "Support reactions (base joint)",
+      note: `Same layout as the STAAD SUPPORT REACTIONS listing. Joint ${baseJoint} is the fixed base. Reactions are the forces the foundation exerts on the stack: FORCE-Y is vertical (up positive), FORCE-X is opposite to the wind or seismic direction, MOM-Z is the overturning moment. The model is two-dimensional, so FORCE-Z, MOM-X and MOM-Y are zero. Primary cases are unfactored; C1 and the other combination ids are those of the Load combinations table.`,
+      columns: ["Joint", "Load", col("FORCE-X", "force"), col("FORCE-Y", "force"), col("FORCE-Z", "force"), col("MOM-X", "moment"), col("MOM-Y", "moment"), col("MOM-Z", "moment")],
+      rows: reactionRows
+    };
+    let govCombo = enabledCombos[0];
+    let govRatio = -1;
+    enabledCombos.filter((c) => Object.values(c.factors).every((f) => Math.abs(f) <= 1)).forEach((c) => {
+      const mx = Math.max(...r.stability.map((x) => x.comboRatios[c.id] ?? 0));
+      if (mx > govRatio) { govRatio = mx; govCombo = c; }
+    });
+    const memberRows = [];
+    if (govCombo) {
+      const fmtAx = (v) => (v === 0 ? "0.0" : `${n(u.v(Math.abs(v), "stress"), u.system === "SI" ? 3 : 1)} ${v < 0 ? "T" : "C"}`);
+      r.stability.forEach((row, i) => {
+        const A = row.area, Z = row.sectionModulus;
+        const sect = (axial, moment, shear) => {
+          const direct = A > 0 ? axial / A : 0;
+          const bend = Z > 0 ? moment * 100 / Z : 0;
+          const shr = A > 0 ? shear / (0.5 * A) : 0;
+          return [fmtAx(direct), n(u.v(0, "stress"), 1), n(u.v(bend, "stress"), u.system === "SI" ? 3 : 1), n(u.v(direct + bend, "stress"), u.system === "SI" ? 3 : 1), n(u.v(shr, "stress"), u.system === "SI" ? 3 : 1), n(0, 1)];
+        };
+        const topAxial = i > 0 ? comboAxial(govCombo, r.cases, i - 1) : 0;
+        const topMoment = i > 0 ? comboMomentAt(govCombo, i - 1) : 0;
+        const topShear = i > 0 ? comboShearAt(govCombo, i - 1) : 0;
+        memberRows.push([i + 1, govCombo.id, ".0", ...sect(topAxial, topMoment, topShear)]);
+        memberRows.push(["", "", "1.0", ...sect(comboAxial(govCombo, r.cases, i), comboMomentAt(govCombo, i), comboShearAt(govCombo, i))]);
+      });
+    }
+    const memberStressTable = {
+      title: `Member stresses, combination ${govCombo ? govCombo.id : "-"} (${govCombo ? govCombo.name : ""})`,
+      note: `Same layout as the STAAD MEMBER STRESSES listing, for the unfactored combination that gives the highest utilisation (combinations with load factors above 1, such as the uplift check, are left out so the stresses are service stresses like STAAD's). Member 1 is the top segment; SECT .0 is the top of the segment and 1.0 the bottom. Stresses in ${u.label("stress")}: AXIAL is the dead load over the corroded area (C compression, T tension), BEND-Z is M/Z, COMBINED is their sum (the same value the Shell stability table checks), SHEAR-Y is V divided by the shear area A/2, as in the beam model. BEND-Y and SHEAR-Z are zero in this two-dimensional model. Not a local buckling check.`,
+      columns: ["Memb", "Ld", "Sect", "AXIAL", "BEND-Y", "BEND-Z", "COMBINED", "SHEAR-Y", "SHEAR-Z"],
+      rows: memberRows
+    };
+    const forceRows = [];
+    enabledCombos.forEach((c) => {
+      r.stability.forEach((row, i) => {
+        const tAx = i > 0 ? comboAxial(c, r.cases, i - 1) : 0;
+        const tSh = i > 0 ? comboShearAt(c, i - 1) : 0;
+        const tMo = i > 0 ? comboMomentAt(c, i - 1) : 0;
+        forceRows.push([i + 1, i + 1, c.id, q(tAx, "force"), q(tSh, "force"), q(tMo, "moment")]);
+        forceRows.push(["", i + 2, "", q(comboAxial(c, r.cases, i), "force"), q(comboShearAt(c, i), "force"), q(comboMomentAt(c, i), "moment")]);
+      });
+    });
+    const memberForcesTable = {
+      title: "Member end forces, every enabled combination",
+      note: "Same idea as the STAAD MEMBER END FORCES listing: for each member (1 m segment, numbered from the top), the force at its start joint and at its end joint, for every enabled load combination. Axial is positive in compression, shear and moment are the values the section below the joint resists. Joint 1 is the free top; the last joint is the fixed base.",
+      columns: ["Memb", "Joint", "Load", col("AXIAL", "force"), col("SHEAR", "force"), col("MOMENT", "moment")],
+      rows: forceRows
+    };
+    const comboTable = {
+      title: "Load combinations",
+      note: "Default set = IS 6533 (Part 2):1989 cl 6.5 (a) to (d): dead + wind and dead + earthquake, each with and without the platform imposed load; wind and earthquake are never combined. Every section is checked against each enabled combination and reports the worst. Combinations marked Foundation are each carried to the base: anchor bolts, chair, concrete, overturning and the RC footing are checked for every one of them (see Foundation > Foundation design per combination). Those without imposed load use the minimum (corroded) dead weight, which is what governs uplift. Stress increase (cl 7.10) is allowed only with earthquake and is off by default.",
+      columns: [
+        "Combo",
+        "Expression",
+        "Name",
+        "Code basis",
+        "Allow. factor",
+        "Enabled",
+        "Foundation",
+        col("Base shear", "force"),
+        col("Base moment", "moment"),
+        "Governs at"
+      ],
+      rows: r.combinations.map((c) => {
+        const enabled = c.enabled;
+        const shear = enabled ? comboShearAt(c, nSegLast) : 0;
+        const moment = enabled ? comboMomentAt(c, nSegLast) : 0;
+        const governs = r.stability.filter((row) => row.governingCombo === c.id).length;
+        return [
+          c.id,
+          comboExpression(c),
+          c.name,
+          c.clause || "user defined",
+          n(c.allowableFactor, 2),
+          enabled ? "Yes" : "No",
+          c.foundation ? "Yes" : "No",
+          enabled ? q(shear, "force") : "\u2014",
+          enabled ? q(moment, "moment") : "\u2014",
+          enabled ? `${governs} of ${r.stability.length} sections` : "\u2014"
+        ];
+      })
+    };
+    const dev = developAll(r);
+    const devTable = {
+      title: "Plate development",
+      note: `Neutral-axis development. A cone unrolls into an annular sector; radii and included angle are given for marking out. Nested against ${r.input.assumptions.plateLengthLimit} \xD7 ${r.input.assumptions.plateWidthLimit} mm stock.`,
+      columns: [
+        "Zone",
+        "Type",
+        "t (mm)",
+        "Mean dia top (mm)",
+        "Mean dia bottom (mm)",
+        "Slant (mm)",
+        "Developed length (mm)",
+        "Developed width (mm)",
+        "R inner (mm)",
+        "R outer (mm)",
+        "Sector angle (\xB0)",
+        "Plates",
+        "Long. seams",
+        "Area (m\xB2)",
+        col("Mass", "force")
+      ],
+      rows: dev.map((p) => [
+        p.zone,
+        p.type,
+        p.thickness,
+        n(p.meanDiaTop, 1),
+        n(p.meanDiaBottom, 1),
+        n(p.slant, 1),
+        n(p.developedLength, 1),
+        n(p.developedWidth, 1),
+        p.innerRadius ? n(p.innerRadius, 0) : "\u2014",
+        p.outerRadius ? n(p.outerRadius, 0) : "\u2014",
+        p.includedAngle ? n(p.includedAngle, 3) : "360",
+        p.plateCount,
+        p.longitudinalSeams,
+        n(p.areaM2, 3),
+        q(p.massKg, "force")
+      ]),
+      total: [
+        "",
+        "Total",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        dev.reduce((s2, p) => s2 + p.plateCount, 0),
+        dev.reduce((s2, p) => s2 + p.longitudinalSeams, 0),
+        n(dev.reduce((s2, p) => s2 + p.areaM2, 0), 3),
+        q(dev.reduce((s2, p) => s2 + p.massKg, 0), "force")
+      ]
+    };
+    const bom = billOfMaterials(r);
+    const bomTable = {
+      title: "Bill of materials",
+      columns: ["Item", "Description", "Material", "Qty", "Unit", col("Unit mass", "force"), col("Total mass", "force")],
+      rows: bom.map((b2) => [b2.item, b2.description, b2.material, n(b2.qty, 1), b2.unit, q(b2.unitMass, "force"), q(b2.totalMass, "force")]),
+      total: ["", "TOTAL", "", "", "", "", q(bom.reduce((s2, b2) => s2 + b2.totalMass, 0), "force")]
+    };
+    const rec = reconcileBom(r);
+    const recTable = {
+      title: "BOM against the analysis mass",
+      note: "The two will not agree, and the reasons are worth stating rather than hiding.",
+      columns: ["Line", col("Mass", "force")],
+      rows: [
+        ["Bill of materials total", q(rec.bomTotal, "force")],
+        ["Analysis total weight", q(rec.analysisTotal, "force")],
+        ["Difference", q(rec.difference, "force")],
+        [
+          `\u2014 flange rings (${n(rec.flangeMass, 0)}), already included in both totals above \u2014 not a source of the gap`,
+          q(0, "force")
+        ],
+        [
+          `\u2014 base parts as detailed (${n(rec.baseComputed, 0)}) less the assumption (${n(rec.baseAssumed, 0)})`,
+          q(rec.baseComputed - rec.baseAssumed, "force")
+        ],
+        ["Unexplained residue", q(rec.unexplained, "force")]
+      ]
+    };
+    const bolts = boltSchedule(r);
+    const boltTable = {
+      title: "Bolt schedule",
+      note: "Flange bolt length is grip + nut + washer + two threads clear, rounded up to 5 mm.",
+      columns: ["Location", "Qty", "Size", "Grade", "PCD (mm)", "Grip (mm)", "Bolt length (mm)", "Nut A/F (mm)"],
+      rows: bolts.map((b2) => [b2.location, b2.qty, b2.size, b2.grade, b2.pcd, n(b2.gripLength, 0), b2.boltLength, b2.nutAcrossFlats]),
+      total: ["TOTAL", bolts.reduce((s2, b2) => s2 + b2.qty, 0), "", "", "", "", "", ""]
+    };
+    const welds = weldSchedule(r);
+    const weldTable = {
+      title: "Weld schedule",
+      columns: ["Location", "Type", "Qty", "Length each (m)", "Total length (m)"],
+      rows: welds.map((w) => [w.location, w.type, w.qty, n(w.lengthEach, 3), n(w.totalLength, 3)]),
+      total: ["TOTAL", "", welds.reduce((s2, w) => s2 + w.qty, 0), "", n(welds.reduce((s2, w) => s2 + w.totalLength, 0), 2)]
+    };
+    const findingsTable = {
+      title: "Validation findings",
+      note: "Errors mean the design is not buildable or breaches a code minimum. Warnings mean the result is suspect. Advice is legitimate but a reviewer will ask about it.",
+      columns: ["Severity", "Finding", "Detail", "Clause", "Where"],
+      rows: r.findings.length ? r.findings.map((x) => [x.severity.toUpperCase(), x.title, x.detail, x.clause ?? "\u2014", x.where]) : [["\u2014", "No findings", "Every check passed without comment.", "\u2014", "\u2014"]],
+      status: r.findings.map((x) => x.severity === "error" ? "CHECK" : x.severity === "warning" ? "REVIEW" : "PASS")
+    };
+    const summaryTable = {
+      title: "Design summary",
+      note: "Workbook sheet: Summary.",
+      columns: ["Quantity", "Value", "Unit"],
+      rows: [
+        ["Total height", n(H, 2), "m"],
+        ["Calculation engine", `${ENGINE_VERSION} (${ENGINE_DATE})`, ""],
+        ["Stack type", r.zones.some((z) => z.type === "cone") ? "Flared" : "Straight", ""],
+        ["Number of fabrication zones", r.zones.length, "nos"],
+        ["Zone length check", r.geometryInfo.zoneLengthSum === H ? "OK \u2014 matches H" : "CHECK", ""],
+        ["Sections checked (stability)", r.stability.length, "nos"],
+        ["Flanges checked", r.flanges.length, "nos"],
+        ["Number of analysis segments", nSeg, "nos"],
+        ["Flare height", n(r.geometryInfo.flareHeight, 2), "m"],
+        ["Total weight including base parts", n(r.summary.totalWeight, 2), "kg"],
+        ["Imposed load", n(r.summary.totalImposed, 2), "kg"],
+        ["Height of CG above base", n(r.summary.cgHeight, 3), "m"],
+        ["Fundamental frequency f\u2081", n(r.summary.naturalFrequency, 5), "Hz"],
+        ["Period T", n(r.summary.period, 5), "s"],
+        ["Helical strakes", r.summary.strakesRequired ? "Required" : "Not required", ""],
+        ["Total projected area", n(r.wind.projectedArea, 3), "m\xB2"],
+        ["Area averaging factor Ka", n(r.wind.ka, 5), ""],
+        ["Gust factor G", n(r.gust.G, 5), ""],
+        ["Wind base shear \u2014 static", n(r.wind.staticWind.baseShear, 2), "kg"],
+        ["Wind base shear \u2014 GEF", n(r.wind.gefWind.baseShear, 2), "kg"],
+        ["Seismic base shear", n(r.seismic.baseShear, 2), "kg"],
+        ["Wind base moment \u2014 static", n(r.wind.staticWind.baseMoment, 2), "kg\xB7m"],
+        ["Wind base moment \u2014 GEF", n(r.wind.gefWind.baseMoment, 2), "kg\xB7m"],
+        ["Seismic base moment", n(r.seismic.baseMoment, 2), "kg\xB7m"],
+        ["Critical section", `EL ${n(r.summary.criticalSection.el, 1)} m (segment ${r.summary.criticalSection.segment})`, ""],
+        ["Peak utilisation", n(r.summary.criticalSection.ratio * 100, 1), "%"],
+        ["Base utilisation", n(r.summary.criticalSection.baseRatio * 100, 1), "%"],
+        ["Governing combination", r.summary.governingCase, ""],
+        ["Combinations evaluated", r.combinations.filter((c) => c.enabled).length + " of " + r.combinations.length, ""],
+        ["Design base shear", n(r.summary.designShear, 2), "kg"],
+        ["Design base moment", n(r.summary.designMoment, 2), "kg\xB7m"],
+        ["Deflection at top", n(r.summary.topDeflectionCm, 3), "cm"]
+      ]
+    };
+    const statusTable = {
+      title: "Check roll-up",
+      columns: ["Check", "Result"],
+      rows: [
+        ["Shell thickness \u2014 cl.7.3.1", r.summary.status.thickness],
+        ["Shell stability \u2014 Annex C", r.summary.status.stability],
+        ["Overturning & sliding", r.summary.status.globalStability],
+        ["Concrete footing (RC pad)", r.padFooting.specified ? r.summary.status.footing : "Not specified"],
+        ["Deflection \u2014 serviceability", r.summary.status.deflection],
+        ["Foundation", r.summary.status.base],
+        ["Flange joints", r.summary.status.flange],
+        ["FINAL STATUS", r.summary.status.overall]
+      ],
+      status: [
+        r.summary.status.thickness,
+        r.summary.status.stability,
+        r.summary.status.globalStability,
+        r.padFooting.specified ? r.summary.status.footing : "PASS",
+        r.summary.status.deflection,
+        r.summary.status.base,
+        r.summary.status.flange,
+        r.summary.status.overall
+      ]
+    };
+    const globalStabilityTable = {
+      title: "Overturning & sliding \u2014 global stability at base",
+      note: "Rigid-body check of the steel stack alone against the largest foundation-combination moment and shear. IS 456:2000 cl 20.1 / 20.2: the restoring effect of dead load is taken at 0.9 and must be at least 1.4 x the overturning (or sliding) effect, i.e. dead-load FOS >= 1.4/0.9 = 1.56. Only the minimum dead weight (shell corroded, no imposed load, no lining credit beyond what is built in) is counted as restoring. The RC pad footing, with its own weight, backfill and soil pressure, is checked per combination further down this section.",
+      columns: ["Quantity", "Value", "Unit"],
+      rows: [
+        ["Governing combination", r.summary.governingCase, ""],
+        ["Minimum dead weight, W (shell corroded, no imposed load)", n(r.globalStability.weightKg, 0), "kg"],
+        ["Lever arm (base-plate OD / 2)", n(r.globalStability.leverArmM, 3), "m"],
+        ["Resisting moment, Mr = W\xB7lever", n(r.globalStability.resistingMomentKgM, 0), "kg\xB7m"],
+        ["Overturning moment, Mo (governing combo)", n(r.globalStability.overturningMomentKgM, 0), "kg\xB7m"],
+        ["FOS against overturning = Mr / Mo (stack weight only; anchor bolts resist the rest)", n(r.globalStability.fosOverturning, 2), ""],
+        ["FOS required (overturning), IS 456 cl 20.1: 1.4 / 0.9", n(r.globalStability.overturningRequired, 2), ""],
+        ["Assumed friction coefficient, \u03BC", n(r.globalStability.frictionCoefficient, 2), ""],
+        ["Resisting force, \u03BC\xB7W", n(r.globalStability.resistingForceKg, 0), "kg"],
+        ["Sliding force (governing base shear)", n(r.globalStability.slidingForceKg, 0), "kg"],
+        ["FOS against sliding = \u03BC\xB7W / V", n(r.globalStability.fosSliding, 2), ""],
+        ["FOS required (sliding), IS 456 cl 20.2: 1.4 / 0.9", n(r.globalStability.slidingRequired, 2), ""],
+        ["Note", "Sliding is additionally carried by the anchor bolts in shear \u2014 see Foundation > Anchor bolt shear", ""]
+      ],
+      status: [r.summary.status.globalStability]
+    };
+    const ovallingTable = {
+      title: "Ovalling check (IS 6533 Part 2, Annex A cl. A-9)",
+      note: "A shell whose gross thickness is below 1/300 of its diameter, and that is not stiffened by a lining or encasing, needs stiffening rings at the top (and lower down if the height exceeds 20 diameters). Rings at most 1500 \xD7 shell thickness apart, each with circumferential stiffness at least that of a uniform shell D/200 thick. Rings are not modelled in this tool; the check reports whether they are needed.",
+      columns: ["Zone", "Outer dia (mm)", "Gross t (mm)", "D/300 (mm)", "D/t", "Rings needed?", "Max ring spacing 1500 t (mm)", "Ring stiffness ref. D/200 (mm)"],
+      rows: r.ovalling.rows.map((x) => [x.index, n(x.outerDiaMm, 0), n(x.thicknessMm, 1), n(x.minThicknessMm, 2), n(x.dOverT, 0), x.ringsNeeded ? "Yes" : "No", n(x.maxRingSpacingMm, 0), n(x.ringEquivThicknessMm, 1)])
+    };
+    const clause911Table = {
+      title: "Stability stress check (IS 6533 Part 2, cl. 9.1.1)",
+      note: "1.6(σw + σm) − 0.9σd ≤ 1.8σa. σw is the wind bending stress (larger of the 3 s static and gust factor cases), σm is taken as zero (no stress-increasing load besides wind), σd is the axial dead stress with imposed load left out, and σa is the shell allowable from the stability check at the design temperature. The worst section in each zone is shown. Seismic is outside this clause and is covered by the load combinations.",
+      columns: ["Zone", "Section El (m)", "σw (kg/cm²)", "σd (kg/cm²)", "1.6σw − 0.9σd", "1.8σa", "Ratio", "Status"],
+      rows: Object.values(r.clause911.rows.reduce((o, x) => { if (!o[x.zoneIndex] || x.ratio > o[x.zoneIndex].ratio) o[x.zoneIndex] = x; return o; }, {})).map((x) => [x.zoneIndex, n(x.el, 1), n(x.sw, 0), n(x.sd, 0), n(x.lhs, 0), n(x.rhs, 0), n(x.ratio, 2), x.status]),
+      status: [r.clause911.status]
+    };
+    const nodeDispTable = {
+      title: "Joint displacement, 3 s wind deflection case (cm, radians)",
+      note: "Same layout as the STAAD JOINT DISPLACEMENT listing. Joint 1 is the top of the stack and the last joint is the fixed base. X is the wind direction, Y vertical, Z across. The model carries lateral wind load only, so Y-TRANS and Z-TRANS are zero; only Z-ROTAN is non-zero. Z-ROTAN is negative for a cantilever bending towards +X, as in STAAD. Solved with the beam model used for the top deflection check.",
+      columns: ["Joint", "El (m)", "Load", "X-TRANS", "Y-TRANS", "Z-TRANS", "X-ROTAN", "Y-ROTAN", "Z-ROTAN"],
+      rows: (r.wind.nodeDisplacementCm || []).map((d, k) => [k + 1, n(k < r.segments.length ? r.segments[k].elTop : 0, 2), "Defl", n(d, 4), n(0, 4), n(0, 4), n(0, 4), n(0, 4), n(r.wind.nodeRotationRad[k] || 0, 5)])
+    };
+    const liftingLugTable = {
+      title: "Lifting lugs (per erection piece)",
+      note: `${r.liftingLugs.clause}. Pieces run between bolted flange joints (the whole stack if there are none). Weight excludes lining and imposed load. ${r.liftingLugs.lugsPerPiece} lugs per piece, dynamic factor ${r.liftingLugs.dynamicFactor} and sling angle ${r.liftingLugs.slingAngleDeg}° from horizontal are ASSUMPTIONS (LOOKUP: confirm with the erection method). Shackle pin sizes are approximate catalogue values (LOOKUP). Each lug is sized as the thinnest standard plate that passes; hole edge distance 1.5 d, plate width 3 d, hole centre 2 d above the weld. Allowable: bearing 0.75 fy, tension 0.6 fy, shear 0.4 fy (fy ${n(r.liftingLugs.fyMpa, 0)} MPa), fillet weld ${n(r.liftingLugs.rows[0] ? r.liftingLugs.rows[0].allowWeld : 0, 0)} MPa (LOOKUP). The shell wall shear under the lug is a simple first-pass check, not a local shell analysis.`,
+      columns: ["Piece", "El top (m)", "El bottom (m)", "Weight (kg)", "Load / lug (kN)", "Shackle (t)", "Pin / hole (mm)", "Plate t (mm)", "Plate width (mm)", "Bearing (MPa)", "Net tension (MPa)", "Tear-out (MPa)", "Weld leg (mm)", "Weld stress (MPa)", "Shell shear (MPa)", "Status"],
+      rows: r.liftingLugs.rows.map((x) => [x.piece, n(x.elTop, 1), n(x.elBottom, 1), n(x.massKg, 0), n(x.loadPerLugKN, 1), n(x.shackleWllT, 2), `${x.pinDiaMm} / ${x.holeDiaMm}`, x.t, n(x.plateWidthMm, 0), n(x.bearing, 0), n(x.net, 0), n(x.tear, 0), x.weld ? x.weld.s : "-", x.weld ? n(x.weld.fw, 0) : "-", n(x.shellShear, 0), x.status]),
+      status: [r.liftingLugs.status]
+    };
+    const ringDesignTable = {
+      title: "Stiffening ring design (cl. A-9), zones that need rings",
+      note: "Ring = flat bar welded to the shell, acting with an effective strip of shell 1.56\u221A(R\u00B7t) long (assumption; the code gives no effective width). Required: composite I \u2265 s\u00B7(D/200)\u00B3/12 with s = 1500\u00B7t. Smallest flat bar that satisfies it is shown. Ring weight is listed but is NOT added to the loads or to the shell weight used in the design: add it and re-run if the rings are significant.",
+      columns: ["Zone", "Spacing s = 1500 t (mm)", "Rings in zone", "Required I (cm\u2074)", "Effective shell strip (mm)", "Flat bar (mm)", "Composite I (cm\u2074)", "Weight each (kg)", "Zone total (kg)"],
+      rows: r.ovalling.rows.filter((x) => x.ring).map((x) => [x.index, n(x.ring.spacingMm, 0), x.ring.count, n(x.ring.requiredIMm4 / 1e4, 1), n(x.ring.effectiveShellLengthMm, 0), x.ring.barDepthMm ? `${x.ring.barDepthMm} \u00D7 ${x.ring.barThicknessMm}` : "none up to 400 \u00D7 25", n((x.ring.compositeIMm4 ?? 0) / 1e4, 1), n(x.ring.weightEachKg, 1), n(x.ring.weightKg, 1)])
+    };
+    const pf = r.padFooting;
+    const padTable = {
+      title: "RC pad footing and pedestal \u2014 IS 456:2000 (limit state)",
+      columns: ["Quantity", "Value", "Unit"],
+      note: "Square pad under a central square pedestal. Soil pressure uses service loads including pad, pedestal and backfill; structural checks use factored loads (x1.5) with the weight of pad and backfill removed from the upward pressure. Flexure at the pedestal face (cl 34.2.3.1), one-way shear at d from the face against Table 19, punching at d/2 (cl 31.6.3) using the peak pressure over the whole outer area (conservative). The pedestal is checked for bending only, ignoring axial compression (conservative). Side and thickness are chosen automatically when left at 0: the smallest side that clears the soil checks and the smallest thickness that clears flexure and shear. Anchor bolt embedment must fit within pedestal height plus pad thickness less cover, and the auto thickness allows for it. Development length of the pad bars, the load path from the anchor bolts into the pad, and soil settlement are not checked.",
+      rows: [
+        ["Governing combination (all foundation combinations checked, see table below)", pf.governingCombo || "\u2014", ""],
+        ["Pad side L" + (pf.autoSide ? " (auto)" : ""), n(pf.L, 2), "m"],
+        ["Pad thickness D" + (pf.autoThickness ? " (auto)" : ""), n(pf.Dmm, 0), "mm"],
+        ["Pedestal side c" + (pf.pedestalAutoSide ? " (auto: base plate OD + 300)" : ""), n(pf.pedestalSideM, 2), "m"],
+        ["Pedestal height", n(pf.pedestalHeightM, 2), "m"],
+        ["Concrete / steel", "M" + pf.fck + " / Fe" + pf.fy, ""],
+        ["Total vertical load W (steel + pad + pedestal + backfill)", n(pf.W, 0), "kN"],
+        ["Moment at underside of pad, M = M0 + V (h + D)", n(pf.M, 0), "kN\u00B7m"],
+        ["Eccentricity e = M / W", n(pf.e, 3), "m"],
+        ["Kern limit L/6", n(pf.kern, 3), "m"],
+        ["FOS overturning, dead load only restoring (IS 456 cl 20.1, required " + n(pf.requiredFos, 2) + ")", n(pf.fos, 2), ""],
+        ["Peak soil pressure", n(pf.qMax, 1), "kPa"],
+        ["Minimum soil pressure", n(pf.qMin, 1), "kPa"],
+        ["Allowable bearing capacity", pf.specified ? n(pf.allowableBearingKpa, 1) : "Not yet specified", pf.specified ? "kPa" : ""],
+        ["Cantilever from pedestal face, a", n(pf.a, 2), "m"],
+        ["Effective depth d", n(pf.d, 0), "mm"],
+        ["Factored moment at face, Mu", n(pf.Mu / 1e6, 1), "kN\u00B7m/m"],
+        ["Limiting moment, Mu,lim", n(pf.muLim / 1e6, 1), "kN\u00B7m/m"],
+        ["Steel required (flexure / minimum)", n(pf.astReq, 0) + " / " + n(pf.astMin, 0), "mm\u00B2/m"],
+        ["Bars provided, \u00D8" + pf.padBarDia + " both ways", pf.spacing > 0 ? "@ " + n(pf.spacing, 0) + " c/c (" + n(pf.astProv, 0) + " mm\u00B2/m, pt " + n(pf.pt, 2) + " %)" : "No solution", ""],
+        ["One-way shear stress \u03C4v / allowable \u03C4c", n(pf.tauV, 3) + " / " + n(pf.tauC, 3), "N/mm\u00B2"],
+        ["Punching shear stress / allowable ks\u00D70.25\u221Afck", n(pf.tauPunch, 3) + " / " + n(pf.tauPunchAll, 3), "N/mm\u00B2"],
+        ["Anchor bolt embedment required / available (pedestal height + pad thickness \u2212 cover)", n(pf.embedmentMm, 0) + " / " + n(pf.embedAvail, 0) + (pf.embedOk ? "" : "  \u2014 does not fit"), "mm"],
+        ["Pedestal Mu (M + V h, x1.5)", n(pf.pedestal.Mu / 1e6, 0), "kN\u00B7m"],
+        ["Pedestal steel per face (flexure)", n(pf.pedestal.astFace, 0), "mm\u00B2"],
+        ["Pedestal total vertical steel (2 faces / minimum 0.12 %)", n(pf.pedestal.astTotal, 0) + " = " + n(pf.pedestal.nBars, 0) + " nos \u00D8" + pf.pedestalBarDia, "mm\u00B2"]
+      ],
+      status: [pf.specified ? pf.status : "PASS"]
+    };
+    const padComboTable = {
+      title: "RC pad footing \u2014 soil and overturning per combination",
+      note: "Each foundation combination on the chosen pad. W includes pad, pedestal and backfill. Combinations without imposed load use the minimum (corroded) dead weight. FOS counts only dead load as restoring (IS 456 cl 20.1). No-tension rule: e <= L/6.",
+      columns: ["Combo", "W (kN)", "M (kN\u00B7m)", "e (m)", "L/6 (m)", "qmax (kPa)", "qmin (kPa)", "FOS", "Result"],
+      rows: (pf.perCombination || []).map((x) => [x.id, n(x.W, 0), n(x.M, 0), n(x.e, 3), n(x.kern, 3), n(x.qMax, 1), n(x.qMin, 1), n(x.fos, 2), (x.ok ? "PASS" : pf.specified ? "CHECK" : "REVIEW") + (x.id === pf.governingCombo ? " (governs)" : "")])
+    };
+    const towerTables = r.tower ? (() => {
+      const tw = r.tower, T = tw.config, LSm = tw.method === "LS";
+      const basis = { title: "Supporting tower \u2014 model and design basis", note: "Square lattice tower and stack analysed as one linear-elastic 3D frame (6 degrees of freedom per node). Struts are released at the stack end so the stack carries its own weight to its own base. Wind from 8 directions: onto each face and onto each corner.", columns: ["Item", "Value", "Basis"], rows: [
+        ["Tower width (c/c of legs)", n(T.baseWidth, 3) + " m", "input"],
+        ["Horizontal levels", tw.geometry.levels.map((v) => n(v, 3)).join(", ") + " m", "input"],
+        ["Bracing", T.bracing === "X" ? "X bracing" : "inverted V (chevron) to the mid-point of each horizontal", "input"],
+        ["Stack tie levels", tw.geometry.ties.map((v) => n(v, 3)).join(", ") + " m; tie frame half-size " + n(T.tieHalfSize, 3) + " m", "input"],
+        ["Leg supports / stack base", T.legSupport + " / " + T.stackBase, "input"],
+        ["Model size", tw.nodes + " nodes, " + tw.members + " members, " + tw.dof + " free degrees of freedom", ""],
+        ["Tower steel (take-off)", n(tw.steelKg, 0) + " kg (x " + n(T.selfWeightFactor, 2) + " for connections in the dead load = " + n(tw.steelKgWithFactor, 0) + " kg)", "IS 1239 (Part 1):2004 Tables 3-5"],
+        ["Grating dead / imposed", n(T.gratingDead, 0) + " / " + n(T.gratingLive, 0) + " kg/m\u00B2 on " + n(tw.gratingArea, 2) + " m\u00B2, shared to the beams by the 45\u00B0 (nearest beam) rule", "input"],
+        ["Railing", n(T.railingWeight, 1) + " kg/m; wind area " + n(T.railingArea, 2) + " m\u00B2/m, Cf " + n(T.railingCf, 2), "input"],
+        ["Tower steel fy / E", n(T.fy, 0) + " / " + n(T.E, 0) + " kg/cm\u00B2", "IS 1239 gives no yield strength: confirm from the purchase specification; IS 800 cl 2.2.4.1"],
+        ["Buckling class / effective length", "curve " + T.bucklingClass + "; KL = " + n(T.kFactor, 2) + " x member length" + (Object.keys(T.effLengths).length ? " (fixed lengths: " + Object.entries(T.effLengths).map(([k, v]) => k + " " + v + " m").join(", ") + ")" : ""), "IS 800:2007 Table 10; cl 7.2.4"],
+        ["Design method for members", LSm ? "Limit state, IS 800:2007 Sections 7-9 (Table 4 factors)" : "Working stress, IS 800:2007 Section 11" + (T.windIncrease > 1 ? " (wind increase " + n(T.windIncrease, 2) + " on combinations with imposed load)" : ""), "Project \u2192 Design method"],
+        ["Natural frequencies (stack + tower)", tw.modes.map((m) => n(m.frequency, 3)).join(" / ") + " Hz", "subspace iteration, masses = dead load"],
+        ["Stack top / tower top deflection, static wind", n(tw.topDeflectionCm, 2) + " / " + n(tw.towerTopDeflectionCm, 2) + " cm", ""]
+      ] };
+      const windT = { title: "Wind on the tower, per panel (IS 875 (Part 3):2015 cl 7.4.3.5, Table 34)", note: "Ae = projected area of one face (legs, horizontal, bracing). Solidity = Ae / enclosed area. Flow regime from D x hourly mean speed (6 m\u00B2/s). Face wind is applied on the two windward legs; corner wind is shared by the four legs.", columns: ["Panel (m)", "Ae (m\u00B2)", "Enclosed (m\u00B2)", "Solidity", "D\u00B7Vd (m\u00B2/s)", "Regime", "pd (kg/m\u00B2)", "Cf face", "Cf corner", "F face (kg)", "F corner (kg)"],
+        rows: tw.zones.map((z) => [n(z.y0, 3) + " \u2013 " + n(z.y1, 3), n(z.Ae, 3), n(z.enclosed, 3), n(z.phi, 3), n(z.DVd, 2), z.regime, n(z.pd, 2), n(z.cfFace, 3), n(z.cfCorner, 3), n(z.faceForce, 1), n(z.cornerForce, 1)]) };
+      const rows = LSm ? tw.lsReactions : tw.wsReactions;
+      const reacT = { title: "Leg and stack base reactions per combination (" + (LSm ? "factored" : "unfactored") + ", kg and kg\u00B7m)", note: "FY positive = compression into the foundation, negative = uplift. Wind direction in degrees from +x; 45, 135, 225, 315 = onto a corner.", columns: ["Combination", "Leg 1 FY", "Leg 2 FY", "Leg 3 FY", "Leg 4 FY", "Max leg shear", "Stack FY", "Stack shear", "Stack moment"],
+        rows: rows.map((x) => [x.name, ...x.legs.map((l) => n(l[1], 0)), n(Math.max(...x.legs.map((l) => Math.hypot(l[0], l[2]))), 0), n(x.stack[1], 0), n(Math.hypot(x.stack[0], x.stack[2]), 0), n(Math.hypot(x.stack[3], x.stack[5]), 0)]) };
+      const groups = [...new Set(tw.memberRows.map((m) => m.group))];
+      const grpT = { title: "Member checks by group (IS 800:2007)", note: "Each member is checked at 13 points along its length in every combination. Ratio <= 0.90 PASS, 0.90-1.00 REVIEW, > 1.00 CHECK.", columns: ["Group", "Sections", "Members", "Worst WS ratio", "Worst LS ratio", "Governing (" + (LSm ? "LS" : "WS") + ")", "Max KL/r", "Slenderness"],
+        rows: groups.map((g) => { const ms = tw.memberRows.filter((m) => m.group === g); const w = ms.reduce((a, b) => b.ws.ratio > a.ws.ratio ? b : a); const l = ms.reduce((a, b) => b.ls.ratio > a.ls.ratio ? b : a); const d = LSm ? l.ls : w.ws; const sl = ms.filter((m) => !m.slOk).length;
+          return [g, [...new Set(ms.map((m) => m.section))].join(", "), ms.length, n(w.ws.ratio, 3), n(l.ls.ratio, 3), d.comboName + ", cl " + d.clause, n(Math.max(...ms.map((m) => m.KLr)), 1), sl ? sl + " over limit" : "OK"]; }) };
+      const top = tw.memberRows.slice().sort((a, b) => b.design.ratio - a.design.ratio).slice(0, 25);
+      const memT = { title: "Most utilised members (" + (LSm ? "limit state" : "working stress") + ")", note: "P: + tension, \u2212 compression. M: resultant bending moment at the governing point.", columns: ["Member", "Group", "Section", "L (m)", "KL (m)", "KL/r", "Combination", "x (m)", "P (kg)", "M (kg\u00B7m)", "Ratio", "Clause", "Result"],
+        rows: top.map((m) => [m.id, m.group, m.section, n(m.L, 3), n(m.KL, 3), n(m.KLr, 1), m.design.comboName, n(m.design.x, 2), n(m.design.P, 0), n(m.design.M / 100, 1), n(m.design.ratio, 3), m.design.clause, m.design.ratio > 1 ? "CHECK" : m.design.ratio > 0.9 ? "REVIEW" : "PASS"]) };
+      const b = tw.bolts, bw = b.worst || {};
+      const boltT = { title: "Leg anchor bolts", note: LSm ? "IS 800:2007 cl 10.3.5, 10.3.3, interaction cl 10.3.6." : "IS 800:2007 cl 11.6.2: permissible tension 0.6 Tnb / Asb, shear 0.6 Vnsb / Asb, interaction cl 11.6.2.5. Bolt tension = uplift / n + 4 M / (n PCD).", columns: ["Item", "Value"], rows: [
+        ["Bolts per leg", b.count + " x M" + b.dia + ", grade " + b.grade + ", PCD " + n(b.pcd, 3) + " m"],
+        ["Governing combination / leg", (bw.name || "\u2014") + " / leg " + ((bw.leg ?? -1) + 1)],
+        ["Uplift on the leg", n(bw.uplift ?? 0, 0) + " kg"],
+        ["Tension per bolt / shear per bolt", n(bw.Tb ?? 0, 0) + " / " + n(bw.Vb ?? 0, 0) + " kg"],
+        ["Interaction", n(bw.ratio ?? 0, 3) + (bw.ratio > 1 ? "  CHECK" : "  PASS")]
+      ] };
+      const sz = tw.seismic;
+      const seisT = sz ? { title: "Seismic on the stack + tower frame (IS 1893 (Part 1):2016 response spectrum)", note: `Ah = (Z/2)(I/R)(Sa/g) x damping factor per mode; SRSS of ${sz.nModes} modes plus the missing-mass residual at Sa/g = 1; each result signed by its largest mode. Seismic weight = dead + ${Math.round(sz.liveFraction * 100)} % imposed. Applied in x and z, both signs, in the combinations.`, columns: ["Mode", "Period (s)", "Frequency (Hz)", "Ah", "Mass participation x", "Mass participation z"],
+        rows: [...sz.modes.filter((m) => m.dir === "EX").map((m) => { const mz = sz.modes.find((q) => q.dir === "EZ" && q.mode === m.mode); return [m.mode, n(m.period, 3), n(m.frequency, 3), n(m.Ah, 4), n(m.participation * 100, 1) + " %", n((mz?.participation ?? 0) * 100, 1) + " %"]; }),
+          ["Total", "", "", "", n(sz.participationX * 100, 1) + " %", n(sz.participationZ * 100, 1) + " %"],
+          ["Z / I / R / soil", n(sz.Z, 3) + " / " + n(sz.I, 2) + " / " + n(sz.R, 1) + " / " + sz.soil, "", "", "", ""],
+          ["Seismic weight", n(sz.seismicWeight, 0) + " kg", "", "", "", ""],
+          ["Base shear x / z", n(sz.baseShearX, 0) + " / " + n(sz.baseShearZ, 0) + " kg", "", "", "", ""]] } : null;
+      return [basis, windT, ...(seisT ? [seisT] : []), grpT, memT, reacT, boltT];
+    })() : [];
+    if (r.tower) {
+      // Structurally supported: preliminary basis flagged in the roll-up, tower row added.
+      const twSt = r.summary.status.tower ?? "PASS";
+      const P = " (preliminary: cantilever basis)";
+      statusTable.rows = statusTable.rows.map((row) => /^(Overturning|Concrete footing|Deflection|Foundation)/.test(row[0]) ? [row[0] + P, row[1]] : row);
+      statusTable.rows.splice(statusTable.rows.length - 1, 0, ["Supporting tower \u2014 IS 800:2007 members, slenderness, leg bolts", twSt]);
+      statusTable.status.splice(statusTable.status.length - 1, 0, twSt);
+      statusTable.rows[statusTable.rows.length - 1] = ["FINAL STATUS (PRELIMINARY \u2014 not for construction)", statusTable.rows[statusTable.rows.length - 1][1]];
+      statusTable.note = "Structurally supported stack. Rows marked preliminary still use the free-standing cantilever basis. Tie brackets, tower connections, leg base plates and footings, and the foundation of the whole system are not yet checked.";
+    }
+    const sheetsOut = [
+      ...(r.tower ? [{ id: "tower", title: "Supporting tower", tables: towerTables }] : []),
+      { id: "geometry", title: "Geometry", tables: [zoneTable, segmentTable, platformTable] },
+      { id: "loads", title: "Loads & dynamics", tables: [loadsTable, weightTable, massTable, stiffnessTable, rayleighTable, modalTable, femTable, pDeltaTable, spectrumTable, modeShapeTable] },
+      { id: "wind", title: "Wind", tables: [speedTable, acrossTable, gustTable, staticWindTable, gefWindTable, deflectionCaseTable, nodeDispTable, deflectionTable] },
+      { id: "seismic", title: "Seismic", tables: [seismicParams, seismicDist] },
+      { id: "stability", title: "Stability", tables: [stabilityBasis, stabilityTable, stabilityDiagnosisTable, globalStabilityTable, clause911Table, ovallingTable, ...(r.ovalling.anyNeeded ? [ringDesignTable] : []), padTable, padComboTable] },
+      { id: "foundation", title: "Foundation", tables: [foundationComboTable, baseGeom, baseCalc, baseIteration, basePartD, baseChecks] },
+      { id: "flanges", title: "Flanges", tables: [flangeTable] },
+      { id: "cases", title: "Load cases", tables: [caseTable, comboTable, reactionTable, memberStressTable, memberForcesTable] },
+      { id: "fabrication", title: "Fabrication", tables: [devTable, bomTable, recTable, boltTable, weldTable, liftingLugTable] },
+      { id: "summary", title: "Summary", tables: [summaryTable, statusTable, findingsTable] }
+    ];
+    if (!r.tower) return sheetsOut;
+    // Structurally supported: hide tables that describe the free-standing cantilever only
+    // (the 3D frame replaces them), and flag the ones still on the cantilever basis.
+    const hideT = new Set([massTable, rayleighTable, modalTable, femTable, modeShapeTable, deflectionCaseTable, nodeDispTable, reactionTable, spectrumTable, seismicDist].filter(Boolean));
+    const prelimNote = "PRELIMINARY for a structurally supported stack: this table still uses the free-standing cantilever basis. ";
+    const prelimT = new Set([gustTable, acrossTable, deflectionTable, pDeltaTable, globalStabilityTable, padTable, padComboTable, foundationComboTable, baseChecks].filter(Boolean));
+    return sheetsOut.map((sh) => ({ ...sh, tables: sh.tables.filter((t) => t && !hideT.has(t)).map((t) => prelimT.has(t) ? { ...t, title: t.title + " \u2014 preliminary", note: prelimNote + (t.note || "") } : t) }));
+  }
+
+  // src/engine/dxfWriter.ts
+  var ACI = {
+    RED: 1,
+    YELLOW: 2,
+    GREEN: 3,
+    CYAN: 4,
+    BLUE: 5,
+    MAGENTA: 6,
+    WHITE: 7
+  };
+  var ACI_TO_SVG = {
+    [ACI.RED]: "#e04040",
+    [ACI.YELLOW]: "#c9a227",
+    [ACI.GREEN]: "#3a9d5d",
+    [ACI.CYAN]: "#2a9fb0",
+    [ACI.BLUE]: "#3a6fd0",
+    [ACI.MAGENTA]: "#c93aa8",
+    [ACI.WHITE]: "#1a1a1a"
+  };
+  var DxfWriter = class {
+    layers = [{ name: "0", colorIndex: ACI.WHITE }];
+    textStyles = [{ name: "Standard", font: "txt.shx" }];
+    entities = [];
+    handleCounter = 256;
+    // arbitrary start clear of any reserved low handles
+    nextHandle() {
+      this.handleCounter += 1;
+      return this.handleCounter.toString(16).toUpperCase();
+    }
+    addLayer(layer) {
+      const existingIdx = this.layers.findIndex((l) => l.name === layer.name);
+      if (existingIdx >= 0) this.layers[existingIdx] = layer;
+      else this.layers.push(layer);
+    }
+    addTextStyle(style) {
+      const existingIdx = this.textStyles.findIndex((s) => s.name === style.name);
+      if (existingIdx >= 0) this.textStyles[existingIdx] = style;
+      else this.textStyles.push(style);
+    }
+    layerColor(name) {
+      return this.layers.find((l) => l.name === name)?.colorIndex ?? ACI.WHITE;
+    }
+    ltName(lt) {
+      return lt ?? "CONTINUOUS";
+    }
+    addLine(layer, a, b) {
+      this.entities.push({ kind: "line", layer, a, b });
+    }
+    addCircle(layer, center, radius) {
+      this.entities.push({ kind: "circle", layer, center, radius });
+    }
+    addArc(layer, center, radius, startAngleDeg, endAngleDeg) {
+      this.entities.push({ kind: "arc", layer, center, radius, startAngleDeg, endAngleDeg });
+    }
+    /** closed=true draws a closed polygon (flag 70 = 1); otherwise an open
+     * polyline through the given points, in order. */
+    addLWPolyline(layer, points, closed = false) {
+      this.entities.push({ kind: "polyline", layer, points, closed });
+    }
+    /** height in drawing units (mm). rotationDeg default 0. style, if given,
+     * must be a name already registered via addTextStyle -- falls back to
+     * 'Standard' (always present) if omitted or unregistered, rather than
+     * reference a style name AutoCAD can't resolve. */
+    addText(layer, pos, text, height, rotationDeg = 0, hAlign = "left", style) {
+      const resolvedStyle = style && this.textStyles.some((s) => s.name === style) ? style : void 0;
+      this.entities.push({ kind: "text", layer, pos, text, height, rotationDeg, hAlign, style: resolvedStyle });
+    }
+    /** Draws a straight leader (a simple two/three-point pointer line) with
+     * text at the end — used for callouts. Not an ACAD LEADER entity (which
+     * R12 doesn't support natively); a plain line + text reads identically
+     * on any DXF viewer and is simpler to get right. */
+    addLeader(layer, points, text, textHeight, style) {
+      for (let i = 0; i < points.length - 1; i++) this.addLine(layer, points[i], points[i + 1]);
+      const last = points[points.length - 1];
+      this.addText(layer, { x: last.x + 1, y: last.y }, text, textHeight, 0, "left", style);
+    }
+    serialize() {
+      let out = "";
+      out += `0\r
+SECTION\r
+2\r
+HEADER\r
+`;
+      out += `9\r
+$ACADVER\r
+1\r
+AC1015\r
+`;
+      out += `9\r
+$INSUNITS\r
+70\r
+4\r
+`;
+      out += `9\r
+$HANDSEED\r
+5\r
+FFFF\r
+`;
+      out += `0\r
+ENDSEC\r
+`;
+      out += `0\r
+SECTION\r
+2\r
+TABLES\r
+`;
+      const usedLinetypes = new Set(this.layers.map((l) => this.ltName(l.lineType)));
+      const LTYPE_PATTERNS = {
+        CONTINUOUS: { desc: "Solid line", elements: [] },
+        CENTER: { desc: "Center ____ _ ____ _ ____", elements: [12.5, -3, 3, -3] },
+        HIDDEN: { desc: "Hidden ---- ---- ----", elements: [6, -3] },
+        HIDDEN2: { desc: "Hidden (2x) __ __ __ __", elements: [3, -1.5] },
+        ACAD_ISO02W100: { desc: "ISO dash ____ ____ ____", elements: [12, -3] }
+      };
+      const definedLinetypes = [...usedLinetypes].filter((lt) => LTYPE_PATTERNS[lt]);
+      out += `0\r
+TABLE\r
+2\r
+LTYPE\r
+5\r
+1\r
+100\r
+AcDbSymbolTable\r
+70\r
+${definedLinetypes.length}\r
+`;
+      for (const lt of definedLinetypes) {
+        const p = LTYPE_PATTERNS[lt];
+        const totalLen = p.elements.reduce((s, e) => s + Math.abs(e), 0);
+        out += `0\r
+LTYPE\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbSymbolTableRecord\r
+100\r
+AcDbLinetypeTableRecord\r
+2\r
+${lt}\r
+70\r
+0\r
+3\r
+${p.desc}\r
+72\r
+65\r
+73\r
+${p.elements.length}\r
+40\r
+${fmt(totalLen)}\r
+`;
+        for (const el of p.elements) out += `49\r
+${fmt(el)}\r
+74\r
+0\r
+`;
+      }
+      out += `0\r
+ENDTAB\r
+`;
+      out += `0\r
+TABLE\r
+2\r
+LAYER\r
+5\r
+2\r
+100\r
+AcDbSymbolTable\r
+70\r
+${this.layers.length}\r
+`;
+      for (const l of this.layers) {
+        out += `0\r
+LAYER\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbSymbolTableRecord\r
+100\r
+AcDbLayerTableRecord\r
+2\r
+${l.name}\r
+70\r
+0\r
+62\r
+${l.colorIndex}\r
+6\r
+${this.ltName(l.lineType)}\r
+`;
+      }
+      out += `0\r
+ENDTAB\r
+`;
+      out += `0\r
+TABLE\r
+2\r
+STYLE\r
+5\r
+3\r
+100\r
+AcDbSymbolTable\r
+70\r
+${this.textStyles.length}\r
+`;
+      for (const s of this.textStyles) {
+        out += `0\r
+STYLE\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbSymbolTableRecord\r
+100\r
+AcDbTextStyleTableRecord\r
+2\r
+${s.name}\r
+70\r
+0\r
+40\r
+${fmt(s.height ?? 0)}\r
+41\r
+${fmt(s.widthFactor ?? 1)}\r
+50\r
+0.0\r
+71\r
+0\r
+42\r
+${fmt(s.height ?? 0.2)}\r
+3\r
+${s.font}\r
+4\r
+\r
+`;
+      }
+      out += `0\r
+ENDTAB\r
+`;
+      out += `0\r
+ENDSEC\r
+`;
+      out += `0\r
+SECTION\r
+2\r
+ENTITIES\r
+`;
+      for (const e of this.entities) out += this.entityToDxf(e);
+      out += `0\r
+ENDSEC\r
+`;
+      out += `0\r
+EOF\r
+`;
+      return out;
+    }
+    entityToDxf(e) {
+      switch (e.kind) {
+        case "line":
+          return `0\r
+LINE\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbEntity\r
+8\r
+${e.layer}\r
+100\r
+AcDbLine\r
+10\r
+${fmt(e.a.x)}\r
+20\r
+${fmt(e.a.y)}\r
+30\r
+0.0\r
+11\r
+${fmt(e.b.x)}\r
+21\r
+${fmt(e.b.y)}\r
+31\r
+0.0\r
+`;
+        case "circle":
+          return `0\r
+CIRCLE\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbEntity\r
+8\r
+${e.layer}\r
+100\r
+AcDbCircle\r
+10\r
+${fmt(e.center.x)}\r
+20\r
+${fmt(e.center.y)}\r
+30\r
+0.0\r
+40\r
+${fmt(e.radius)}\r
+`;
+        case "arc":
+          return `0\r
+ARC\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbEntity\r
+8\r
+${e.layer}\r
+100\r
+AcDbCircle\r
+10\r
+${fmt(e.center.x)}\r
+20\r
+${fmt(e.center.y)}\r
+30\r
+0.0\r
+40\r
+${fmt(e.radius)}\r
+100\r
+AcDbArc\r
+50\r
+${fmt(e.startAngleDeg)}\r
+51\r
+${fmt(e.endAngleDeg)}\r
+`;
+        case "polyline": {
+          let s = `0\r
+LWPOLYLINE\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbEntity\r
+8\r
+${e.layer}\r
+100\r
+AcDbPolyline\r
+90\r
+${e.points.length}\r
+70\r
+${e.closed ? 1 : 0}\r
+`;
+          for (const p of e.points) s += `10\r
+${fmt(p.x)}\r
+20\r
+${fmt(p.y)}\r
+`;
+          return s;
+        }
+        case "text": {
+          const escaped = sanitizeDxfText(e.text);
+          let s = `0\r
+TEXT\r
+5\r
+${this.nextHandle()}\r
+100\r
+AcDbEntity\r
+8\r
+${e.layer}\r
+100\r
+AcDbText\r
+10\r
+${fmt(e.pos.x)}\r
+20\r
+${fmt(e.pos.y)}\r
+30\r
+0.0\r
+40\r
+${fmt(e.height)}\r
+1\r
+${escaped}\r
+`;
+          if (e.rotationDeg !== 0) s += `50\r
+${fmt(e.rotationDeg)}\r
+`;
+          if (e.style) s += `7\r
+${e.style}\r
+`;
+          if (e.hAlign === "center") {
+            s += `72\r
+1\r
+11\r
+${fmt(e.pos.x)}\r
+21\r
+${fmt(e.pos.y)}\r
+31\r
+0.0\r
+`;
+          }
+          return s;
+        }
+      }
+    }
+    /**
+     * Renders the same entities as an inline SVG string for display inside
+     * the web app (Requirement: SVG/PNG preview). Not a substitute for the
+     * DXF -- a lightweight, approximate view for on-screen checking before
+     * opening the real file in CAD software. Y is flipped (SVG grows
+     * downward; DXF/CAD grows upward) and layer colours use the ACI->sRGB
+     * approximation table above; a legend is deliberately not attempted
+     * here (font metrics/kerning inside an SVG text element don't reliably
+     * match how a CAD viewer lays out TEXT, so exact overlap-free positions
+     * aren't guaranteed to look identical -- this preview is for a
+     * reader to sanity-check shapes and values, not to replace opening the
+     * DXF itself).
+     */
+    toSVG(padding = 200) {
+      if (this.entities.length === 0) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"></svg>`;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const extend = (p) => {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      };
+      for (const e of this.entities) {
+        if (e.kind === "line") {
+          extend(e.a);
+          extend(e.b);
+        } else if (e.kind === "circle" || e.kind === "arc") {
+          extend({ x: e.center.x - e.radius, y: e.center.y - e.radius });
+          extend({ x: e.center.x + e.radius, y: e.center.y + e.radius });
+        } else if (e.kind === "polyline") {
+          e.points.forEach(extend);
+        } else if (e.kind === "text") {
+          extend(e.pos);
+        }
+      }
+      minX -= padding;
+      minY -= padding;
+      maxX += padding;
+      maxY += padding;
+      const w = maxX - minX, h = maxY - minY;
+      const fy = (y) => maxY - y;
+      const fx = (x) => x - minX;
+      let body = "";
+      for (const e of this.entities) {
+        const color = ACI_TO_SVG[this.layerColor(e.layer)] ?? "#1a1a1a";
+        if (e.kind === "line") {
+          body += `<line x1="${fx(e.a.x).toFixed(1)}" y1="${fy(e.a.y).toFixed(1)}" x2="${fx(e.b.x).toFixed(1)}" y2="${fy(e.b.y).toFixed(1)}" stroke="${color}" stroke-width="${strokeFor(e.layer)}"/>`;
+        } else if (e.kind === "circle") {
+          body += `<circle cx="${fx(e.center.x).toFixed(1)}" cy="${fy(e.center.y).toFixed(1)}" r="${e.radius.toFixed(1)}" fill="none" stroke="${color}" stroke-width="${strokeFor(e.layer)}"/>`;
+        } else if (e.kind === "arc") {
+          const steps = 24;
+          let d = "";
+          for (let i = 0; i <= steps; i++) {
+            const a = (e.startAngleDeg + (e.endAngleDeg - e.startAngleDeg) * i / steps) * (Math.PI / 180);
+            const px = fx(e.center.x + e.radius * Math.cos(a));
+            const py = fy(e.center.y + e.radius * Math.sin(a));
+            d += (i === 0 ? "M" : "L") + px.toFixed(1) + "," + py.toFixed(1) + " ";
+          }
+          body += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${strokeFor(e.layer)}"/>`;
+        } else if (e.kind === "polyline") {
+          const pts = e.points.map((p) => `${fx(p.x).toFixed(1)},${fy(p.y).toFixed(1)}`).join(" ");
+          body += e.closed ? `<polygon points="${pts}" fill="none" stroke="${color}" stroke-width="${strokeFor(e.layer)}"/>` : `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="${strokeFor(e.layer)}"/>`;
+        } else if (e.kind === "text") {
+          const anchor = e.hAlign === "center" ? "middle" : "start";
+          const safe = e.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          body += `<text x="${fx(e.pos.x).toFixed(1)}" y="${fy(e.pos.y).toFixed(1)}" font-size="${e.height.toFixed(1)}" text-anchor="${anchor}" fill="${color}" font-family="monospace">${safe}</text>`;
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}" style="background:#ffffff">${body}</svg>`;
+    }
+  };
+  function strokeFor(layer) {
+    return layer === "FRAME" ? 6 : 3;
+  }
+  function fmt(n2) {
+    if (!Number.isFinite(n2)) return "0.0";
+    return n2.toFixed(4);
+  }
+  function sanitizeDxfText(text) {
+    return text.replace(/\r?\n/g, " ").replace(/→/g, "->").replace(/[Øø⌀]/g, "%%c").replace(/°/g, "%%d").replace(/±/g, "%%p").replace(/×/g, "x").replace(/[^\x20-\x7E]/g, "?");
+  }
+
+  // src/engine/dxfFabrication.ts
+  var LAYERS = {
+    ZERO: "0",
+    CEN: "CEN",
+    DEFPOINTS: "DEFPOINTS",
+    DIM: "dim",
+    HID: "hid",
+    T: "T",
+    TXT: "TXT",
+    TEXT: "TEXT",
+    OBJ: "OBJ",
+    ONE: "1",
+    H: "H",
+    LINE: "LINE",
+    SPIRAL: "SPIRAL",
+    FRAME: "FRAME"
+  };
+  var TEXT_STYLES = {
+    STANDARD: "Standard",
+    RS2: "RS2",
+    ROMANS: "ROMANS",
+    S4: "S4",
+    S1: "S1"
+  };
+  function mmField(label, value, unit = "") {
+    if (value === void 0 || value === null || value === "" || typeof value === "number" && !Number.isFinite(value)) {
+      return `${label}: TBD`;
+    }
+    return `${label}: ${value}${unit}`;
+  }
+  function tbdOr(value) {
+    if (value === void 0 || value === null || value === "") return "TBD";
+    return String(value);
+  }
+  function generateFabricationDrawing(result, meta) {
+    const warnings = [];
+    const dxf = new DxfWriter();
+    dxf.addLayer({ name: LAYERS.ZERO, colorIndex: ACI.GREEN });
+    dxf.addLayer({ name: LAYERS.CEN, colorIndex: ACI.RED, lineType: "CENTER" });
+    dxf.addLayer({ name: LAYERS.DEFPOINTS, colorIndex: ACI.WHITE });
+    dxf.addLayer({ name: LAYERS.DIM, colorIndex: ACI.MAGENTA });
+    dxf.addLayer({ name: LAYERS.HID, colorIndex: ACI.YELLOW, lineType: "ACAD_ISO02W100" });
+    dxf.addLayer({ name: LAYERS.T, colorIndex: ACI.GREEN });
+    dxf.addLayer({ name: LAYERS.TXT, colorIndex: ACI.GREEN });
+    dxf.addLayer({ name: LAYERS.TEXT, colorIndex: ACI.WHITE });
+    dxf.addLayer({ name: LAYERS.OBJ, colorIndex: ACI.CYAN });
+    dxf.addLayer({ name: LAYERS.ONE, colorIndex: ACI.MAGENTA });
+    dxf.addLayer({ name: LAYERS.H, colorIndex: ACI.CYAN, lineType: "HIDDEN2" });
+    dxf.addLayer({ name: LAYERS.LINE, colorIndex: ACI.YELLOW });
+    dxf.addLayer({ name: LAYERS.SPIRAL, colorIndex: ACI.GREEN });
+    dxf.addLayer({ name: LAYERS.FRAME, colorIndex: 15 });
+    dxf.addTextStyle({ name: TEXT_STYLES.STANDARD, font: "txt", height: 0, widthFactor: 1 });
+    dxf.addTextStyle({ name: TEXT_STYLES.RS2, font: "romans.shx", height: 100, widthFactor: 0.75 });
+    dxf.addTextStyle({ name: TEXT_STYLES.ROMANS, font: "romans.shx", height: 80, widthFactor: 0.8 });
+    dxf.addTextStyle({ name: TEXT_STYLES.S4, font: "COMPLEX", height: 120, widthFactor: 0.8 });
+    dxf.addTextStyle({ name: TEXT_STYLES.S1, font: "SIMPLEX", height: 75, widthFactor: 0.8 });
+    const zones = result.zones;
+    const H = result.input.geometry.totalHeight * 1e3;
+    const baseEl = result.input.geometry.baseElevation * 1e3;
+    if (zones.length === 0) {
+      warnings.push({ severity: "warning", message: "No shell zones in the solved design -- elevation view will be empty." });
+    }
+    const elevOriginX = 0;
+    const elevOriginY = 0;
+    const leftPts = [];
+    const rightPts = [];
+    for (const z of zones) {
+      const yBottom = elevOriginY + baseEl + z.elBottom * 1e3;
+      const yTop = elevOriginY + baseEl + z.elTop * 1e3;
+      const idBottom = z.bottomId;
+      const idTop = z.topId;
+      const odBottom = idBottom + 2 * z.thickness;
+      const odTop = idTop + 2 * z.thickness;
+      leftPts.push({ x: elevOriginX - odBottom / 2, y: yBottom }, { x: elevOriginX - odTop / 2, y: yTop });
+      rightPts.push({ x: elevOriginX + odBottom / 2, y: yBottom }, { x: elevOriginX + odTop / 2, y: yTop });
+      dxf.addLine(LAYERS.OBJ, { x: elevOriginX - odBottom / 2, y: yBottom }, { x: elevOriginX + odBottom / 2, y: yBottom });
+    }
+    if (leftPts.length > 0) {
+      dxf.addLWPolyline(LAYERS.OBJ, leftPts);
+      dxf.addLWPolyline(LAYERS.OBJ, rightPts);
+    }
+    dxf.addLine(LAYERS.CEN, { x: elevOriginX, y: elevOriginY }, { x: elevOriginX, y: elevOriginY + baseEl + H });
+    for (const z of zones) {
+      const yMid = elevOriginY + baseEl + (z.elTop + z.elBottom) * 500;
+      const odAtMid = ((z.topId + z.bottomId) / 2 + 2 * z.thickness) / 2;
+      const calloutX = elevOriginX + odAtMid + 300;
+      dxf.addLeader(
+        LAYERS.DIM,
+        [{ x: elevOriginX + odAtMid, y: yMid }, { x: calloutX, y: yMid }],
+        `ZONE ${z.index}: ${z.thickness}mm THK, ${(z.elTop - z.elBottom).toFixed(2)}m LG`,
+        60
+      );
+    }
+    const baseDetailOriginX = 4e3;
+    const baseDetailOriginY = 0;
+    const bg = result.base.geometry;
+    dxf.addCircle(LAYERS.OBJ, { x: baseDetailOriginX, y: baseDetailOriginY }, bg.basePlateOd / 2);
+    dxf.addCircle(LAYERS.OBJ, { x: baseDetailOriginX, y: baseDetailOriginY }, bg.basePlateId / 2);
+    dxf.addCircle(LAYERS.CEN, { x: baseDetailOriginX, y: baseDetailOriginY }, bg.pcd / 2);
+    const datumArmMm = Math.min(150, bg.basePlateOd / 8);
+    dxf.addLine(LAYERS.CEN, { x: baseDetailOriginX - datumArmMm, y: baseDetailOriginY }, { x: baseDetailOriginX + datumArmMm, y: baseDetailOriginY });
+    dxf.addLine(LAYERS.CEN, { x: baseDetailOriginX, y: baseDetailOriginY - datumArmMm }, { x: baseDetailOriginX, y: baseDetailOriginY + datumArmMm });
+    const boltCount = Math.max(0, Math.round(bg.boltCount));
+    const boltPositions = [];
+    if (boltCount > 0) {
+      for (let i = 0; i < boltCount; i++) {
+        const angle = 2 * Math.PI * i / boltCount;
+        const bx = baseDetailOriginX + bg.pcd / 2 * Math.cos(angle);
+        const by = baseDetailOriginY + bg.pcd / 2 * Math.sin(angle);
+        boltPositions.push({ n: i + 1, x: bx - baseDetailOriginX, y: by - baseDetailOriginY, angleDeg: angle * 180 / Math.PI });
+        dxf.addCircle(LAYERS.OBJ, { x: bx, y: by }, bg.boltDia / 2);
+      }
+    } else {
+      warnings.push({ severity: "warning", message: "Base bolt count resolved to 0 -- base detail bolt circle omitted." });
+    }
+    dxf.addText(
+      LAYERS.TEXT,
+      { x: baseDetailOriginX, y: baseDetailOriginY - bg.basePlateOd / 2 - 300 },
+      "BASE PLATE DETAIL",
+      100,
+      0,
+      "center"
+    );
+    dxf.addLeader(
+      LAYERS.DIM,
+      [{ x: baseDetailOriginX + bg.basePlateOd / 2, y: baseDetailOriginY }, { x: baseDetailOriginX + bg.basePlateOd / 2 + 300, y: baseDetailOriginY }],
+      `${mmField("OD", bg.basePlateOd, "mm")}  ${mmField("ID", bg.basePlateId, "mm")}  ${mmField("THK", bg.basePlateThickness, "mm")}`,
+      60
+    );
+    dxf.addLeader(
+      LAYERS.DIM,
+      [{ x: baseDetailOriginX + bg.pcd / 2, y: baseDetailOriginY + bg.pcd / 4 }, { x: baseDetailOriginX + bg.basePlateOd / 2 + 300, y: baseDetailOriginY + bg.pcd / 4 }],
+      `${mmField("PCD", bg.pcd, "mm")}  ${mmField("BOLTS", boltCount)} x M${mmField("", bg.boltDia).replace(": ", "")}`,
+      60
+    );
+    if (boltPositions.length > 0) {
+      const tableX = baseDetailOriginX + bg.basePlateOd / 2 + 2200;
+      const tableY = baseDetailOriginY + boltPositions.length * 45 / 2;
+      dxf.addText(LAYERS.TEXT, { x: tableX, y: tableY + 180 }, "BOLT COORDINATES FROM PLATE CENTRE (DATUM)", 70);
+      dxf.addText(
+        LAYERS.TEXT,
+        { x: tableX, y: tableY + 90 },
+        "BOLT 1 AT 0 DEG (LOCAL +X), NUMBERED CCW -- LOCAL DRAWING FRAME ONLY, NOT A TRUE-NORTH REFERENCE",
+        45
+      );
+      dxf.addText(LAYERS.TEXT, { x: tableX, y: tableY }, "NO.   X (MM)      Y (MM)      ANGLE", 55);
+      boltPositions.forEach((b, i) => {
+        const line = `${String(b.n).padEnd(5)} ${b.x.toFixed(1).padStart(10)} ${b.y.toFixed(1).padStart(11)} ${b.angleDeg.toFixed(1).padStart(8)}deg`;
+        dxf.addText(LAYERS.TEXT, { x: tableX, y: tableY - (i + 1) * 45 }, line, 50);
+      });
+      const holeNoteY = tableY - (boltPositions.length + 1) * 45 - 60;
+      dxf.addText(
+        LAYERS.TEXT,
+        { x: tableX, y: holeNoteY },
+        `HOLE DIA: TBD (bolt dia shown is ${bg.boltDia}mm; clearance hole is larger -- confirm with fabricator)`,
+        45
+      );
+      dxf.addText(LAYERS.TEXT, { x: tableX, y: holeNoteY - 60 }, "HOLE TYPE/TOLERANCE: TBD -- not modeled, confirm before release", 45);
+      warnings.push({ severity: "info", message: "Hole diameter (distinct from bolt diameter), hole type, and tolerance are not modeled by this tool and are marked TBD on the drawing rather than invented." });
+      const anchorNoteY = holeNoteY - 60 - 90;
+      dxf.addText(
+        LAYERS.TEXT,
+        { x: tableX, y: anchorNoteY },
+        "ANCHOR PLATE AT BURIED END OF EACH BOLT (NOT VISIBLE THIS VIEW)",
+        45
+      );
+      dxf.addText(
+        LAYERS.TEXT,
+        { x: tableX, y: anchorNoteY - 55 },
+        `SQUARE ${result.base.anchorPlateSide}mm x ${result.base.anchorPlateSide}mm, THK ${result.base.anchorPlateThickness}mm, ${bg.boltDia}mm CENTRE HOLE`,
+        45
+      );
+      dxf.addText(
+        LAYERS.TEXT,
+        { x: tableX, y: anchorNoteY - 110 },
+        `SIDE = 3x BOLT DIA (VERIFIED VS 2 REAL DESIGNS). BEARING ${result.base.anchorPlateBearingStatus} PER IS 456.`,
+        42
+      );
+      if (result.base.anchorPlateThicknessIsAutoSized) {
+        dxf.addText(
+          LAYERS.TEXT,
+          { x: tableX, y: anchorNoteY - 165 },
+          "THK IS INTERPOLATED FROM 3 REAL DESIGNS, NOT DERIVED -- CONFIRM WITH A STRUCTURAL ENGINEER BEFORE FABRICATION",
+          42
+        );
+      }
+    }
+    const flangeDetailOriginX = 4e3;
+    const flangeDetailOriginY = -(bg.basePlateOd / 2 + 2500);
+    const typicalFlange = result.flanges[0];
+    if (typicalFlange) {
+      dxf.addCircle(LAYERS.OBJ, { x: flangeDetailOriginX, y: flangeDetailOriginY }, typicalFlange.outerDia / 2);
+      dxf.addCircle(LAYERS.OBJ, { x: flangeDetailOriginX, y: flangeDetailOriginY }, typicalFlange.innerDia / 2);
+      dxf.addCircle(LAYERS.CEN, { x: flangeDetailOriginX, y: flangeDetailOriginY }, typicalFlange.pcd / 2);
+      const fBoltCount = Math.max(0, Math.round(typicalFlange.boltCount));
+      for (let i = 0; i < fBoltCount; i++) {
+        const angle = 2 * Math.PI * i / fBoltCount;
+        const bx = flangeDetailOriginX + typicalFlange.pcd / 2 * Math.cos(angle);
+        const by = flangeDetailOriginY + typicalFlange.pcd / 2 * Math.sin(angle);
+        dxf.addCircle(LAYERS.OBJ, { x: bx, y: by }, typicalFlange.boltSize / 2);
+      }
+      dxf.addText(
+        LAYERS.TEXT,
+        { x: flangeDetailOriginX, y: flangeDetailOriginY - typicalFlange.outerDia / 2 - 300 },
+        "FLANGE DETAIL (TYPICAL) - SEE SCHEDULE FOR ALL JOINTS",
+        100,
+        0,
+        "center"
+      );
+    } else {
+      warnings.push({ severity: "info", message: "No flange joints in this design -- flange detail omitted." });
+    }
+    const tbX = baseDetailOriginX;
+    const tbY = flangeDetailOriginY - 3900;
+    const tbW = 4e3, tbH = 2200;
+    const topId = result.input.geometry.topId;
+    const heightM = result.input.geometry.totalHeight;
+    const computedTitle = `CHIMNEY %%C${topId} x ${heightM} mtr. Ht.`;
+    dxf.addLWPolyline(LAYERS.FRAME, [
+      { x: tbX - tbW / 2, y: tbY },
+      { x: tbX + tbW / 2, y: tbY },
+      { x: tbX + tbW / 2, y: tbY + tbH },
+      { x: tbX - tbW / 2, y: tbY + tbH }
+    ], true);
+    const titleRowH = 320;
+    dxf.addLine(LAYERS.FRAME, { x: tbX - tbW / 2, y: tbY + tbH - titleRowH }, { x: tbX + tbW / 2, y: tbY + tbH - titleRowH });
+    dxf.addText(LAYERS.TEXT, { x: tbX, y: tbY + tbH - titleRowH / 2 - 45 }, computedTitle, 130, 0, "center", TEXT_STYLES.RS2);
+    const fieldRows = [
+      ["PROJECT", tbdOr(result.input.project.name)],
+      ["CLIENT", tbdOr(meta.client)],
+      ["SITE", tbdOr(result.input.project.site)],
+      ["EQUIPMENT SERVED", tbdOr(result.input.project.servedBy)],
+      ["DRG NO", tbdOr(meta.drawingNo)],
+      ["REV", tbdOr(meta.revision)],
+      ["DATE", tbdOr(meta.date)],
+      ["SCALE", tbdOr(meta.scale)],
+      ["DRAWN", tbdOr(meta.drawnBy)],
+      ["CHECKED", tbdOr(meta.checkedBy)],
+      ["APPROVED", tbdOr(meta.approvedBy)]
+    ];
+    const fieldAreaTop = tbY + tbH - titleRowH;
+    const rowH = (fieldAreaTop - tbY) / fieldRows.length;
+    const labelColW = 1150;
+    dxf.addLine(LAYERS.FRAME, { x: tbX - tbW / 2 + labelColW, y: tbY }, { x: tbX - tbW / 2 + labelColW, y: fieldAreaTop });
+    fieldRows.forEach(([label, value], i) => {
+      const rowTop = fieldAreaTop - i * rowH;
+      if (i > 0) dxf.addLine(LAYERS.FRAME, { x: tbX - tbW / 2, y: rowTop }, { x: tbX + tbW / 2, y: rowTop });
+      dxf.addText(LAYERS.TEXT, { x: tbX - tbW / 2 + 60, y: rowTop - rowH / 2 - 30 }, label, 60, 0, "left", TEXT_STYLES.ROMANS);
+      dxf.addText(LAYERS.TEXT, { x: tbX - tbW / 2 + labelColW + 60, y: rowTop - rowH / 2 - 30 }, value, 60, 0, "left", TEXT_STYLES.ROMANS);
+    });
+    for (const [label, v] of [
+      ["CLIENT", meta.client],
+      ["DRG NO", meta.drawingNo],
+      ["REVISION", meta.revision],
+      ["DATE", meta.date],
+      ["DRAWN BY", meta.drawnBy],
+      ["CHECKED BY", meta.checkedBy],
+      ["APPROVED BY", meta.approvedBy]
+    ]) {
+      if (!v) warnings.push({ severity: "warning", message: `${label} not provided -- shown as TBD in the title block.` });
+    }
+    const ddX = tbX;
+    const ddY = tbY - 1400;
+    dxf.addText(LAYERS.TEXT, { x: ddX, y: ddY + 260 }, "DESIGN DATA", 100, 0, "center");
+    const designLines = [
+      mmField("DESIGN CODE", "IS 6533 (PART 2) 1989"),
+      mmField("BASIC WIND SPEED", result.input.wind.basicWindSpeed, " m/s"),
+      mmField("SHELL DESIGN TEMP", result.input.materials.shellDesignTemp, " DEG C"),
+      mmField("SHELL MATERIAL", result.input.materials.shellGrade),
+      mmField("BASE PARTS MATERIAL", result.input.materials.basePartsGrade),
+      mmField("CORROSION ALLOW (INT/EXT)", `${result.input.materials.corrosionInternal}/${result.input.materials.corrosionExternal}`, " mm")
+    ];
+    designLines.forEach((line, i) => dxf.addText(LAYERS.TEXT, { x: ddX - 1900, y: ddY - i * 130 }, line, 70));
+    const fdX = ddX;
+    const fdY = ddY - designLines.length * 130 - 400;
+    dxf.addText(LAYERS.TEXT, { x: fdX, y: fdY + 260 }, "DATA FOR FOUNDATION DESIGN", 100, 0, "center");
+    const foundationLines = [
+      mmField("TOTAL WEIGHT OF CHIMNEY", Math.round(result.summary.totalWeight), " KGS"),
+      mmField("SHEAR FORCE AT BASE", Math.round(result.summary.designShear), " KG"),
+      mmField("BENDING MOMENT AT BASE", Math.round(result.summary.designMoment), " KG-M")
+    ];
+    foundationLines.forEach((line, i) => dxf.addText(LAYERS.TEXT, { x: fdX - 1900, y: fdY - i * 130 }, line, 70));
+    const bom = billOfMaterials(result);
+    const bomX = fdX;
+    const bomY = fdY - foundationLines.length * 130 - 500;
+    dxf.addText(LAYERS.TEXT, { x: bomX, y: bomY + 200 }, "BILL OF MATERIALS", 100, 0, "center", TEXT_STYLES.RS2);
+    const bomCols = [
+      { label: "SR", w: 150, get: (_r) => "" },
+      // filled per-row with the row index below
+      { label: "ITEM", w: 650, get: (r) => r.item.slice(0, 20) },
+      { label: "DESCRIPTION", w: 1700, get: (r) => r.description.slice(0, 38) },
+      { label: "MATERIAL", w: 700, get: (r) => r.material.slice(0, 20) },
+      { label: "QTY", w: 200, get: (r) => String(r.qty) },
+      { label: "UNIT", w: 200, get: (r) => r.unit },
+      { label: "MASS(KG)", w: 460, get: (r) => r.unitMass.toFixed(1) },
+      { label: "TOTAL(KG)", w: 420, get: (r) => r.totalMass.toFixed(1) }
+    ];
+    const bomTableLeft = bomX - 2400;
+    const bomTableW = bomCols.reduce((s, c) => s + c.w, 0);
+    const bomRowH = 90;
+    const bomHeaderTop = bomY - 30;
+    const bomTableBottom = bomHeaderTop - (bom.length + 1) * bomRowH;
+    let colX = bomTableLeft;
+    dxf.addLine(LAYERS.FRAME, { x: colX, y: bomHeaderTop }, { x: colX, y: bomTableBottom });
+    for (const c of bomCols) {
+      colX += c.w;
+      dxf.addLine(LAYERS.FRAME, { x: colX, y: bomHeaderTop }, { x: colX, y: bomTableBottom });
+    }
+    dxf.addLine(LAYERS.FRAME, { x: bomTableLeft, y: bomHeaderTop }, { x: bomTableLeft + bomTableW, y: bomHeaderTop });
+    for (let i = 0; i <= bom.length; i++) {
+      const y = bomHeaderTop - (i + 1) * bomRowH;
+      dxf.addLine(LAYERS.FRAME, { x: bomTableLeft, y }, { x: bomTableLeft + bomTableW, y });
+    }
+    colX = bomTableLeft;
+    for (const c of bomCols) {
+      dxf.addText(LAYERS.TEXT, { x: colX + 20, y: bomHeaderTop - bomRowH / 2 - 20 }, c.label, 45, 0, "left", TEXT_STYLES.ROMANS);
+      colX += c.w;
+    }
+    bom.forEach((row, i) => {
+      const rowTop = bomHeaderTop - (i + 1) * bomRowH;
+      colX = bomTableLeft;
+      for (const c of bomCols) {
+        const text = c.label === "SR" ? String(i + 1) : c.get(row);
+        dxf.addText(LAYERS.TEXT, { x: colX + 20, y: rowTop - bomRowH / 2 - 20 }, text, 45, 0, "left", TEXT_STYLES.ROMANS);
+        colX += c.w;
+      }
+    });
+    if (bom.length === 0) {
+      warnings.push({ severity: "warning", message: "Bill of materials is empty -- check that the design solved with real zones, flanges, and base geometry." });
+    }
+    const notesX = bomX;
+    const notesY = bomY - (bom.length + 2) * 90 - 400;
+    dxf.addText(LAYERS.TEXT, { x: notesX, y: notesY + 200 }, "NOTES", 100, 0, "center");
+    const notes = [
+      `1. DESIGN AS PER IS 6533 (PART 2) 1989, WIND LOAD PER IS 875 (PART 3).`,
+      `2. ALL DIMENSIONS IN MM UNLESS NOTED OTHERWISE.`,
+      `3. MATERIAL GRADES AND CORROSION ALLOWANCES AS PER DESIGN DATA ABOVE.`,
+      `4. THIS DRAWING IS A DRAFTING AID GENERATED FROM CALCULATED DESIGN VALUES.`,
+      `   IT MUST BE REVIEWED AND APPROVED BY A QUALIFIED ENGINEER OR`,
+      `   RESPONSIBLE FABRICATOR BEFORE ANY MANUFACTURING PROCEEDS.`,
+      `5. WELD SIZES, SITE-VS-SHOP WELD ALLOCATION, SURFACE PREPARATION AND`,
+      `   COATING SPECIFICATION ARE TBD -- NOT DERIVABLE FROM THE DESIGN INPUT`,
+      `   AND NOT INVENTED HERE. CONFIRM WITH FABRICATION ENGINEERING.`
+    ];
+    notes.forEach((line, i) => dxf.addText(LAYERS.TEXT, { x: notesX - 2400, y: notesY - i * 90 }, line, 55));
+    warnings.push({ severity: "info", message: "Weld sizing, site/shop weld allocation, and coating specification are not modeled by this tool and are marked TBD in the notes rather than invented." });
+    for (const f2 of result.findings ?? []) {
+      if (f2.severity === "error" || f2.severity === "warning") {
+        warnings.push({ severity: "warning", message: `Design finding (${f2.where}): ${f2.title} \u2014 ${f2.detail}` });
+      }
+    }
+    return { dxf: dxf.serialize(), svg: dxf.toSVG(), warnings };
+  }
+
+  // src/engine/branding.ts
+  var brand = {
+    /** Product name, as displayed. */
+    product: "Stack Studio",
+    /** Uppercase wordmark for the nav and footer, beside the logo. */
+    wordmark: "VEDA ENGINEERING PVT LTD",
+    /** Second line under the wordmark, beside the logo. */
+    wordmarkSince: "Since 1995",
+    /** One-line descriptor beside the wordmark inside the tool. */
+    strapline: "IS 6533-2 \xB7 self-supporting steel",
+    /** Registered company name, in full. Used wherever the document is formal. */
+    company: "Veda Engineering Pvt. Ltd.",
+    /** Short form, for tight spaces like the hero eyebrow. */
+    companyShort: "Veda Engineering",
+    established: 1995,
+    location: "Pune",
+    /** Browser tab and printed-report title. */
+    documentTitle: "Stack Studio \u2014 self-supporting steel chimney design",
+    /** Line under the footer wordmark and on the report cover. */
+    get footerLine() {
+      return `${this.company} \xB7 ${this.location} \xB7 Established ${this.established} \xB7 Designed to IS 6533 (Part 2):1989`;
+    },
+    /** Hero eyebrow. */
+    get eyebrow() {
+      return `${this.company} \xB7 Since ${this.established}`;
+    },
+    /** Report attribution line. */
+    get reportAttribution() {
+      return `${this.company}, ${this.location} \xB7 Established ${this.established}`;
+    }
+  };
+
+  // src/engine/persistence.ts
+  var FILE_VERSION = 2;
+  var KEY = "stackstudio.designs";
+  var slug = (s) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "design";
+  function toFile(input, name) {
+    return {
+      format: "stack-studio-design",
+      version: FILE_VERSION,
+      savedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      engineVersion: ENGINE_VERSION,
+      name,
+      input
+    };
+  }
+  function fromFile(raw) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("That file is not valid JSON.");
+    }
+    const file = parsed;
+    if (file.format !== "stack-studio-design") {
+      throw new Error("That is not a Stack Studio design file.");
+    }
+    if (!file.input || typeof file.input !== "object") {
+      throw new Error("The file has no design data in it.");
+    }
+    const notes = [];
+    if (file.engineVersion && file.engineVersion !== ENGINE_VERSION) {
+      notes.push(`Saved by engine v${file.engineVersion}; this is v${ENGINE_VERSION}. Results may differ \u2014 see the changelog.`);
+    }
+    if ((file.version ?? 0) < FILE_VERSION) {
+      notes.push(`Saved by an earlier file format (v${file.version ?? 0}); missing settings have been defaulted.`);
+    }
+    const geo = file.input.geometry;
+    if (geo && geo.targetZoneLength !== void 0 && geo.cylindricalZones === void 0) {
+      const H = Number(geo.totalHeight ?? 0);
+      const target = Math.max(Number(geo.targetZoneLength) || 6, 0.5);
+      const lined = Number(file.input.allowances?.liningDensity ?? 0) > 0;
+      const flareH = geo.flareHeightOverride !== void 0 ? Number(geo.flareHeightOverride) : Math.max(H / 3, H - (lined ? 25 : 20) * (Number(geo.topId ?? 0) / 1e3));
+      const cylH = Math.max(H - flareH, 0);
+      const run = (len) => {
+        const n2 = Math.ceil(len / target - 1e-9);
+        const out = [];
+        let cum = 0;
+        for (let k = 1; k <= n2; k += 1) {
+          const L = k === n2 ? Number((len - cum).toFixed(4)) : target;
+          out.push(L);
+          cum += L;
+        }
+        return out;
+      };
+      const lengths = [...run(cylH), ...run(flareH)];
+      const existing = geo.zoneOverrides ?? [];
+      geo.cylindricalZones = run(cylH).length;
+      geo.conicalZones = run(flareH).length;
+      geo.zoneOverrides = lengths.map((L, k) => ({ ...existing[k] ?? {}, length: existing[k]?.length ?? L }));
+      delete geo.targetZoneLength;
+      delete geo.zoneLengthStrategy;
+      notes.push(
+        `Course lengths were derived from a ${target} m target in this file. They have been written in explicitly (${lengths.join(", ")} m) so the geometry is unchanged.`
+      );
+    }
+    const merged = { ...defaultInput };
+    const incoming = file.input;
+    for (const key of Object.keys(defaultInput)) {
+      const dv = defaultInput[key];
+      const iv = incoming[key];
+      if (iv === void 0) {
+        notes.push(`"${key}" was missing and has been defaulted.`);
+        continue;
+      }
+      merged[key] = Array.isArray(dv) || typeof dv !== "object" || dv === null ? iv : { ...dv, ...iv };
+    }
+    migrateCombinations(merged, file.engineVersion, notes);
+    return { input: merged, name: file.name || "Untitled design", notes };
+  }
+  /** 2.3.0: files that still carry the old default combination list (C1-C9) or the old 1.5 FOS get the IS 6533 cl 6.5 set and
+      the IS 456 cl 20.1/20.2 FOS. A list the user has changed (different ids or factors) is kept, with clauses filled in where the id matches. */
+  function migrateCombinations(merged, savedVersion, notes) {
+    const older = !savedVersion || String(savedVersion).localeCompare("2.3.0", void 0, { numeric: true }) < 0;
+    if (!older) return;
+    const list = Array.isArray(merged.combinations) ? merged.combinations : [];
+    const ids = list.map((c) => c.id).join(",");
+    const legacyFactors = { C1: "DL1LL1WLS1", C2: "DL1LL1WLG1", C3: "DL1EQ1LL1", C4: "DL1LL1", C5: "DL1WLS1", C6: "DL0.9WLS1.5", C7: "DL1EQ1LL1", C8: "DL1EQ1EQV1LL1", C9: "DL1EQ1EQV-1LL1" };
+    const sig = (c) => Object.keys(c.factors || {}).sort().map((k) => k + c.factors[k]).join("");
+    const untouched = ids === LEGACY_COMBO_IDS.join(",") && list.every((c) => legacyFactors[c.id] === sig(c));
+    if (untouched) {
+      merged.combinations = defaultCombinations.map((c) => ({ ...c, factors: { ...c.factors } }));
+      notes.push("Load combinations upgraded to the IS 6533-2 cl 6.5 set (v2.3.0): added DL + WL and DL + EQ without imposed load, removed C5, and C6 (0.9 DL + 1.5 WL, not an IS 6533 combination) is now off. Foundation results may change.");
+    } else {
+      list.forEach((c) => { const d = defaultCombinations.find((x) => x.id === c.id && sig(x) === sig(c)); if (d && !c.clause) c.clause = d.clause; });
+      notes.push("This file has its own load combinations, kept as saved. The IS 6533-2 cl 6.5 set now also checks DL + WL and DL + EQ without imposed load; add them from Load combinations if they are missing.");
+    }
+    const a = merged.assumptions || {};
+    if (a.overturningFosRequired === 1.5 && a.slidingFosRequired === 1.5) {
+      a.overturningFosRequired = 1.4 / 0.9;
+      a.slidingFosRequired = 1.4 / 0.9;
+      notes.push("Overturning and sliding FOS changed from 1.5 (old default, no code basis) to 1.4/0.9 = 1.56 per IS 456 cl 20.1 / 20.2.");
+    }
+  }
+  var fileName = (name) => `${slug(name)}.stack.json`;
+  function listDesigns() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return [];
+      const all = JSON.parse(raw);
+      return Object.entries(all).map(([id, d]) => ({
+        id,
+        name: d.name,
+        savedAt: d.savedAt,
+        summary: {
+          height: d.input.geometry.totalHeight,
+          topId: d.input.geometry.topId,
+          flareBottomId: d.input.geometry.flareBottomId,
+          site: d.input.project.site
+        }
+      })).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    } catch {
+      return [];
+    }
+  }
+  function saveDesign(input, name) {
+    const id = slug(name) + "-" + Date.now().toString(36);
+    try {
+      const raw = localStorage.getItem(KEY);
+      const all = raw ? JSON.parse(raw) : {};
+      all[id] = toFile(input, name);
+      localStorage.setItem(KEY, JSON.stringify(all));
+    } catch {
+      throw new Error("Could not save \u2014 browser storage is unavailable or full.");
+    }
+    return id;
+  }
+  function openDesign(id) {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) throw new Error("No saved designs.");
+    const all = JSON.parse(raw);
+    if (!all[id]) throw new Error("That design is no longer saved.");
+    return fromFile(JSON.stringify(all[id]));
+  }
+  function deleteDesign(id) {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return;
+    const all = JSON.parse(raw);
+    delete all[id];
+    localStorage.setItem(KEY, JSON.stringify(all));
+  }
+
+  // src/engine/optimise.ts
+  var COMMERCIAL_PLATES = [
+    5,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16,
+    18,
+    20,
+    22,
+    25,
+    28,
+    32,
+    36,
+    40,
+    45,
+    50,
+    56,
+    63,
+    70,
+    80
+  ];
+  function snapToPlate(t) {
+    return COMMERCIAL_PLATES.find((p) => p >= t - 1e-9) ?? Math.ceil(t);
+  }
+  var defaultOptimiseOptions = {
+    increment: 2,
+    snapToCommercial: true,
+    targetUtilisation: 1,
+    maxPasses: 60
+  };
+  var ceilTo = (v, step) => Math.ceil(v / step - 1e-9) * step;
+  const STRUCT_OPT_MSG = "Not available for a structurally supported stack in this version: this optimiser targets the free-standing cantilever (base moment, H/200 deflection, cantilever anchors). Size these by hand from the 3D frame results.";
+  function optimiseThicknesses(input, options = {}) {
+    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    const opt = { ...defaultOptimiseOptions, ...options };
+    const base = solve(input);
+    const weightBefore = base.summary.totalWeight;
+    const current = base.zones.map((z) => z.thickness);
+    const round1 = (v) => Math.round(v * 10) / 10;
+    const step = (v) => opt.snapToCommercial ? snapToPlate(v) : round1(ceilTo(v, opt.increment));
+    let trial = base.zones.map((z) => step(codeFloorThickness(z.bottomId, input)));
+    const floors = base.zones.map((z) => codeFloorThickness(z.bottomId, input));
+    const withThickness = (t) => {
+      const overrides = [...input.geometry.zoneOverrides ?? []];
+      base.zones.forEach((z, k) => {
+        overrides[z.index - 1] = { ...overrides[z.index - 1] ?? {}, thickness: t[k] };
+      });
+      return { ...input, geometry: { ...input.geometry, zoneOverrides: overrides } };
+    };
+    let passes = 0;
+    let solves = 1;
+    let converged = false;
+    let last = base;
+    while (passes < opt.maxPasses) {
+      passes += 1;
+      last = solve(withThickness(trial));
+      solves += 1;
+      let changed = false;
+      last.zones.forEach((z, i) => {
+        const rows = last.stability.filter((row) => row.zoneIndex === z.index);
+        const worst2 = rows.length ? Math.max(...rows.map((row) => row.ratio)) : 0;
+        if (worst2 > opt.targetUtilisation) {
+          const scale = Math.min(worst2 / opt.targetUtilisation, 2);
+          const next = step(Math.max(trial[i] * scale, trial[i] + opt.increment));
+          if (next > trial[i]) {
+            trial[i] = next;
+            changed = true;
+          }
+        }
+      });
+      if (!changed) {
+        converged = true;
+        break;
+      }
+    }
+    const deflOk = (res) => res.summary.status.deflection !== "CHECK";
+    const strakesNeeded = (res) => res.across.computed === "Yes";
+    let deflectionFixed = false;
+    if (converged) {
+      /* Serviceability: stress alone can leave the top deflecting more than the limit. Add thickness where one more step buys the most
+         stiffness for the least weight, until the limit is met (or no zone can help). */
+      last = solve(withThickness(trial));
+      solves += 1;
+      for (let guard = 0; guard < 40 && !deflOk(last); guard += 1) {
+        const d0 = last.summary.topDeflectionCm;
+        const w0 = last.summary.totalWeight;
+        let bestI = -1, bestScore = 0, bestRes = null, bestT = 0;
+        for (let i = 0; i < trial.length; i += 1) {
+          const up = step(trial[i] + opt.increment);
+          if (!(up > trial[i])) continue;
+          const test = [...trial];
+          test[i] = up;
+          const res = solve(withThickness(test));
+          solves += 1;
+          const gain = d0 - res.summary.topDeflectionCm;
+          const score = gain / Math.max(res.summary.totalWeight - w0, 1);
+          if (gain > 0 && score > bestScore) { bestScore = score; bestI = i; bestRes = res; bestT = up; }
+        }
+        if (bestI < 0) break;
+        trial[bestI] = bestT;
+        last = bestRes;
+        deflectionFixed = true;
+      }
+    }
+    const deflectionMet = deflOk(last);
+    const strakesAtStart = strakesNeeded(last);
+    const startDeflection = last.summary.topDeflectionCm;
+    if (converged) {
+      for (let i = 0; i < trial.length; i += 1) {
+        for (; ; ) {
+          const lower = opt.snapToCommercial ? COMMERCIAL_PLATES.filter((p) => p < trial[i]).pop() : round1(trial[i] - opt.increment);
+          if (lower === void 0 || lower < floors[i]) break;
+          const test = [...trial];
+          test[i] = lower;
+          const check = solve(withThickness(test));
+          solves += 1;
+          const stressOk = check.stability.every((row) => row.ratio <= opt.targetUtilisation);
+          // Thinner must not break deflection, nor newly call for helical strakes (a ~20-30 % wind-load jump).
+          const deflGood = deflOk(check) || (!deflectionMet && check.summary.topDeflectionCm <= startDeflection + 1e-9);
+          const strakeGood = strakesAtStart || !strakesNeeded(check);
+          const ok = stressOk && deflGood && strakeGood;
+          if (!ok) break;
+          trial[i] = lower;
+          last = check;
+        }
+      }
+      last = solve(withThickness(trial));
+      solves += 1;
+    }
+    const zones = last.zones.map((z, i) => {
+      const rows = last.stability.filter((row) => row.zoneIndex === z.index);
+      const utilisation = rows.length ? Math.max(...rows.map((row) => row.ratio)) : 0;
+      const atFloor = Math.abs(trial[i] - step(floors[i])) < 1e-9;
+      let governedBy = atFloor ? "cl.7.3.1 minimum" : null;
+      if (!governedBy) {
+        const lower = opt.snapToCommercial ? COMMERCIAL_PLATES.filter((p) => p < trial[i]).pop() : round1(trial[i] - opt.increment);
+        if (lower === void 0 || lower < floors[i]) governedBy = "cl.7.3.1 minimum";
+        else {
+          const test = [...trial];
+          test[i] = lower;
+          const chk = solve(withThickness(test));
+          solves += 1;
+          if (!chk.stability.every((row) => row.ratio <= opt.targetUtilisation)) governedBy = "Annex C buckling / stress";
+          else if (!deflOk(chk) && chk.summary.topDeflectionCm > startDeflection + 1e-9) governedBy = "Top deflection limit";
+          else if (!strakesAtStart && strakesNeeded(chk)) governedBy = "Across-wind (strakes would be required)";
+          else governedBy = "commercial plate size";
+        }
+      }
+      return {
+        zone: z.index,
+        current: current[i],
+        suggested: trial[i],
+        delta: round1(trial[i] - current[i]),
+        codeFloor: floors[i],
+        utilisation,
+        governedBy
+      };
+    });
+    const strakesBefore = base.across.required;
+    const strakesAfter = last.across.required;
+    return {
+      zones,
+      passes,
+      converged,
+      strakeFlip: strakesBefore !== strakesAfter,
+      strakesBefore,
+      strakesAfter,
+      strakeMargin: last.across.slendernessC / last.across.allowableC,
+      weightBefore,
+      weightAfter: last.summary.totalWeight,
+      weightDelta: last.summary.totalWeight - weightBefore,
+      solves,
+      deflectionCm: last.summary.topDeflectionCm,
+      allowableDeflectionCm: last.wind.allowableDeflectionCm,
+      deflectionMet,
+      deflectionFixed,
+      frequencyHz: last.frequency.f1,
+      criticalSpeedInDangerBand: last.across.check1,
+      note: (!deflectionMet ? "Deflection still exceeds the limit and no single plate step helps -- stiffen the stack another way (larger base diameter or flare) rather than the plate. " : deflectionFixed ? `Thickness was raised beyond the stress requirement to bring the top deflection to ${last.summary.topDeflectionCm.toFixed(2)} cm (limit ${last.wind.allowableDeflectionCm.toFixed(2)} cm). ` : "") + (last.across.check1 ? "The critical wind speed falls in the danger band of IS 6533 cl. 8.4.1 -- strakes are called for. " : "") + (!converged ? "Did not settle. The design is chasing its own weight; check the loads rather than the plate." : strakesBefore !== strakesAfter ? `Converged, but the helical-strake decision changes from ${strakesBefore ? "required" : "not required"} to ${strakesAfter ? "required" : "not required"}. That moves the wind load by tens of percent \u2014 read the across-wind check before accepting this.` : last.across.slendernessC / last.across.allowableC > 0.95 ? `Converged, but the across-wind factor C sits at ${Math.round(last.across.slendernessC / last.across.allowableC * 100)} % of its allowable. One step thinner may call for strakes and change the wind load sharply.` : opt.snapToCommercial ? "Converged and snapped to stocked plate sizes." : `Converged on ${opt.increment} mm steps \u2014 check these against what your fabricator stocks.`)
+    };
+  }
+  /* Base chair sizing. For the base plate, top plate and gussets, find the thinnest stocked plate whose induced stress is within the margin of its
+     allowable (default 90 %), using the forces already worked out for the foundation combinations. Bolts, concrete bearing and embedment are NOT
+     cured by plate thickness; they are reported separately. It suggests; it never applies on its own. */
+  function optimiseBaseChair(input, options = {}) {
+    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    const margin = options.margin ?? 0.9;
+    const minPlate = options.minPlate ?? 8;
+    const clone = (x) => JSON.parse(JSON.stringify(x));
+    const withOv = (ov) => {
+      const x = clone(input);
+      x.base.overrides = { ...(input.base.overrides ?? {}), ...ov };
+      return x;
+    };
+    const run = (ov) => {
+      const x = withOv(ov);
+      const res = resolveBasePartsWeight(x);
+      if (res.converged) x.assumptions.assumedBasePartsKg = res.resolved;
+      return solve(x);
+    };
+    const PARTS = [
+      { key: "basePlateThickness", name: "Base plate", ratio: (b) => b.basePlateStress / b.allowableBending },
+      { key: "topPlateThickness", name: "Top plate", ratio: (b) => b.topPlateStress / b.allowableBending },
+      { key: "gussetThickness", name: "Gusset", ratio: (b) => b.gussetStress / b.gussetAllowable }
+    ];
+    const start = run({});
+    const cur = {};
+    PARTS.forEach((p) => { cur[p.key] = start.base.geometry[p.key]; });
+    const first = {};
+    PARTS.forEach((p) => { first[p.key] = cur[p.key]; });
+    const ratioBefore = {};
+    PARTS.forEach((p) => { ratioBefore[p.key] = p.ratio(start.base); });
+    const sizes = COMMERCIAL_PLATES.filter((t) => t >= minPlate);
+    let solves = 1;
+    let settled = false;
+    for (let round = 0; round < 8 && !settled; round += 1) {
+      settled = true;
+      for (const p of PARTS) {
+        let chosen = null;
+        for (const t of sizes) {
+          const res = run({ ...cur, [p.key]: t });
+          solves += 1;
+          if (p.ratio(res.base) <= margin) { chosen = t; break; }
+        }
+        if (chosen === null) chosen = sizes[sizes.length - 1];
+        if (chosen !== cur[p.key]) { cur[p.key] = chosen; settled = false; }
+      }
+    }
+    const end = run({ ...cur });
+    solves += 1;
+    const b = end.base;
+    const parts = PARTS.map((p) => {
+      const r2 = p.ratio(b);
+      return {
+        part: p.name,
+        key: p.key,
+        current: first[p.key],
+        suggested: cur[p.key],
+        delta: cur[p.key] - first[p.key],
+        ratioBefore: ratioBefore[p.key],
+        ratioAfter: r2,
+        governedBy: r2 > 1 ? "Still over allowable at the thickest stocked plate" : cur[p.key] === minPlate ? "minimum practical plate" : "stress margin " + Math.round(margin * 100) + " %"
+      };
+    });
+    const nonPlate = [
+      ["Anchor bolt tension", b.checks.bolt],
+      ["Concrete bearing", b.checks.concrete],
+      ["Bolt shear", b.checks.shear],
+      ["Bolt tension + shear interaction", b.checks.interaction]
+    ].filter((x) => x[1] !== "PASS");
+    return {
+      parts,
+      margin,
+      solves,
+      settled,
+      basePartsKgBefore: start.base.computedWeight,
+      basePartsKgAfter: b.computedWeight,
+      nonPlateIssues: nonPlate.map((x) => x[0] + " " + x[1]),
+      note: (nonPlate.length ? "Not fixable by plate thickness: " + nonPlate.map((x) => x[0] + " (" + x[1] + ")").join(", ") + ". Change the bolt size, bolt count or PCD instead. " : "") + (settled ? "Plates snapped to stocked sizes at " + Math.round(margin * 100) + " % of allowable. The weight of the base parts was re-resolved with the new plates." : "The sizing did not fully settle; the parts interact through the chair height, so review the result.")
+    };
+  }
+  /** Anchor bolt size sweep. Tries each stocked metric bolt size (bolt count and PCD follow the tool's own rules unless pinned by overrides),
+      sizes the base plate / top plate / gussets for it with optimiseBaseChair, and keeps the lightest set of base parts whose bolt tension,
+      shear, interaction and concrete bearing all stay within the margin. Works in both design methods, because every check reads
+      input.design.method (WS: IS 800:1984 allowables; LS: IS 800:2007 design strengths on factored loads). */
+  var ANCHOR_BOLT_SIZES = [20, 24, 27, 30, 33, 36, 39, 42, 45, 48, 52, 56, 64];
+  function optimiseAnchorBolts(input, options = {}) {
+    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    const margin = options.margin ?? 0.9;
+    const minSize = options.minSize ?? 24;   // practical floor, an assumption (not a code clause): very small anchor bolts at a large count are impractical on a chimney base
+    const sizes = (options.sizes ?? ANCHOR_BOLT_SIZES).filter((d) => d >= minSize);
+    const rows = [];
+    for (const dia of sizes) {
+      const x = JSON.parse(JSON.stringify(input));
+      x.base.foundationBoltDia = dia;
+      let out;
+      try {
+        const o = optimiseBaseChair(x, { margin, minPlate: options.minPlate });
+        const y = JSON.parse(JSON.stringify(x));
+        y.base.overrides = { ...(y.base.overrides ?? {}) };
+        o.parts.forEach((pt) => { y.base.overrides[pt.key] = pt.suggested; });
+        const res = resolveBasePartsWeight(y);
+        if (res.converged) y.assumptions.assumedBasePartsKg = res.resolved;
+        const r = solve(y);
+        const b = r.base;
+        const ratios = {
+          bolt: b.boltTensileStress / b.allowableBoltTensile,
+          shear: b.boltShearStress / b.allowableBoltShear,
+          interaction: b.boltInteraction / b.interactionLimit,
+          concrete: b.concreteStressOuter / b.allowableConcrete
+        };
+        const worst = Math.max(...Object.values(ratios));
+        const checksOk = Object.values(b.checks).every((st) => st !== "CHECK");
+        out = {
+          boltDia: dia, boltCount: b.geometry.boltCount, pcd: b.geometry.pcd, basePlateOd: b.geometry.basePlateOd,
+          plates: o.parts.map((pt) => pt.suggested), embedment: b.embedmentProvided, weightKg: b.computedWeight,
+          ratios, worst, ok: checksOk && worst <= margin, input: y
+        };
+      } catch (e) {
+        out = { boltDia: dia, error: String(e && e.message || e), ok: false };
+      }
+      rows.push(out);
+    }
+    const passing = rows.filter((r) => r.ok);
+    const best = passing.length ? passing.reduce((m, r) => (r.weightKg < m.weightKg ? r : m)) : null;
+    return { method: isLimitState(input) ? "LS" : "WS", margin, minSize, rows, best, note: best ? "Lightest stocked anchor bolt size whose bolt tension, shear, interaction and concrete bearing are all within " + Math.round(margin * 100) + " % of the " + (isLimitState(input) ? "design strength" : "allowable") + ", with base plate, top plate and gussets re-sized for it. Smallest size tried: M" + minSize + " (a practical floor, an assumption, not a code clause)." : "No stocked bolt size passed at this margin; check the PCD, bolt grade or loads." };
+  }
+  function compareStrakeOptions(input, options = {}) {
+    if (input?.support?.type === "structural") throw new Error(STRUCT_OPT_MSG);
+    const build = (override) => {
+      const trial = { ...input, strakesOverride: override };
+      const opt = optimiseThicknesses(trial, options);
+      const applied = {
+        ...trial,
+        geometry: { ...trial.geometry, zoneOverrides: opt.zones.map((z) => ({ thickness: z.suggested })) }
+      };
+      const r = solve(applied);
+      const shellWeight = r.loads.reduce((s, l) => s + l.shellUncorroded, 0);
+      const strakeWeight = r.loads.reduce((s, l) => s + l.strakes, 0);
+      const suppressed = override === "No" && r.across.computed === "Yes";
+      return {
+        label: override === "Yes" ? "With strakes" : "Without strakes",
+        admissible: !suppressed && r.summary.status.stability !== "CHECK",
+        reason: suppressed ? `The across-wind check calls for strakes (C = ${r.across.slendernessC.toFixed(3)} against ${r.across.allowableC}). Removing them from the model does not remove the vortex-shedding response.` : r.summary.status.stability === "CHECK" ? "No thickness set satisfies the stability check in this configuration." : void 0,
+        thicknesses: opt.zones.map((z) => z.suggested),
+        shellWeight,
+        strakeWeight,
+        steelWeight: shellWeight + strakeWeight,
+        totalWeight: r.summary.totalWeight,
+        baseMoment: r.summary.designMoment,
+        slendernessC: r.across.slendernessC
+      };
+    };
+    const opts = [build("No"), build("Yes")];
+    const admissible = opts.filter((o) => o.admissible);
+    const recommended = admissible.length ? admissible.reduce((a, b) => b.steelWeight < a.steelWeight ? b : a) : null;
+    return {
+      options: opts,
+      recommended,
+      note: !recommended ? "Neither configuration is admissible \u2014 the design needs more than a thickness change." : admissible.length === 1 ? `Only the "${recommended.label.toLowerCase()}" configuration is admissible.` : `"${recommended.label}" is lighter by ${Math.abs(opts[0].steelWeight - opts[1].steelWeight).toFixed(0)} kg of steel. The across-wind decision is a cliff, so the cheaper side is not always the one the automatic check lands on.`
+    };
+  }
+  function optimiseFlanges(input, options = {}) {
+    const opt = { ...defaultOptimiseOptions, ...options };
+    const base = solve(input);
+    const current = base.flanges.map((f2) => f2.thickness);
+    const MIN = 6;
+    const round1 = (v) => Math.round(v * 10) / 10;
+    const step = (v) => opt.snapToCommercial ? snapToPlate(Math.max(v, MIN)) : round1(ceilTo(Math.max(v, MIN), opt.increment));
+    const withFlanges = (t) => ({
+      ...input,
+      flanges: {
+        ...input.flanges,
+        overrides: t.map((v, i) => ({ ...input.flanges.overrides?.[i] ?? {}, thickness: v }))
+      }
+    });
+    let trial = base.flanges.map(() => step(MIN));
+    let solves = 1;
+    let passes = 0;
+    let converged = false;
+    let last = base;
+    while (passes < opt.maxPasses) {
+      passes += 1;
+      last = solve(withFlanges(trial));
+      solves += 1;
+      let changed = false;
+      last.flanges.forEach((f2, i) => {
+        if (f2.ratio > opt.targetUtilisation) {
+          const scale = Math.min(Math.sqrt(f2.ratio / opt.targetUtilisation), 2);
+          const next = step(Math.max(trial[i] * scale, trial[i] + opt.increment));
+          if (next > trial[i]) {
+            trial[i] = next;
+            changed = true;
+          }
+        }
+      });
+      if (!changed) {
+        converged = true;
+        break;
+      }
+    }
+    /* Flange thickness does not change the shell stiffness, so there is no serviceability pass here. (Before 2.2.2 a
+       deflection block copied from optimiseThicknesses called a helper that only exists in the thickness optimiser, so this one always threw.) */
+    if (converged) {
+      for (let i = 0; i < trial.length; i += 1) {
+        for (; ; ) {
+          const lower = opt.snapToCommercial ? COMMERCIAL_PLATES.filter((p) => p < trial[i] && p >= MIN).pop() : round1(trial[i] - opt.increment);
+          if (lower === void 0 || lower < MIN) break;
+          const test = [...trial];
+          test[i] = lower;
+          const check = solve(withFlanges(test));
+          solves += 1;
+          if (check.flanges[i].ratio > opt.targetUtilisation) break;
+          trial[i] = lower;
+        }
+      }
+      last = solve(withFlanges(trial));
+      solves += 1;
+    }
+    const flanges = last.flanges.map((f2, i) => {
+      const atMin = trial[i] <= step(MIN) + 1e-9;
+      return {
+        index: f2.index,
+        el: f2.el,
+        current: current[i],
+        suggested: trial[i],
+        delta: round1(trial[i] - current[i]),
+        utilisation: f2.ratio,
+        boltUtilisation: f2.boltRatio,
+        governedBy: atMin ? "cl.7.3.4 minimum" : f2.ratio < 0.75 ? "commercial plate size" : "plate bending",
+        boltProblem: f2.boltRatio > 1 ? `Bolts are at ${Math.round(f2.boltRatio * 100)} % of allowable. Thickness will not help \u2014 increase the bolt count or size.` : void 0
+      };
+    });
+    const boltsGovern = flanges.some((f2) => f2.boltProblem);
+    return {
+      flanges,
+      converged,
+      solves,
+      boltsGovern,
+      note: !converged ? "Did not settle \u2014 check the joint moment rather than the plate." : boltsGovern ? "Plate thicknesses converged, but one or more joints are limited by BOLT stress, which thickness cannot fix." : opt.snapToCommercial ? "Converged and snapped to stocked plate sizes. Every joint meets the cl.7.3.4 6 mm minimum." : `Converged on ${opt.increment} mm steps.`
+    };
+  }
+  function resolveBasePartsWeight(input, tolerance = 0.5, maxIterations = 25) {
+    const before = solve(input);
+    const trace = [];
+    let assumed = input.assumptions.assumedBasePartsKg;
+    let iterations = 0;
+    let converged = false;
+    let last = before;
+    while (iterations < maxIterations) {
+      iterations += 1;
+      const trial = {
+        ...input,
+        assumptions: { ...input.assumptions, assumedBasePartsKg: assumed }
+      };
+      last = solve(trial);
+      const computed = last.base.computedWeight;
+      trace.push(Number(computed.toFixed(2)));
+      if (Math.abs(computed - assumed) <= tolerance) {
+        converged = true;
+        break;
+      }
+      assumed = computed;
+    }
+    return {
+      assumed: input.assumptions.assumedBasePartsKg,
+      resolved: Number(assumed.toFixed(2)),
+      iterations,
+      converged,
+      trace,
+      effect: {
+        totalWeightBefore: before.summary.totalWeight,
+        totalWeightAfter: last.summary.totalWeight,
+        f1Before: before.frequency.f1,
+        f1After: last.frequency.f1,
+        seismicShearBefore: before.seismic.baseShear,
+        seismicShearAfter: last.seismic.baseShear
+      }
+    };
+  }
+  return __toCommonJS(engine_exports);
+})();
+
