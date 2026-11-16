@@ -117,7 +117,7 @@
     mutate(STATE.input);
     // A suggestion computed under one design method is wrong under the other, so drop them all when the method changes.
     if (((STATE.input.design && STATE.input.design.method) || 'WS') !== prevMethod) {
-      STATE.suggestion = null; STATE.flangeSuggestion = null; STATE.chairSuggestion = null; STATE.boltSuggestion = null;
+      STATE.suggestion = null; STATE.flangeSuggestion = null; STATE.chairSuggestion = null; STATE.boltSuggestion = null; STATE.towerSuggestion = null;
     }
     try {
       result = solve(STATE.input);
@@ -970,6 +970,25 @@
       N(b, 'Response reduction factor R (tower)', 'support.tower.responseReductionR', null, 0.5, { hint: 'IS 1893 (Part 1):2016 Table 9 / IS 800:2007 Table 23: 4 for an ordinary concentrically braced frame.' });
       N(b, 'Imposed load in seismic weight', 'support.tower.seismicLiveFraction', null, 0.05, { hint: 'IS 1893 (Part 1) Table 10: 0.25 up to 3 kN/m², 0.5 above.' });
       N(b, 'Modes', 'support.tower.seismicModes', 'nos', 1, { hint: 'SRSS of these modes plus the missing mass at zero period.' });
+      var runT = el('button', 'pill sg-run', 'Suggest tower sections (takes 10-60 s)');
+      runT.style.cssText = 'margin:6px 0;cursor:pointer;background:none;color:var(--blue-glow)';
+      runT.onclick = function () {
+        runT.textContent = 'Working\u2026';
+        setTimeout(function () { try { STATE.towerSuggestion = Engine.optimiseTower(STATE.input); } catch (err) { alert('Could not optimise: ' + err.message); } render(); }, 20);
+      };
+      b.appendChild(runT);
+      if (STATE.towerSuggestion) {
+        var ts = STATE.towerSuggestion, pr = ts.proposal, box = el('div');
+        box.style.cssText = 'border:1px solid var(--line);padding:8px;margin:4px 0 10px;font-size:12px';
+        box.innerHTML = '<b>' + (ts.ok ? 'Suggested sections' : 'No passing set found') + '</b><br>' +
+          'Legs: ' + pr.legSections.map(function (z) { return z.section + ' to EL ' + z.toEl; }).join(', ') + '<br>' +
+          'Bracing ' + pr.bracingSection + ', entry diagonal ' + pr.entryBracingSection + ', horizontals ' + pr.horizontalSection + ', top perimeter ' + pr.topPerimeterSection + ', deck and top grid ' + pr.topGridSection + ', tie frame ' + pr.tieFrameSection + '<br>' +
+          'Tower steel ' + Math.round(ts.before.steelKg) + ' \u2192 ' + Math.round(ts.after.steelKg) + ' kg; worst ratio ' + ts.before.worst.toFixed(2) + ' \u2192 ' + ts.after.worst.toFixed(2) + '; joints ' + (ts.after.joints || '\u2014') + ', raft ' + (ts.after.raft || '\u2014') + '<br><span class="hint">' + ts.note + '</span>';
+        var ap = el('button', 'pill', 'Apply these sections');
+        ap.style.cssText = 'margin-top:6px;cursor:pointer;background:none;color:var(--fg)';
+        ap.onclick = function () { recompute(function (d) { Object.assign(d.support.tower, JSON.parse(JSON.stringify(ts.proposal))); }); STATE.towerSuggestion = null; };
+        box.appendChild(el('br')); box.appendChild(ap); b.appendChild(box);
+      }
       b.appendChild(el('p', 'hint', 'Leg anchor bolts'));
       N(b, 'Bolts per leg', 'support.tower.legBolts.count', 'nos', 1);
       N(b, 'Bolt diameter', 'support.tower.legBolts.dia', 'mm', 1);
@@ -1571,7 +1590,7 @@
 
   function isStructUI(inp) { return !!(inp && inp.support && inp.support.type === 'structural'); }
   var STRUCT_OPT_HINT = 'Optimiser not available for a structurally supported stack in this version: it targets the free-standing cantilever. Size by hand from the 3D frame results (Report, Supporting tower).';
-  var PRELIM_TEXT = 'PRELIMINARY \u2014 not for construction. Structurally supported design: gust factor, across-wind, overturning and the stack footing still use the free-standing basis; tie collars, tower bolted joints, leg base plates and the foundation under the whole tower and stack are not yet checked.';
+  var PRELIM_TEXT = 'INDEPENDENT CHECK REQUIRED BEFORE ISSUE. Structurally supported design: every check is on the tower basis, but the tool has been validated against one STAAD job only (Ankleshwar). Check the design in STAAD or with a checking engineer, and confirm pedestal reinforcement, connection detailing and the tie guides on the drawings.';
   function prelimBanner() { return '<div class="prelim-banner" style="padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(255,170,0,.12);color:#e0a000;font:600 11.5px/1.45 var(--body,inherit)">' + PRELIM_TEXT + '</div>'; }
   function renderResults() {
     if (is3d()) { render3dPanel(); return; }
@@ -2135,7 +2154,13 @@
       ['Period of oscillation, T', num(r.tower ? r.frequency.period : s.period, 4) + ' s']
     ]);
 
-    h += '<h2>4 · Across-wind response' + (r.tower ? ' (preliminary: free-standing basis)' : '') + '</h2>' + kv([
+    if (r.across.tied) h += '<h2>4 · Across-wind (vortex) screening</h2>' + kv([
+      ['Basis', 'IS 6533-2 cl 8.4 / Annex A screening applied to every stack mode of the stack + tower frame'],
+      ['Dangerous band', num(r.across.dangerLow, 2) + ' – ' + num(r.across.dangerHigh, 2) + ' m/s (Vmax ' + num(r.across.vMax, 2) + ' m/s)'],
+      ['Stack modes in the band', (r.across.modeScreen.filter(function (m) { return m.stackMode && m.inBand; }).map(function (m) { return num(m.frequency, 2) + ' Hz (Vcr ' + num(m.Vcr, 1) + ' m/s)'; }).join(', ') || 'none')],
+      ['Helical strakes', r.across.required ? 'Required — upper ' + r.across.topThirdSegments + ' m, ' + r.across.strakeWidthMm + ' mm projection' : 'Not required']
+    ]);
+    else h += '<h2>4 · Across-wind response</h2>' + kv([
       ['Design hourly-mean speed at top, Vmax', num(r.across.vMax, 2) + ' m/s'],
       ['Critical wind speed, Vcr = 5·D·f₁', num(r.across.criticalSpeed, 2) + ' m/s'],
       ['Dangerous range (Annex A)', num(r.across.dangerLow, 2) + ' – ' + num(r.across.dangerHigh, 2) + ' m/s'],
