@@ -905,6 +905,10 @@
     if (i.support && i.support.type === 'structural' && (b = addGroup('tower', '2b · Supporting tower'))) {
       if (!i.support.tower) i.support.tower = JSON.parse(JSON.stringify(Engine.defaultTower));
       var tw0 = i.support.tower;
+      // show the engine defaults for nested inputs a saved design does not carry yet
+      ['legPlate', 'raft', 'collar', 'joints'].forEach(function (k) { if (!tw0[k]) tw0[k] = JSON.parse(JSON.stringify(Engine.defaultTower[k])); });
+      ['bracing', 'horizontal', 'grid', 'strut', 'legSplice'].forEach(function (k) { tw0.joints[k] = Object.assign({}, Engine.defaultTower.joints[k], tw0.joints[k] || {}); });
+      ['gussetFyMpa', 'gussetFuMpa', 'gussetFreeLength'].forEach(function (k) { if (tw0.joints[k] == null) tw0.joints[k] = Engine.defaultTower.joints[k]; });
       var SEC = Engine.towerSectionList().map(function (x) { return { v: x.key, t: x.label }; });
       function LIST(body, label, path, unit, hint) {
         var cur = getPath(i, path) || [];
@@ -971,6 +975,30 @@
       N(b, 'Bolt diameter', 'support.tower.legBolts.dia', 'mm', 1);
       S(b, 'Bolt grade', 'support.tower.legBolts.grade', BOLTS);
       N(b, 'Bolt PCD', 'support.tower.legBolts.pcd', 'm', 0.01);
+      b.appendChild(el('p', 'hint', 'Leg base plates (IS 800 cl 7.4, factored leg reactions)'));
+      N(b, 'Plate size (square)', 'support.tower.legPlate.B', 'mm', 10);
+      N(b, 'Plate thickness', 'support.tower.legPlate.t', 'mm', 2);
+      N(b, 'Leg-to-plate fillet weld', 'support.tower.legPlate.weld', 'mm', 1);
+      b.appendChild(el('p', 'hint', 'Raft under the tower and stack (IS 456). Bearing capacity, concrete, steel, cover, pedestal height and backfill come from the Footing tab.'));
+      N(b, 'Raft side (0 = automatic)', 'support.tower.raft.L', 'm', 0.1);
+      N(b, 'Raft thickness (0 = automatic)', 'support.tower.raft.D', 'mm', 50);
+      N(b, 'Minimum overhang beyond the legs', 'support.tower.raft.overhang', 'm', 0.05);
+      N(b, 'Leg pedestal side', 'support.tower.raft.legPedestal', 'm', 0.05);
+      b.appendChild(el('p', 'hint', 'Bolted joints (IS 800 cl 10.3): bolts in single shear on a gusset'));
+      [['bracing', 'Bracing ends'], ['horizontal', 'Horizontals'], ['grid', 'Deck and tie-frame beams'], ['strut', 'Strut to tie frame']].forEach(function (g2) {
+        N(b, g2[1] + ': bolts', 'support.tower.joints.' + g2[0] + '.n', 'nos', 1);
+        N(b, g2[1] + ': bolt diameter', 'support.tower.joints.' + g2[0] + '.d', 'mm', 2);
+        S(b, g2[1] + ': bolt grade', 'support.tower.joints.' + g2[0] + '.grade', BOLTS);
+        N(b, g2[1] + ': gusset thickness', 'support.tower.joints.' + g2[0] + '.t', 'mm', 1);
+      });
+      N(b, 'Leg splice: bolts', 'support.tower.joints.legSplice.n', 'nos', 1);
+      N(b, 'Leg splice: bolt diameter', 'support.tower.joints.legSplice.d', 'mm', 2);
+      S(b, 'Leg splice: bolt grade', 'support.tower.joints.legSplice.grade', BOLTS);
+      N(b, 'Gusset free length (buckling)', 'support.tower.joints.gussetFreeLength', 'mm', 10, { hint: 'Assumption: unsupported gusset length between the bolt line and the node, K = 0.65.' });
+      b.appendChild(el('p', 'hint', 'Tie collars: flat ring welded round the stack at each tie level'));
+      N(b, 'Ring radial width b', 'support.tower.collar.b', 'mm', 10);
+      N(b, 'Ring thickness t', 'support.tower.collar.t', 'mm', 2);
+      N(b, 'Ring-to-shell fillet weld', 'support.tower.collar.weld', 'mm', 1);
     }
 
     if ((b = addGroup('wind', '3 · Site & wind data (IS 875-3)'))) {
@@ -2826,9 +2854,18 @@
         modelGroup.add(ladT);
       }
       // leg base plates
+      var lpB = ((twr.config.legPlate || {}).B || 330) / 1000, lpT = ((twr.config.legPlate || {}).t || 25) / 1000;
       [[-c0, -c0], [c0, -c0], [c0, c0], [-c0, c0]].forEach(function (p) {
-        var bp = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.025, 0.33), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.5, roughness: 0.5 }));
-        bp.position.set(p[0], 0.0125, p[1]); bp.userData = { kind: 'ground', tower: true }; modelGroup.add(bp);
+        var bp = new THREE.Mesh(new THREE.BoxGeometry(lpB, lpT, lpB), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.5, roughness: 0.5 }));
+        bp.position.set(p[0], lpT / 2, p[1]); bp.userData = { kind: 'ground', tower: true }; modelGroup.add(bp);
+      });
+      // tie collars: flat rings welded round the stack at each tie level
+      var colC = twr.config.collar || { b: 150, t: 16 };
+      (twr.geometry.ties || []).forEach(function (ty) {
+        var r0 = outerRadiusAt(Math.min(ty, H)), ring = new THREE.Shape(); ring.absarc(0, 0, r0 + colC.b / 1000, 0, Math.PI * 2, false);
+        var inner = new THREE.Path(); inner.absarc(0, 0, r0, 0, Math.PI * 2, true); ring.holes.push(inner);
+        var rm = new THREE.Mesh(new THREE.ExtrudeGeometry(ring, { depth: colC.t / 1000, bevelEnabled: false, curveSegments: 48 }), new THREE.MeshStandardMaterial({ color: 0x7d8794, metalness: 0.6, roughness: 0.45 }));
+        rm.rotation.x = Math.PI / 2; rm.position.y = ty + colC.t / 2000; rm.userData = { kind: 'ground', tower: true }; modelGroup.add(rm);
       });
     }
 
@@ -3088,6 +3125,8 @@
 
     /* RC footing drawn from the footing design: pedestal c x c x h on a pad L x L x D, grade from the backfill depth. */
     var pf = r.padFooting, hpM = pf.pedestalHeightM, cS = pf.pedestalSideM, Lp = pf.L, Dp = pf.D;
+    // structurally supported: the raft under the whole tower and stack replaces the stack-alone pad
+    if (r.towerDesign && r.towerDesign.raft) { var rf3 = r.towerDesign.raft; Lp = rf3.L; Dp = rf3.Dmm / 1000; cS = rf3.stackPed; hpM = rf3.hp; }
     var concMat = function () {
       return STATE.realistic
         ? new THREE.MeshStandardMaterial({ color: 0xffffff, map: lookAssets().concrete, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide })
@@ -3101,6 +3140,13 @@
     pad.position.y = -hpM - Dp / 2; pad.receiveShadow = true;
     pad.userData = { kind: 'ground', layer: 'footing' };
     modelGroup.add(pad);
+    if (r.towerDesign && r.tower) {
+      var hwT = r.tower.geometry.W / 2, clT = r.towerDesign.raft.legPed;
+      [[-hwT, -hwT], [hwT, -hwT], [hwT, hwT], [-hwT, hwT]].forEach(function (p2) {
+        var lpd = new THREE.Mesh(new THREE.BoxGeometry(clT, hpM, clT), concMat()); lpd.position.set(p2[0], -hpM / 2, p2[1]);
+        lpd.userData = { kind: 'ground', layer: 'footing' }; modelGroup.add(lpd);
+      });
+    }
     var grade = Math.min(-0.02, -hpM + (r.input.footing.backfillDepthM || 0));
     var holeS = cS / 2 + 0.01;
     var gshape = function (radius) {
@@ -3778,7 +3824,7 @@
       '<span>Platforms</span><b>' + (r.tower && r.tower.geometry.decks && !r.geometryInfo.platformDims.length ? 'tower decks ' + r.tower.geometry.decks.map(function (y) { return fmtEl(y); }).join(' · ') : (r.geometryInfo.platformDims.map(function (p) { return fmtEl(p.el); }).join(' · ') || 'none')) + '</b>' +
       '<span>Ladder</span><b>' + (r.tower && r.tower.geometry.ladderPos === 'inside' ? r.tower.geometry.flights.length + ' flight(s) inside the tower, caged' : r.tower && r.tower.geometry.ladderPos === 'outside' ? 'outside the tower, caged' : (g.ladderFromEl > g.ladderToEl ? 'EL ' + g.ladderToEl + ' → ' + g.ladderFromEl + ', caged' : 'none')) + '</b>' +
       '<span>Foundation</span><b>' + b.boltCount + ' × M' + b.boltDia + ' on PCD ' + Math.round(b.pcd) + '</b>' +
-      '<span>Footing</span><b>' + pf.L.toFixed(1) + ' × ' + pf.L.toFixed(1) + ' × ' + pf.D.toFixed(1) + ' m</b>' +
+      '<span>Footing</span><b>' + (r.towerDesign ? 'raft ' + r.towerDesign.raft.L.toFixed(1) + ' × ' + r.towerDesign.raft.L.toFixed(1) + ' × ' + (r.towerDesign.raft.Dmm / 1000).toFixed(2) + ' m' : pf.L.toFixed(1) + ' × ' + pf.L.toFixed(1) + ' × ' + pf.D.toFixed(1) + ' m') + '</b>' +
       '<span>Overall status</span><b class="u-' + r.summary.status.overall + '">' + r.summary.status.overall + '</b></div></div>';
     host.innerHTML = h;
     [].forEach.call(host.querySelectorAll('[data-layer]'), function (c) {
