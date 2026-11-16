@@ -1127,6 +1127,18 @@
         runT.textContent = 'Working\u2026';
         setTimeout(function () { try { STATE.towerSuggestion = Engine.optimiseTower(STATE.input, { family: STATE.towerOptFamily || 'same' }); } catch (err) { alert('Could not optimise: ' + err.message); } render(); }, 20);
       };
+      b.appendChild(el('p', 'hint', 'Serviceability and code minimums (results on the Tower sheet)'));
+      N(b, 'Tower sway limit, height /', 'support.tower.swayLimit', null, 10, { hint: 'IS 6533-2 cl 7.4 limits the chimney top to h/200 and gives no separate value for the supporting tower; the same ratio is used unless you change it.' });
+      N(b, 'Deck deflection limit, span /', 'support.tower.deckDeflectionLimit', null, 10, { hint: 'IS 800:2007 Table 6: 300 for a floor under live load (elements not susceptible to cracking).' });
+      var twS = Engine.defaultTower, twC = Object.assign({}, twS, i.support.tower || {});
+      b.appendChild(field('Grating fixed to every deck beam', null, select(twC.deckRestrained === false ? 'no' : 'yes', [{ v: 'yes', t: 'Yes: clipped or welded, beams held sideways (IS 800 cl 8.2.1)' }, { v: 'no', t: 'No: loose grating, beams not held' }], function (v) { recompute(function (d) { d.support.tower.deckRestrained = v === 'yes'; }); })));
+      b.appendChild(field('Tower steel exposed to the weather', null, select(twC.exposed === false ? 'no' : 'yes', [{ v: 'yes', t: 'Yes: hot rolled 8 mm, sealed hollow 4 mm minimum' }, { v: 'no', t: 'No: hot rolled 6 mm, sealed hollow 3 mm minimum' }], function (v) { recompute(function (d) { d.support.tower.exposed = v === 'yes'; }); })));
+      b.appendChild(el('p', 'hint', 'Minimum thickness of supporting steelwork: IS 6533 (Part 2):1989 cl 7.3.3.'));
+      N(b, 'Handrail load at rail level', 'support.tower.railing.load', 'kN/m', 0.05, { hint: 'IS 875 (Part 2):1987 Table 3: 0.25 for a gangway up to 600 mm wide, 0.35 over 600 mm, 0.75 for other stairways and landings.' });
+      N(b, 'Handrail height', 'support.tower.railing.height', 'm', 0.05);
+      N(b, 'Handrail post spacing', 'support.tower.railing.postSpacing', 'm', 0.1);
+      b.appendChild(field('Handrail post section', null, select((twC.railing && twC.railing.post) || twS.railing.post, Engine.towerSectionList().map(function (x) { return { v: x.key, t: x.label }; }), function (v) { recompute(function (d) { d.support.tower.railing = Object.assign({}, d.support.tower.railing || {}, { post: v }); }); })));
+      b.appendChild(el('p', 'hint', 'Post size, height and spacing are your inputs: confirm them on the drawing.'));
       b.appendChild(field('Optimiser: member shapes', null, select(STATE.towerOptFamily || 'same', [{ v: 'same', t: 'Keep each group\u2019s present shape (tube, SHS, angle, double angle)' }, { v: 'pipe', t: 'Size every group as an IS 1239 tube' }], function (v) { STATE.towerOptFamily = v; })));
       b.appendChild(runT);
       b.appendChild(el('p', 'hint', 'Sizes each leg zone, each bracing zone, the entry diagonal, horizontals, top perimeter, deck grid, tie frame and tie struts to 90 % of the IS 800 capacity and the slenderness limit. The frame is solved again after every change.'));

@@ -2185,7 +2185,12 @@ var Engine = (() => {
     H: { 15: 3.2, 20: 3.2, 25: 4, 32: 4, 40: 4, 50: 4.5, 65: 4.5, 80: 4.8, 100: 5.4, 125: 5.4, 150: 5.4 }
   };
   // Channel used for the stack-to-tower struts. SP 6(1) properties -- to be confirmed against the purchase standard.
-  var TOWER_CHANNELS = { ISMC150: { A: 20.88, Izz: 779.4, Iyy: 102.3, J: 4.6, h: 150, mass: 16.4 } };
+  // Medium weight channels. ISMC150 as first entered (SP 6). The others from IS 808:1989 Table 4.1: mass, area, D, B, web t,
+  // flange T, Ix, Iy. J by the thin-wall sum (2 B T^3 + (D - 2T) t^3) / 3. ISMC100 is left out: its row is not legible in the copy read.
+  var TOWER_CHANNELS = { ISMC150: { A: 20.88, Izz: 779.4, Iyy: 102.3, J: 4.6, h: 150, mass: 16.4, B: 75, tw: 5.4, tf: 9.0 } };
+  for (const [d, mass, A, B, tw, tf, Ix, Iy] of [[75, 7.14, 9.10, 40, 4.8, 7.5, 78.5, 12.9], [125, 13.1, 16.7, 65, 5.3, 8.2, 425, 61.1], [175, 19.6, 24.9, 75, 6.0, 10.2, 1240, 122], [200, 22.3, 28.5, 75, 6.2, 11.4, 1830, 141],
+    [225, 26.1, 33.3, 80, 6.5, 12.4, 2710, 188], [250, 30.6, 39.0, 80, 7.2, 14.1, 3880, 211], [300, 36.3, 46.3, 90, 7.8, 13.6, 6420, 313], [350, 42.7, 54.4, 100, 8.3, 13.5, 10000, 434], [400, 50.1, 63.8, 100, 8.8, 15.3, 15200, 508]])
+    TOWER_CHANNELS["ISMC" + d] = { A, Izz: Ix, Iyy: Iy, J: +((2 * B * tf ** 3 + (d - 2 * tf) * tw ** 3) / 3 / 1e4).toFixed(2), h: d, mass, B, tw, tf, is808: true };
   // IS 4923 square hollow sections (cold-formed): corner radii taken as 2t outside / t inside, which reproduces STAAD's
   // Indian TUB table areas (Chakan: 0.01 % on the total dead load). IS 808 equal angles from their dimensions (root fillet
   // ignored: within about 1 % of SP 6 areas).
@@ -2205,7 +2210,7 @@ var Engine = (() => {
     for (const [B, t] of SHS_SIZES) out.push({ key: `SHS${B}x${t}`, label: `SHS ${B} x ${B} x ${t} (IS 4923)` });
     for (const [b, t] of ISA_SIZES) { out.push({ key: `ISA${b}x${t}`, label: `ISA ${b} x ${b} x ${t} (IS 808)` }); out.push({ key: `2ISA${b}x${t}`, label: `2 ISA ${b} x ${b} x ${t} back to back` }); }
     for (const cls of ["L", "M", "H"]) for (const nb of Object.keys(IS1239_T[cls])) out.push({ key: nb + cls, label: `${nb} NB ${{ L: "light", M: "medium", H: "heavy" }[cls]} (${IS1239_OD[nb]} x ${IS1239_T[cls][nb]})` });
-    for (const k of Object.keys(TOWER_CHANNELS)) out.push({ key: k, label: k + " (SP 6 properties, confirm)" });
+    for (const k of Object.keys(TOWER_CHANNELS)) out.push({ key: k, label: k + (TOWER_CHANNELS[k].is808 ? " (IS 808 Table 4.1)" : " (SP 6 properties, confirm)") });
     return out;
   }
   function towerSection(key) {
@@ -2224,7 +2229,7 @@ var Engine = (() => {
     }
     if (TOWER_CHANNELS[key]) {
       const c = TOWER_CHANNELS[key];
-      return { key, type: "channel", A: c.A, Iz: c.Izz, Iy: c.Iyy, J: c.J, Ze: c.Izz / (c.h / 20), r: Math.sqrt(c.Iyy / c.A), rz: Math.sqrt(c.Izz / c.A), massPerM: c.A * 0.785, D: c.h, t: 0 };
+      return { key, type: "channel", A: c.A, Iz: c.Izz, Iy: c.Iyy, J: c.J, Ze: c.Izz / (c.h / 20), r: Math.sqrt(c.Iyy / c.A), rz: Math.sqrt(c.Izz / c.A), massPerM: c.mass ?? c.A * 0.785, D: c.h, t: 0, tf: c.tf, tw: c.tw, B: c.B };
     }
     const m = /^(\d+)([LMH])$/.exec(key || "");
     if (!m || !IS1239_T[m[2]][m[1]]) throw new Error("Unknown tower section " + key);
@@ -2289,6 +2294,11 @@ var Engine = (() => {
     },
     collar: { b: 150, t: 16, fyMpa: 250, fuMpa: 410, weld: 6 },          // tie collar: flat ring b (radial) x t (mm) welded round the stack
     edits: null,                   // member-by-member changes from the 3D builder: { remove, sections, add }
+    swayLimit: 200,                // tower top sway under wind, height / this. IS 6533-2 cl 7.4 (h/200 for the chimney) applied to its supporting tower: an assumption, the code gives no separate value
+    deckDeflectionLimit: 300,      // deck under imposed load, span / this. IS 800:2007 Table 6: floor, elements not susceptible to cracking
+    deckRestrained: true,          // grating fixed to every deck beam so the compression flange is held (IS 800 cl 8.2.1)
+    exposed: true,                 // tower steel exposed to the weather (IS 6533-2 cl 7.3.3 minimum thickness)
+    railing: { height: 1.0, postSpacing: 1.5, post: "ISA50x6", load: 0.35 },   // load kN/m at handrail level: IS 875 (Part 2):1987 cl 5.1 Table 3, light access gangway over 600 mm wide. Height, spacing and post are inputs to confirm on the drawing
     legs: 4,                       // 4 = square tower, 3 = equilateral triangular tower (IS 875-3 Tables 33, 35)
     topWidth: 0,                   // m, width at the top of a tapered tower (0 or the base width = straight tower)
     taperTopEl: 0,                 // m, elevation where the taper ends (0 = the tower top); straight above it
@@ -2557,7 +2567,7 @@ var Engine = (() => {
   function towerConfig(input) {
     const t = input.support?.tower || {}, J = t.joints || {}, DJ = defaultTower.joints;
     const joints = { ...DJ, ...J }; for (const k of ["bracing", "horizontal", "grid", "strut", "legSplice"]) joints[k] = { ...DJ[k], ...(J[k] || {}) };
-    return { ...defaultTower, ...t, duct: { ...defaultTower.duct, ...(t.duct || {}) }, legBolts: { ...defaultTower.legBolts, ...(t.legBolts || {}) }, effLengths: { ...(t.effLengths || {}) },
+    return { ...defaultTower, ...t, duct: { ...defaultTower.duct, ...(t.duct || {}) }, legBolts: { ...defaultTower.legBolts, ...(t.legBolts || {}) }, effLengths: { ...(t.effLengths || {}) }, railing: { ...defaultTower.railing, ...(t.railing || {}) },
       legPlate: { ...defaultTower.legPlate, ...(t.legPlate || {}) }, raft: { ...defaultTower.raft, ...(t.raft || {}) }, collar: { ...defaultTower.collar, ...(t.collar || {}) }, guide: { ...defaultTower.guide, ...(t.guide || {}) }, joints };
   }
   function isStructural(input) { return input.support?.type === "structural"; }
@@ -3316,6 +3326,25 @@ var Engine = (() => {
       access: towerAccessChecks(tw),
       model: { nodes: [...tw.nodes].map(([id, p]) => ({ id, x: p[0], y: p[1], z: p[2] })), members: tw.members.map((m) => ({ id: m.id, i: m.i, j: m.j, group: m.group, section: m.secKey || "stack", face: m.face ?? null, legIndex: m.legIndex ?? null, panel: m.panel ?? null, custom: !!m.custom, edited: !!m.edited })) },
       editLog: tw.editLog || null,
+      // Deck deflection under imposed load, relative to the legs at that level: the largest drop of any deck joint below the plane
+      // through the leg joints, plus the largest sag of a deck beam between its own joints (curvature M / EI integrated twice).
+      deckDefl: (tw.decks || []).map((y) => {
+        const legs = tw.levelNodes.get(y)?.legs || []; if (legs.length < 3) return null;
+        const P = legs.map((id) => { const q = tw.nodes.get(id); return [q[0], q[2], fa.disp("LL", id)[1]]; });
+        // least-squares plane u = a + b x + c z through the leg joints
+        const n3 = P.length, sx = P.reduce((a, q) => a + q[0], 0) / n3, sz = P.reduce((a, q) => a + q[1], 0) / n3, su = P.reduce((a, q) => a + q[2], 0) / n3;
+        let sxx = 0, szz = 0, sxz = 0, sxu = 0, szu = 0; for (const q of P) { const dx = q[0] - sx, dz = q[1] - sz, du = q[2] - su; sxx += dx * dx; szz += dz * dz; sxz += dx * dz; sxu += dx * du; szu += dz * du; }
+        const det = sxx * szz - sxz * sxz, bx = Math.abs(det) > 1e-12 ? (sxu * szz - szu * sxz) / det : 0, cz = Math.abs(det) > 1e-12 ? (szu * sxx - sxu * sxz) / det : 0;
+        const plane = (x, z) => su + bx * (x - sx) + cz * (z - sz);
+        const beams = tw.members.filter((m) => ["topGrid", "deckGrid", "topPerimeter", "horizontal", "tieFrame"].includes(m.group) && Math.abs(tw.nodes.get(m.i)[1] - y) < 1e-6 && Math.abs(tw.nodes.get(m.j)[1] - y) < 1e-6);
+        let drop = 0, sag = 0, sagSec = "";
+        const seen = new Set(); for (const m of beams) for (const id of [m.i, m.j]) { if (seen.has(id)) continue; seen.add(id); const q = tw.nodes.get(id); drop = Math.max(drop, plane(q[0], q[2]) - fa.disp("LL", id)[1]); }
+        for (const m of beams) { const a = tw.nodes.get(m.i), b = tw.nodes.get(m.j), Lm = Math.hypot(b[0] - a[0], b[2] - a[2]); if (Lm < 0.05) continue; const EI = m.E * Math.min(m.Iz, m.Iy), NQ = 12, h = Lm / NQ;
+          const k = []; for (let q = 0; q <= NQ; q++) { const f3 = fa.station("LL", m.id, Lm * q / NQ); k.push(Math.hypot(f3[4], f3[5]) / EI); }
+          let th = 0, v = 0; const vs = [0]; for (let q = 1; q <= NQ; q++) { const th2 = th + 0.5 * (k[q - 1] + k[q]) * h; v += 0.5 * (th + th2) * h; th = th2; vs.push(v); }
+          let mx = 0; for (let q = 0; q <= NQ; q++) mx = Math.max(mx, Math.abs(vs[q] - vs[NQ] * q / NQ)); if (mx > sag) { sag = mx; sagSec = m.secKey; } }
+        return { y, span: tw.wAt ? tw.wAt(y) : tw.W, dropMm: drop * 1e3, sagMm: sag * 1e3, totalMm: (drop + sag) * 1e3, sagSection: sagSec };
+      }).filter(Boolean),
       // axial force at mid-length of every member in each primary load case (kg, tension positive), for the load path view
       axial: { cases: primary.filter((p) => p !== "T" || true), N: Object.fromEntries(tw.members.map((m) => { const nA = tw.nodes.get(m.i), nB = tw.nodes.get(m.j); const Lm = Math.hypot(nB[0] - nA[0], nB[1] - nA[1], nB[2] - nA[2]); const s0 = st(m.id, Lm / 2); return [m.id, primary.map((p) => +(s0[p]?.[0] ?? 0).toFixed(1))]; })) },
       zones, gratingArea: shares.reduce((s, x) => s + x.area, 0),
@@ -3459,7 +3488,7 @@ var Engine = (() => {
     const worst = (k) => memberRows.reduce((b, r) => r[k].ratio > (b?.[k].ratio ?? -1) ? r : b, null);
     const T = { ...A.config, stackBase: "envelope" };
     const outE = {
-      ...A, config: T, ms: A.ms + B.ms, collarLoads: A.collarLoads.map((cl, k) => ({ ...cl, rows: [...cl.rows, ...(B.collarLoads[k]?.rows || []).map((r) => ({ ...r, name: r.name + " (pinned)" }))] })), modes: (B.modes[0]?.frequency ?? 1e9) < (A.modes[0]?.frequency ?? 1e9) ? B.modes : A.modes,
+      ...A, deckDefl: (A.deckDefl || []).map((d, k) => { const e = (B.deckDefl || [])[k]; return e && e.totalMm > d.totalMm ? e : d; }), config: T, ms: A.ms + B.ms, collarLoads: A.collarLoads.map((cl, k) => ({ ...cl, rows: [...cl.rows, ...(B.collarLoads[k]?.rows || []).map((r) => ({ ...r, name: r.name + " (pinned)" }))] })), modes: (B.modes[0]?.frequency ?? 1e9) < (A.modes[0]?.frequency ?? 1e9) ? B.modes : A.modes,
       wsReactions: wsReac, lsReactions: lsReac, wsEnvelope: envelope(wsReac), lsEnvelope: envelope(lsReac), designEnvelope: envelope(LS ? lsReac : wsReac),
       memberRows, worstWS: worst("ws"), worstLS: worst("ls"), slenderFails: memberRows.filter((r) => !r.slOk),
       fieldS: maxField(A.fieldS, B.fieldS), fieldG: maxField(A.fieldG, B.fieldG), fieldEQ: maxField(A.fieldEQ, B.fieldEQ),
@@ -3545,7 +3574,7 @@ var Engine = (() => {
    *  edge distance and the nut clearance at the heel; block shear of the member end cl 6.4.1; tube members by a knife plate slotted into the
    *  tube (fillet welds cl 10.5.2.3 Table 21, 10.5.4.1, 10.5.7.1.1) with the net section of the slotted tube (cl 6.3.1); gusset to leg weld. */
   var NUT_AF = { 12: 18, 16: 24, 20: 30, 22: 32, 24: 36, 27: 41, 30: 46, 36: 55 };   // IS 1364-1 hexagon nut width across flats (mm)
-  var CHANNEL_TW = { ISMC150: 5.4 };   // SP 6(1) web thickness (mm)
+  var CHANNEL_TW = Object.fromEntries(Object.entries(TOWER_CHANNELS).map(([k, c]) => [k, c.tw]));   // web thickness (mm)
   function twHoleDia(d) { return d + (d <= 14 ? 1 : d <= 24 ? 2 : 3); }   // IS 800:2007 Table 19, standard clearance
   function twMinFillet(tThick, tThin) { const s = tThick <= 10 ? 3 : tThick <= 20 ? 5 : tThick <= 32 ? 6 : 8; return Math.min(s, tThin); }   // Table 21 and its Note 1
   function towerConnectionDetails(input, T, tw) {
@@ -3666,6 +3695,43 @@ var Engine = (() => {
   }
   /** Layout review of the tower (step 6): looks at the arrangement the user typed, not at member strength. Each row says whether it rests
    *  on a code clause or on common practice; practice rows never fail the design, they only advise. */
+  /** Serviceability and code minimums of the supporting tower:
+   *  sway of the tower top; deck deflection under imposed load (IS 800:2007 Table 6); lateral restraint of the deck beams
+   *  (IS 800 cl 8.2.1); minimum thickness of the steelwork (IS 6533-2 cl 7.3.3); imposed load on platforms (IS 6533-2 cl 6.2);
+   *  handrail post under the horizontal load of IS 875 (Part 2):1987 cl 5.1, Table 3. */
+  function towerService(input, T, tw) {
+    const rows = [], LS = tw.method === "LS", g = tw.geometry;
+    const add = (what, value, limit, ok, clause, note, kind = "check") => rows.push({ what, value, limit, ok, clause, note, kind, status: ok ? "PASS" : "CHECK" });
+    // 1. sway
+    const swayAllow = g.top * 100 / T.swayLimit;
+    add("Tower top sway under wind", `${round2(tw.towerTopDeflectionCm, 2)} cm`, `${round2(swayAllow, 2)} cm (height / ${T.swayLimit})`, tw.towerTopDeflectionCm <= swayAllow + 1e-9, "IS 6533 (Part 2):1989 cl 7.4, applied to the tower", "The code limits the chimney top to h/200 and gives no separate value for its supporting tower; the same ratio is used here. Change it under Tower > Design if your practice differs.");
+    // 2. deck deflection
+    for (const d of tw.deckDefl || []) { const allow = d.span * 1e3 / T.deckDeflectionLimit;
+      add(`Deck at ${round2(d.y, 2)} m, deflection under imposed load`, `${round2(d.totalMm, 1)} mm (joints ${round2(d.dropMm, 1)} + beam sag ${round2(d.sagMm, 1)})`, `${round2(allow, 1)} mm (span ${round2(d.span, 2)} m / ${T.deckDeflectionLimit})`, d.totalMm <= allow + 1e-9, "IS 800:2007 Table 6 (floor, live load)", "Relative to the leg joints at that level; span taken as the tower width."); }
+    // 3. lateral restraint of the deck beams
+    const deckGroups = ["topGrid", "deckGrid", "topPerimeter"], used = new Map();
+    for (const m of tw.model.members) if (deckGroups.includes(m.group)) used.set(m.section, towerSection(m.section));
+    const open = [...used.values()].filter((sec) => sec.type !== "pipe" && sec.type !== "shs").map((sec) => sec.key);
+    if (T.deckRestrained) add("Deck beams: lateral restraint", "grating fixed to every deck beam", "required", true, "IS 800:2007 cl 8.2.1", "The bending check takes the compression flange as held by the grating. The grating must be clipped or welded to every beam; show this on the drawing.", "assumption");
+    else add("Deck beams: lateral restraint", open.length ? `none; open sections ${open.join(", ")}` : "none; closed sections only", "restraint, or closed sections", open.length === 0, "IS 800:2007 cl 8.2.1, 8.2.2", open.length ? "Without restraint an angle or channel beam can buckle sideways before its bending strength is reached, and IS 800 gives no simple rule for these shapes as unrestrained beams. Fix the grating to the beams or use hollow sections." : "Hollow sections have a high torsional stiffness and are not governed by lateral buckling at these spans.");
+    // 4. minimum thickness, IS 6533-2 cl 7.3.3
+    const secs = new Map(); for (const m of tw.model.members) { if (m.group === "stack") continue; const e = secs.get(m.section) || { groups: new Set() }; e.groups.add(m.group); secs.set(m.section, e); }
+    const thinBad = [];
+    for (const [key, e] of secs) { const sec = towerSection(key), hollow = sec.type === "pipe" || sec.type === "shs";
+      const tmm = sec.type === "channel" ? sec.tf : sec.t;   // mm
+      const need = hollow ? (T.exposed ? 4 : 3) : (T.exposed ? 8 : 6); if (!(tmm > 0)) continue;
+      if (tmm < need - 1e-9) thinBad.push(`${key} (${round2(tmm, 1)} mm, ${[...e.groups].join(" / ")})`); }
+    add("Minimum thickness of tower steel", thinBad.length ? thinBad.join("; ") : "all sections comply", T.exposed ? "hot rolled 8 mm, sealed hollow 4 mm (exposed to weather)" : "hot rolled 6 mm, sealed hollow 3 mm (not exposed)", thinBad.length === 0, "IS 6533 (Part 2):1989 cl 7.3.3", "Flange thickness for channels (the clause excludes webs of rolled sections). Hollow sections must be sealed at the ends for the lower value to apply.");
+    // 5. imposed load on platforms
+    add("Imposed load on platforms", `${round2(T.gratingLive, 0)} kg/m\u00B2`, "300 kg/m\u00B2", T.gratingLive >= 300 - 1e-9, "IS 6533 (Part 2):1989 cl 6.2", "The code sets 300 kg/m\u00B2. A lower value needs the purchaser's written agreement.");
+    // 6. handrail post
+    const R = T.railing, ps = towerSection(R.post), fyP = twFyFor(ps, T), wKg = R.load * 101.9716;            // kg/m
+    const Mp = wKg * R.postSpacing * R.height * 100 * (LS ? 1.5 : 1);                                         // kg cm
+    const cap = LS ? ps.Ze * fyP / 1.1 : 0.66 * fyP * ps.Ze, ratio = Mp / cap;
+    add("Handrail post", `${R.post}, ${round2(R.height, 2)} m high at ${round2(R.postSpacing, 2)} m: moment ${round2(Mp / 100, 1)} kg\u00B7m, ratio ${round2(ratio, 2)}`, `${round2(R.load, 2)} kN/m at handrail level`, ratio <= 1 + 1e-9, "IS 875 (Part 2):1987 cl 5.1, Table 3; " + (LS ? "IS 800:2007 cl 8.2.1.2" : "IS 800:2007 cl 11.4.1"), "Post as a cantilever from the deck beam. The post-to-beam connection and the twist it puts into the edge beam are not checked. Post size, height and spacing are inputs: confirm them on the drawing.");
+    const bad = rows.filter((r) => !r.ok);
+    return { rows, flagged: bad, status: bad.length ? "CHECK" : "PASS" };
+  }
   function towerLayoutChecks(input, T, tw, segments) {
     const g = tw.geometry, W = g.W, H = input.geometry.totalHeight, rows = [];
     const add = (what, value, guide, level, basis, note) => rows.push({ what, value, guide, level, basis, note });   // level: ok | advice | warning | error
@@ -4234,6 +4300,11 @@ var Engine = (() => {
         const lp = TD.legPlates.worst;
         if (lp) out.push(f(lp.ratio > 1 ? "error" : "info", "tower-legplate", lp.ratio > 1 ? `Leg base plate fails: ratio ${round2(lp.ratio, 2)}` : `Leg base plates ${TD.legPlates.B} x ${TD.legPlates.B} x ${TD.legPlates.t} mm pass (ratio ${round2(lp.ratio, 2)})`, `Worst leg ${lp.leg + 1} in ${lp.combo}: bearing ${round2(lp.w, 1)} of ${round2(lp.bearAll, 1)} kg/cm2; plate needs ${round2(lp.tReq, 1)} mm (compression ${round2(lp.tsComp, 1)}, bolt pull ${round2(lp.tsUpl, 1)}); weld ${round2(lp.fw, 0)} of ${round2(lp.fwd, 0)} kg/cm2 for a ${TD.legPlates.weld} mm fillet.`, "Supporting structure", "IS 800:2007 cl 7.4.1, 7.4.3.1, 10.5.7.1.1"));
         const jw = TD.joints.worst;
+        const SV = TD.service;
+        if (SV) {
+          for (const x of SV.flagged) out.push(f("error", "tower-service", `${x.what}: ${x.value}`, `Limit: ${x.limit}. ${x.note}`, "Supporting structure", x.clause));
+          if (!SV.flagged.length) out.push(f("info", "tower-service", "Tower serviceability and code minimums pass", SV.rows.map((x) => `${x.what}: ${x.value}`).join("; ") + ".", "Supporting structure", "IS 6533 (Part 2):1989 cl 6.2, 7.3.3, 7.4; IS 800:2007 Table 6, cl 8.2.1; IS 875 (Part 2):1987 cl 5.1"));
+        }
         const LY = TD.layout;
         if (LY) for (const x of LY.flagged) out.push(f(x.level === "error" ? "error" : x.level === "warning" ? "warning" : "advice", "tower-layout", `Layout: ${x.what.toLowerCase()} ${x.value}`, `${x.note} Guide: ${x.guide}.`, "Supporting structure", x.basis));
         const GT = TD.guides;
@@ -5244,6 +5315,7 @@ var Engine = (() => {
         details: towerConnectionDetails(input, tower.config, tower),
         guides: towerTieGuides(input, tower.config, tower, segments),
         layout: towerLayoutChecks(input, tower.config, tower, segments),
+        service: towerService(input, tower.config, tower),
         raft: towerRaftDesign(input, tower.config, tower, base.geometry.basePlateOd, base.embedmentProvided)
       };
     }
@@ -5266,7 +5338,7 @@ var Engine = (() => {
     const globalStabilityStatus = worst(globalStability.overturningStatus, globalStability.slidingStatus);
     const band = (x) => x > 1 ? "CHECK" : x > 0.9 ? "REVIEW" : "PASS";
     const towerStatus = tower ? [band(Math.max(...tower.memberRows.map((r3) => r3.design.ratio))), tower.slenderFails.length ? "CHECK" : "PASS", band(tower.bolts.worst?.ratio ?? 0)].reduce(worst, "PASS") : "PASS";
-    const towerDesignStatus = towerDesign ? [towerDesign.legPlates.status, towerDesign.joints.status, towerDesign.collars.status, towerDesign.raft.status, towerDesign.details.status, towerDesign.guides.status, towerDesign.layout.status === "CHECK" ? "CHECK" : "PASS"].reduce(worst, "PASS") : "PASS";
+    const towerDesignStatus = towerDesign ? [towerDesign.legPlates.status, towerDesign.joints.status, towerDesign.collars.status, towerDesign.raft.status, towerDesign.details.status, towerDesign.guides.status, towerDesign.layout.status === "CHECK" ? "CHECK" : "PASS", towerDesign.service.status].reduce(worst, "PASS") : "PASS";
     // structurally supported: the raft replaces the stack-alone pad and the stack-alone overturning check
     const overall = (towerDesign
       ? [stabilityStatus, flangeStatus, baseStatus, deflectionStatus, thicknessStatus, ovalling.status, liftingLugs.status, clause911.status, towerStatus, towerDesignStatus, fatigue.status]
@@ -5431,9 +5503,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.5.0";
+  var ENGINE_VERSION = "4.6.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.6.0", change: "Supporting tower: six open audit items closed. (1) Deck deflection under imposed load against IS 800:2007 Table 6 (span/300, editable): drop of the deck joints below the leg joints plus beam sag. (2) Lateral restraint of the deck beams made explicit (IS 800 cl 8.2.1): grating fixed to every beam, or closed sections; unrestrained open sections fail. (3) Tower top sway judged against height/200 (IS 6533-2 cl 7.4 applied to the tower, an assumption; editable). (4) Minimum thickness of tower steel, IS 6533-2 cl 7.3.3: hot rolled 8 mm exposed / 6 mm not, sealed hollow 4 mm / 3 mm; the tower optimiser no longer offers thinner sections. (5) Channels ISMC 75 to 400 added from IS 808:1989 Table 4.1 (ISMC100 left out, row not legible), so channel struts can be resized. (6) Handrail post under the horizontal load of IS 875 (Part 2):1987 cl 5.1 Table 3. Also flagged: platform imposed load below the 300 kg/m2 of IS 6533-2 cl 6.2." },
     { version: "4.5.0", change: "Tower in 3D. Load path view: every tower member coloured by its axial force in the chosen load case (red compression, blue tension), thicker the more it carries, with leg forces at the base and the largest members listed. Build tower view: click a member to change its section or remove it, click two joints to add a bracing member or a beam; every edit is a full re-solve and an edit the frame cannot carry is refused; undo and clear. The edits are stored with the design and flow into the checks, weights, GA drawing and STAAD file. Audit fix: the net area of angle members now deducts the hole of the joint's own bolt (IS 800 Table 19) instead of a fixed M16 hole." },
     { version: "4.4.0", change: "Tower optimiser upgraded. Each member group now keeps its present shape (IS 1239 tube, SHS to IS 4923, single angle, double angle) and is sized within that shape; sizing everything as tubes remains an option. Bracing zones by height and the tie struts are now sized as their own groups. The prediction uses the same strength and buckling basis as the solve, and a group still failing after a solve is stepped up one size so the loop cannot stall. The result lists every group with its present and suggested section and names any check that newly fails. Channels are not resized: the section list holds one channel size." },
     { version: "4.3.0", change: "Guy system optimiser for guyed stacks. Tries the present layout and one, two and three sets (top set 3 m below the outlet, IS 6533-2 cl 10.11.1; anchors at the present slope), each at the present erection tension percentage and at 30 % (cl 11.6 ceiling), and finds by bisection the smallest stocked rope (8 to 40 mm) that passes the rope checks and the deflection limit without making any other passing check fail. Every trial is a full solve. Suggests the lightest total rope (fewer anchors within 5 %); never applies on its own." },
@@ -7068,6 +7141,8 @@ var Engine = (() => {
           ["Plate required / provided", `${n(w0.tReq, 1)} / ${lp.t} mm`, lp.status],
           ["Leg-to-plate fillet weld", `${lp.weld} mm: ${fS(w0.fw)} ${uS}`, `${fS(w0.fwd)} (cl 10.5.7.1.1)`]
         ], status: [null, null, null, null, null, null, lp.status, null] });
+        if (TD.service) step3.push({ title: "Serviceability and code minimums", note: "Sway of the tower, deflection of the decks under imposed load, lateral restraint of the deck beams, minimum thickness of the steelwork, platform imposed load, and the handrail post.",
+          columns: ["Check", "Value", "Limit", "Clause", "Note", "Status"], rows: TD.service.rows.map((x) => [x.what, x.value, x.limit, x.clause, x.note, x.kind === "assumption" ? "ASSUMED" : x.status]), status: TD.service.rows.map((x) => x.status) });
         if (TD.layout) step3.push({ title: "Layout review", note: "A review of the arrangement entered, not of member strength. 'Practice' rows have no IS clause behind them: they advise and never fail the design. 'Geometry' rows are physical clashes and do fail it.",
           columns: ["Item", "This design", "Guide", "Basis", "Comment", "Result"],
           rows: TD.layout.rows.map((x) => [x.what, String(x.value), x.guide, x.basis, x.note || "\u2014", x.level === "ok" ? "OK" : x.level === "error" ? "CHECK" : x.level === "warning" ? "REVIEW" : "ADVICE"]),
@@ -8898,7 +8973,12 @@ ${fmt(e.pos.y)}\r
     const minLeg = options.minAngleLeg ?? 45;
     const all = towerSectionList().map((x) => towerSection(x.key));
     const famList = {};
-    for (const sec of all) { const fm = towerFamily(sec.key); if (fm === "pipe" && sec.D < minOD - 1e-6) continue; if ((fm === "ISA" || fm === "2ISA") && sec.D < minLeg - 1e-6) continue; (famList[fm] = famList[fm] || []).push(sec); }
+    const T00 = towerConfig(input), expo = T00.exposed !== false;
+    const tmmOf = (sec) => sec.type === "channel" ? sec.tf : sec.t;   // mm
+    for (const sec of all) { const fm = towerFamily(sec.key); if (fm === "pipe" && sec.D < minOD - 1e-6) continue; if ((fm === "ISA" || fm === "2ISA") && sec.D < minLeg - 1e-6) continue;
+      // IS 6533-2 cl 7.3.3 minimum thickness: sections thinner than the rule are not offered
+      const hollow = sec.type === "pipe" || sec.type === "shs"; if (tmmOf(sec) > 0 && tmmOf(sec) < (hollow ? (expo ? 4 : 3) : (expo ? 8 : 6)) - 1e-9) continue;
+      (famList[fm] = famList[fm] || []).push(sec); }
     for (const fm of Object.keys(famList)) famList[fm].sort((a, b) => a.massPerM - b.massPerM);
     const listFor = (cur) => { const fm = mode === "pipe" ? "pipe" : towerFamily(cur); return famList[fm] && famList[fm].length ? famList[fm] : [towerSection(cur)]; };
     let inp = JSON.parse(JSON.stringify(input));
