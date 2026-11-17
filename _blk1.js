@@ -2515,9 +2515,28 @@ var Engine = (() => {
       return [-F[0], -F[1], -F[2], -M[0], -M[1], -M[2]];
     };
     // lowest modes, lumped translational masses (Map node -> mass, kg*s2/m), subspace iteration
+    let factorBand = null;
     const modes = (massByNode, nModes = 3, iters = 60, dofs = [0, 1, 2]) => {
       const Md = new Float64Array(nf);
       for (let a = 0; a < nf; a++) { const g = free[a], node = ids[Math.floor(g / 6)], d = g % 6; if (dofs.includes(d)) Md[a] = massByNode.get(node) || 0; }
+      // Same model, same masses, same settings as an earlier call (every number equal): the answer is the same,
+      // so reuse it. A change recalculates the design two or three times (base-parts weight iteration) with the
+      // tower unchanged; this avoids repeating the mode extraction each time. Exact by construction.
+      const dofKey = dofs.join(",");
+      if (!factorBand) {   // the factorised band of Kf: everything cholSolve reads
+        let len = 0; for (let i = 0; i < nf; i++) len += i - first[i] + 1;
+        factorBand = new Float64Array(len); let w = 0;
+        for (let i = 0; i < nf; i++) for (let k = first[i]; k <= i; k++) factorBand[w++] = Kf[i * nf + k];
+      }
+      const hit = twModesCache.find((c) => c.nModes === nModes && c.iters === iters && c.dofKey === dofKey && c.nf === nf &&
+        twSameArr(c.Md, Md) && twSameArr(c.free, free) && twSameArr(c.ids, ids) && twSameArr(c.first, first) && twSameArr(c.band, factorBand));
+      if (hit) {
+        globalThis.__twModesStats && (globalThis.__twModesStats.hit += 1);
+        twModesCache.splice(twModesCache.indexOf(hit), 1); twModesCache.push(hit);
+        const outC = hit.vals.map((v) => ({ frequency: v.frequency, period: v.period, phi: Float64Array.from(v.phi) }));
+        outC.Md = Md; outC.dofOf = (a) => free[a] % 6; outC.nodeOf = (a) => ids[Math.floor(free[a] / 6)];
+        return outC;
+      }
       const p = Math.min(2 * nModes, nModes + 8); let X = [];
       for (let k = 0; k < p; k++) { const v = new Float64Array(nf); for (let a = 0; a < nf; a++) v[a] = Md[a] * (Math.sin(1.3 * a * (k + 1) + k) + (a % (k + 2) === 0 ? 1 : 0)); X.push(v); }
       let lam = [], prev = null;
@@ -2533,9 +2552,23 @@ var Engine = (() => {
       }
       const out = lam.slice(0, nModes).map((l, k) => ({ frequency: Math.sqrt(Math.max(l, 0)) / (2 * Math.PI), period: 2 * Math.PI / Math.sqrt(Math.max(l, 1e-12)), phi: X[k] }));
       out.Md = Md; out.dofOf = (a) => free[a] % 6; out.nodeOf = (a) => ids[Math.floor(free[a] / 6)];
+      twModesCache.push({ nModes, iters, dofKey, nf, Md: Float64Array.from(Md), free: free.slice(), ids: ids.slice(), first: Int32Array.from(first), band: factorBand,
+        vals: out.map((m) => ({ frequency: m.frequency, period: m.period, phi: Float64Array.from(m.phi) })) });
+      while (twModesCache.length > TW_MODES_CACHE_MAX || (twModesCache.length > 1 && twModesCache.reduce((s, c) => s + twCacheBytes(c), 0) > TW_MODES_CACHE_BYTES)) twModesCache.shift();
+      globalThis.__twModesStats && (globalThis.__twModesStats.miss += 1);
       return out;
     };
     return { run, results, station, disp, modes, members: mem, weak: weak.map((g) => ({ node: ids[Math.floor(g / 6)], dof: g % 6 })), ids, dofCount: nf };
+  }
+  // Mode results kept for reuse by frameAnalyse().modes (see there): the most recent ones, within a memory budget.
+  const TW_MODES_CACHE_MAX = 40, TW_MODES_CACHE_BYTES = 96e6;
+  const twModesCache = [];
+  const twCacheBytes = (c) => 8 * (c.band.length + c.Md.length + c.vals.reduce((s, v) => s + v.phi.length, 0)) + 4 * c.first.length;
+  function twSameArr(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) { const x = a[i], y = b[i]; if (x !== y && !(x !== x && y !== y)) return false; }
+    return true;
   }
   function twGenEig(K, M) {
     const p = K.length; const Lm = M.map((r) => r.slice());
@@ -3832,7 +3865,10 @@ var Engine = (() => {
     const tauC = (pt) => { const p = Math.min(Math.max(pt, 0.15), 3); const beta = Math.max(1, 0.8 * fck / (6.89 * p)); return 0.85 * Math.sqrt(0.8 * fck) * (Math.sqrt(1 + 5 * beta) - 1) / (6 * beta); };
     const xuMax = fyr <= 250 ? 0.53 : fyr <= 415 ? 0.48 : fyr <= 500 ? 0.46 : 0.44, muCoef = 0.36 * xuMax * (1 - 0.42 * xuMax);
     const ast = (Mu, b, d) => { const k = Mu / (fck * b * d * d); if (k > muCoef) return Infinity; return 0.5 * fck / fyr * b * d * (1 - Math.sqrt(Math.max(0, 1 - 4.6 * k))); };
-    const evalRaft = (L, Dmm) => {
+    // soilOnly: when the soil / overturning / sliding check already fails (ratio > 1) the trial can never be
+    // chosen (its full ratio is at least the soil ratio), so the moment grid below is skipped. Used only for
+    // trials whose result is thrown away; the returned raft is always fully evaluated.
+    const evalRaft = (L, Dmm, soilOnly) => {
       const Dm = Dmm / 1e3, A = L * L;
       const Wself = A * Dm * rhoC + (nL * cl * cl + cs * cs) * hp * rhoC + (A - nL * cl * cl - cs * cs) * backH * rhoS;
       const dl = resultant(tw.dlReactions, Dm);
@@ -3847,6 +3883,7 @@ var Engine = (() => {
         const ratio = Math.max(sbc > 0 ? q / sbc : 0, fosReq / fos, fosSl / fsl, full ? 0 : 1.0001 * 0 );
         if (!soil || ratio > soil.ratio) soil = { ratio, combo: row.name, V, ex, ez, full, q, fos, fsl, Mot, H: r.H };
       }
+      if (soilOnly && soil.ratio > 1) return { L, Dmm, Wself, soil, ratio: soil.ratio, ok: false, soilOnly: true };
       // factored combinations: net upward pressure from the structure loads (raft, pedestals and backfill weigh on the soil directly)
 
       // Rigid raft statics under each factored combination: linear soil pressure (or Meyerhof's uniform pressure on the
@@ -3899,9 +3936,10 @@ var Engine = (() => {
     const userL = R.L > 0 ? R.L : 0, userD = R.D > 0 ? R.D : 0;
     let res = null;
     const Lmin = Math.ceil((W + 2 * R.overhang) * 10) / 10;
-    const sizeD = (L) => { let last = null; for (let D = 400; D <= 2500; D += 50) { last = evalRaft(L, D); if (last.ok || last.soil.ratio > 1) { if (last.soil.ratio <= 1 && last.ok) return last; } } return last; };
+    // keep: the result may be returned (last width tried), so evaluate it fully
+    const sizeD = (L, keep) => { let last = null; for (let D = 400; D <= 2500; D += 50) { last = evalRaft(L, D, !(keep && D + 50 > 2500)); if (last.ok || last.soil.ratio > 1) { if (last.soil.ratio <= 1 && last.ok) return last; } } return last; };
     if (userL && userD) res = evalRaft(userL, userD);
-    else { for (let L = userL || Lmin; L <= (userL || Lmin + 12); L = Math.round((L + 0.1) * 10) / 10) { res = userD ? evalRaft(L, userD) : sizeD(L); if (res.ok) break; if (userL) break; } }
+    else { for (let L = userL || Lmin; L <= (userL || Lmin + 12); L = Math.round((L + 0.1) * 10) / 10) { const keep = !!userL || !(Math.round((L + 0.1) * 10) / 10 <= Lmin + 12); res = userD ? evalRaft(L, userD, !keep) : sizeD(L, keep); if (res.ok) break; if (userL) break; } }
     const specified = sbc > 0;
     const status = !res.ok ? (specified ? "CHECK" : "REVIEW") : specified ? "PASS" : "REVIEW";
     return { ...res, specified, sbc, fck, fy: fyr, cover, dBar, autoL: !userL, autoD: !userD, status, basis: "IS 456:2000 cl 20.1 / 20.2 (overturning, sliding: dead load restoring), soil pressure full contact or Meyerhof effective area; flexure Annex G with the two-way moment from the flat-slab analogy (column strip, cl 31.4.2.2 / 31.5.3.4), one-way shear Table 19, punching cl 31.6.3.1, anchor bond cl 26.2.1.1" };
@@ -5503,9 +5541,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.11.0";
+  var ENGINE_VERSION = "4.11.1";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.11.1", change: "Speed: structure supported jobs recalculate faster (about 2 times on Chakan) after every change, including switching the support type. The raft sizing no longer works out the bending grid for trial sizes that already fail on soil pressure, overturning or sliding (they can never be chosen), and the base-parts weight iteration reuses its first run instead of repeating it. Every result is identical to 4.11.0 (checked on all saved jobs)." },
     { version: "4.11.0", change: "Structure supported stacks: tap any tower member in the 3D model to identify it. The member turns yellow and a card shows its number, type, section, position (leg or face), level, joints, length, slenderness, largest tension and compression, governing case and stress ratio. The numbers are the same as report Appendix A." },
     { version: "4.10.0", change: "Word report: a new button beside Print report downloads the report as an editable Word file (.docx) with the same sections, tables, figures, landscape pages for wide tables, page header and page numbers. The numbers are read from the report; nothing is recalculated." },
     { version: "4.9.1", change: "The Fabrication tab is removed from all support types (self-supported, tied, structure supported, three-leg, guyed). The analysis, results and printed report are unchanged." },
@@ -9181,7 +9220,8 @@ ${fmt(e.pos.y)}\r
         ...input,
         assumptions: { ...input.assumptions, assumedBasePartsKg: assumed }
       };
-      last = solve(trial);
+      // the first trial is the input itself (same assumed weight), already solved as "before"
+      last = iterations === 1 && assumed === input.assumptions.assumedBasePartsKg ? before : solve(trial);
       const computed = last.base.computedWeight;
       trace.push(Number(computed.toFixed(2)));
       if (Math.abs(computed - assumed) <= tolerance) {

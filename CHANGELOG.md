@@ -2,6 +2,10 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.11.1
+
+Speed: structure supported jobs recalculate faster after every change, including switching the support type (Chakan about 2.2 times, Ankleshwar about 1.4 times). The raft sizing skips the bending-grid calculation for trial sizes that already fail on soil pressure, overturning or sliding, since those can never be chosen; on Chakan that was 207 of 239 trials per run. The base-parts weight iteration reuses its first run instead of repeating it. Every result is identical to 4.11.0: the complete result of all 24 saved jobs and test cases was compared value by value (only the elapsed-time field differs). Desktop program rebuilt as 4.11.1.
+
 ## Desktop program 4.11.0 (first build)
 
 Stack Studio as an installed Windows program (`desktop/`), same engine 4.11.0. Works offline, no sign-in, File menu with New / Open / Save / Save as / recent files, `.stack` design files that open on double-click, a prompt before losing unsaved changes, Windows Save dialogs for the Word report, DXF and STAAD files. Web page: a small connector (`window.StackStudioHost`) for the desktop program, and the Open button also accepts `.stack` files. No change to any result (regression, STAAD comparison and the 44 verification checks unchanged).
