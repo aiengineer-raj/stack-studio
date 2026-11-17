@@ -21,6 +21,11 @@ Current version: see `ENGINE_VERSION` in `_blk1.js`, and `CHANGELOG.md` for what
 | `refs/` | Outside results used by the checks (the Chakan STAAD output). |
 | `ui*.js`, `e2e-*.js` | Browser tests. They need Playwright and write screenshots to `out/`. |
 
+## Desktop program
+
+`desktop/` packs this same page as an installed Windows program (offline, File > Open/Save, `.stack` files).
+See `desktop/README.md` for building the installer and its 20-check test.
+
 ## Build
 
 ```

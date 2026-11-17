@@ -2,6 +2,10 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## Desktop program 4.11.0 (first build)
+
+Stack Studio as an installed Windows program (`desktop/`), same engine 4.11.0. Works offline, no sign-in, File menu with New / Open / Save / Save as / recent files, `.stack` design files that open on double-click, a prompt before losing unsaved changes, Windows Save dialogs for the Word report, DXF and STAAD files. Web page: a small connector (`window.StackStudioHost`) for the desktop program, and the Open button also accepts `.stack` files. No change to any result (regression, STAAD comparison and the 44 verification checks unchanged).
+
 ## 4.11.0
 
 Structure supported stacks: tap any tower member in the 3D model to identify it. The member turns yellow and a card shows its number, type, section, position (leg or face), level, joints, length, slenderness, largest tension and compression, governing case and stress ratio. The numbers are the same as report Appendix A.

@@ -2204,7 +2204,7 @@ body:has(.app) { background:#d4d0c8; font-size:11px; }
       <button id="f-export" title="Download as a .stack.json file">Export</button>
       <button id="f-import" title="Open a .stack.json file">Open</button>
       <button id="f-library" title="Saved designs" aria-expanded="false">Library</button>
-      <input id="f-file" type="file" accept=".json,application/json" hidden />
+      <input id="f-file" type="file" accept=".json,.stack,application/json" hidden />
     </div>
     <div id="library" class="library" hidden></div>
     <div class="unit-toggle" role="group" aria-label="Unit system">
@@ -18087,6 +18087,26 @@ var COURSE_GAP = 0.38;
       .then(function (v) { if (btn) { btn.disabled = false; btn.textContent = label; } return v; });
   }
   window.exportWordReport = exportWordReport;
+
+  /* Host hook for the desktop program (desktop/). Lets the desktop shell
+     read the current design and open one from disk through the same
+     Engine.toFile / Engine.fromFile / loadOutcome path the Export and Open
+     buttons use, so a desktop save is byte-for-byte the web export format.
+     Unused in the browser. */
+  window.StackStudioHost = {
+    designName: function () { return STATE.designName || 'Untitled design'; },
+    signature: function () { return (STATE.designName || '') + '\n' + JSON.stringify(STATE.input); },
+    fileText: function () {
+      return JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2);
+    },
+    openText: function (text, label) {
+      loadOutcome(Engine.fromFile(String(text)), label || 'file');
+      return STATE.designName;
+    },
+    newDesign: function () {
+      loadOutcome({ input: JSON.parse(JSON.stringify(Engine.defaultInput)), name: 'Untitled design', notes: [] }, 'new');
+    }
+  };
 
   boot();
 })();

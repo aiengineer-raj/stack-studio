@@ -5940,6 +5940,26 @@
   }
   window.exportWordReport = exportWordReport;
 
+  /* Host hook for the desktop program (desktop/). Lets the desktop shell
+     read the current design and open one from disk through the same
+     Engine.toFile / Engine.fromFile / loadOutcome path the Export and Open
+     buttons use, so a desktop save is byte-for-byte the web export format.
+     Unused in the browser. */
+  window.StackStudioHost = {
+    designName: function () { return STATE.designName || 'Untitled design'; },
+    signature: function () { return (STATE.designName || '') + '\n' + JSON.stringify(STATE.input); },
+    fileText: function () {
+      return JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2);
+    },
+    openText: function (text, label) {
+      loadOutcome(Engine.fromFile(String(text)), label || 'file');
+      return STATE.designName;
+    },
+    newDesign: function () {
+      loadOutcome({ input: JSON.parse(JSON.stringify(Engine.defaultInput)), name: 'Untitled design', notes: [] }, 'new');
+    }
+  };
+
   boot();
 })();
 
