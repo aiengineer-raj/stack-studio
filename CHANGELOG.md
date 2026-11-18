@@ -2,6 +2,18 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.14.0
+
+Guided steps. The tabs on the left are numbered steps, in the order an engineer works (like the page control in STAAD). Each has a status dot: hollow not done yet, green done with no problems, amber warnings, red errors. A Back / Next bar at the top of each input step says what the step is for. Next marks the step done; arriving at Results runs the analysis if it is out of date. Opened designs count as complete. "Guided steps: on/off" in the status bar switches it off.
+
+Step-by-step checks. Validation shows the checks of the steps that are done; the others wait, with a count and the steps they belong to ("Show all now" shows them). Every error and warning links to the step that fixes it and names the automatic sizing tool there (shell thickness, base chair and anchor bolts, flange joints, tower members, guys).
+
+Tower follows the stack height. Changing the height of a structure supported stack refits the tower: it is extended with panels at its usual panel height and ties at its usual tie spacing up to a top platform 1.5 m below the stack top (before, it was only ever shortened), and the note says what was added. Member sizes are not changed. Tapered towers are not extended (a note says so). A guyed stack refits its guy levels if any ends up above the new top.
+
+Speed: the raft sizing skips the bending grid for trial sizes that already fail on punching shear or anchor-bolt bond (neither uses the grid); such trials cannot be chosen and the raft that is returned is evaluated in full. A new 50 m tower design: one analysis 112 s -> 11 s on the test machine; 100 m: 104 s -> 24 s.
+
+No calculation change: complete results identical to 4.13.0 on all saved jobs and a new 50 m design; regression, STAAD comparisons and the 44 verification checks unchanged.
+
 ## 4.13.0
 
 Run analysis, as in STAAD. On structure supported and guyed designs an edit no longer runs the full tower analysis straight away: the change is kept, and the results, tables and 3D are greyed and marked out of date (yellow bar and "RESULTS OUT OF DATE" in the status bar) until the analysis is run with the Run analysis button, F5, or Analyze > Run analysis in the desktop program. While out of date the Word report, print, STAAD file and GA drawing are blocked, so no output can disagree with the inputs. Switching a design to structure supported is now instant (was 7 to 19 s on the test machine); the analysis then takes a few seconds when run. "Calculate after every change" on the yellow bar restores the old behaviour. Self-supported designs still update live. No calculation change.

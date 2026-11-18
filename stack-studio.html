@@ -4580,6 +4580,27 @@ var Engine = (() => {
       moves.push(`Tower scaled to a top platform at ${r2(top)} m (1.5 m below the stack top).`);
       top = r2(top);
     }
+    // Stack taller than the tower: add panels at the tower's usual panel height up to a top platform 1.5 m below the
+    // stack top, and tie levels at the tower's usual tie spacing (the top platform is always tied). Not for tapered towers,
+    // whose taper is set by the user.
+    if (top < H - 1.5 - 0.5 && !towerIsTapered(T)) {
+      const target = H - 1.5, r20 = (v) => Math.round(v * 20) / 20;
+      const lv = [...new Set(T.levels)].sort((a, b) => a - b);
+      const gaps = lv.slice(1).map((v, i) => v - lv[i]).sort((a, b) => a - b);
+      const pan = Math.max(1.5, Math.min(3.5, gaps[Math.floor(gaps.length / 2)] || 3));
+      const n = Math.max(1, Math.ceil((target - top) / pan - 1e-9)), step = (target - top) / n;
+      const added = [];
+      for (let k = 1; k <= n; k++) added.push(k === n ? r20(target) : r20(top + k * step));
+      T.levels = [...lv, ...added];
+      const tl = [...new Set(T.tieLevels)].sort((a, b) => a - b);
+      const tg = tl.slice(1).map((v, i) => v - tl[i]).sort((a, b) => a - b);
+      const tsp = tg.length ? tg[Math.floor(tg.length / 2)] : 5;
+      const newTies = []; let last = tl.length ? tl[tl.length - 1] : top;
+      added.forEach((l, k) => { if (l - last >= tsp - 1e-6 || k === added.length - 1) { newTies.push(l); last = l; } });
+      T.tieLevels = [...tl, ...newTies];
+      moves.push(`Tower extended to a top platform at ${r20(target)} m (1.5 m below the stack top): ${added.length} level${added.length > 1 ? "s" : ""} added about ${round2(step, 2)} m apart, tie level${newTies.length > 1 ? "s" : ""} added at ${newTies.join(", ")} m. Member sizes are not changed: check them under Tower.`);
+      top = r20(target);
+    } else if (top < H - 1.5 - 0.5) moves.push(`Tapered tower: its top platform (${top} m) is below the stack top less 1.5 m; extend the levels under Tower.`);
     T.levels = [...new Set(T.levels)].sort((a, b) => a - b);
     if (!towerIsTri(T) && !towerIsTapered(T) && towerLadderPosition(T) === "inside" && T.baseWidth / 2 - T.tieHalfSize < 1.0) {
       T.ladderPosition = "outsideAlternate";
@@ -6161,6 +6182,17 @@ var Engine = (() => {
       const d = Dmm - cover - 1.5 * dBar;                                          // mm, mean of the two layers
       const wself = Wself / A;
       let MposMax = 0, MnegMax = 0, Vmax = 0, gov = null, qu = 0;
+      const ov = Math.max(0, (L - W) / 2 - cl / 2);
+      const legPu = Math.max(...tw.lsReactions.flatMap((row) => row.legs.map((x) => x[1]))), Pu = kN(legPu);
+      const b0 = Math.min(4 * (cl * 1e3 + d), 2 * (ov * 1e3 + cl * 1e3 + d / 2) + 2 * (cl * 1e3 + d));   // punching perimeter, edge-limited
+      const tauP = Pu * 1e3 / (b0 * d), tauPall = 0.25 * Math.sqrt(fck);   // soil reaction inside the perimeter conservatively ignored; ks = 1 (square pedestal)   // IS 456 cl 31.6.3.1
+      // uplift: anchor bolt bond length in the pedestal + raft (IS 456 cl 26.2.1, plain bar tau_bd, bolts treated as plain)
+      const tauBd = { 20: 1.2, 25: 1.4, 30: 1.5, 35: 1.7, 40: 1.9 }[Math.min(40, Math.max(20, Math.round(fck / 5) * 5))] ?? 1.4;
+      const Tb = tw.bolts?.worst?.Tb ? kN(tw.bolts.worst.Tb) * (tw.method === "LS" ? 1 : 1.5) : 0;   // factored pull per bolt
+      const Ld = Tb > 0 ? Tb * 1e3 / (Math.PI * T.legBolts.dia * tauBd) : 0, Lavail = hp * 1e3 + Dmm - cover;
+      // A trial that already fails on punching or bolt bond (neither uses the bending grid) can never be chosen,
+      // so a trial that is only being tried (soilOnly) skips the grid. The raft that is returned is evaluated in full.
+      if (soilOnly && (tauP / tauPall > 1 + 1e-9 || (Lavail > 0 ? Ld / Lavail : 9) > 1 + 1e-9)) return { L, Dmm, Wself, soil, ratio: Math.max(soil.ratio, tauP / tauPall, Lavail > 0 ? Ld / Lavail : 9), ok: false, soilOnly: true };
       const legFace = [W / 2 + cl / 2 + d / 1e3, W / 2 - cl / 2 - d / 1e3];
       for (const row of tw.lsReactions) {
         const r = resultant(row, Dm), V = r.V + Wself, exs = r.Mz / V, ezs = r.Mx / V, ex = Math.abs(exs), ez = Math.abs(ezs);
@@ -6182,20 +6214,12 @@ var Engine = (() => {
         let qmax = 0; for (let u = 0; u < NG; u++) for (let v = 0; v < NG; v++) qmax = Math.max(qmax, q(-half + (u + 0.5) * L / NG, -half + (v + 0.5) * L / NG) - wself); qu = Math.max(qu, qmax);
       }
       const Mov = 1.5 * MposMax / L, Mspan = 1.5 * MnegMax / L;                    // kN m per metre: bottom (soil up) / top steel
-      const ov = Math.max(0, (L - W) / 2 - cl / 2);
       const astB = Math.max(ast(Mov * 1e6, 1000, d), 0.0012 * 1000 * Dmm), astT = Math.max(ast(Mspan * 1e6, 1000, d), 0.0012 * 1000 * Dmm);
       const sp = (a0) => Number.isFinite(a0) ? Math.min(Math.floor(Math.PI / 4 * dBar * dBar * 1000 / a0 / 10) * 10, 300, 3 * d) : 0;
       const spB = sp(astB), spT = sp(astT);
       const pt = 100 * (spB > 0 ? Math.PI / 4 * dBar * dBar * 1000 / Math.min(spB, spT || spB) : 0) / (1000 * d);
       const kS = Dmm >= 300 ? 1 : 1.1;
       const Vone = 1.5 * Vmax / L, tauV = Vone * 1e3 / (1000 * d), tc = kS * tauC(pt);   // kN per metre at d from the leg pedestal faces
-      const legPu = Math.max(...tw.lsReactions.flatMap((row) => row.legs.map((x) => x[1]))), Pu = kN(legPu);
-      const b0 = Math.min(4 * (cl * 1e3 + d), 2 * (ov * 1e3 + cl * 1e3 + d / 2) + 2 * (cl * 1e3 + d));   // punching perimeter, edge-limited
-      const tauP = Pu * 1e3 / (b0 * d), tauPall = 0.25 * Math.sqrt(fck);   // soil reaction inside the perimeter conservatively ignored; ks = 1 (square pedestal)   // IS 456 cl 31.6.3.1
-      // uplift: anchor bolt bond length in the pedestal + raft (IS 456 cl 26.2.1, plain bar tau_bd, bolts treated as plain)
-      const tauBd = { 20: 1.2, 25: 1.4, 30: 1.5, 35: 1.7, 40: 1.9 }[Math.min(40, Math.max(20, Math.round(fck / 5) * 5))] ?? 1.4;
-      const Tb = tw.bolts?.worst?.Tb ? kN(tw.bolts.worst.Tb) * (tw.method === "LS" ? 1 : 1.5) : 0;   // factored pull per bolt
-      const Ld = Tb > 0 ? Tb * 1e3 / (Math.PI * T.legBolts.dia * tauBd) : 0, Lavail = hp * 1e3 + Dmm - cover;
       const flexOver = !Number.isFinite(astB) || !Number.isFinite(astT) || (spB > 0 && spB < 100) || (spT > 0 && spT < 100);   // bars closer than 100 mm: deepen the raft
       const ratio = Math.max(soil.ratio, flexOver ? 9 : 0, tauV / tc, tauP / tauPall, Lavail > 0 ? Ld / Lavail : 9);
       return { L, Dmm, Wself, soil, qu, quCombo: gov, d, ov, Mov, Mspan, astB, astT, spB, spT, tauV, tauC: tc, Pu, b0, tauP, tauPall, Tb, Ld, Lavail, ratio, ok: ratio <= 1 + 1e-9, flexOver, legPed: cl, stackPed: cs, hp };
@@ -7808,9 +7832,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.13.0";
+  var ENGINE_VERSION = "4.14.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.14.0", change: "Guided steps: the tabs are numbered steps with a status dot (hollow not done, green done, amber warnings, red errors) and a Back / Next bar with a short note; checks appear for the steps that are done, each failure links to the step that fixes it and names the automatic sizing tool there. Changing the height of a structure supported stack refits the tower (extends it as well as shortening it; member sizes are left for the user) and a guyed stack refits guy levels that end up above the top. Speed: the raft sizing skips the bending grid for trial sizes that already fail on punching or bolt bond; a 50 m tower design calculates about 10 times faster. No calculation change (every result identical to 4.13.0 on all saved jobs and a new 50 m design)." },
     { version: "4.13.0", change: "Run analysis, as in STAAD: on structure supported and guyed designs an edit no longer recalculates the whole tower straight away. The change is kept, the results, tables and 3D are greyed and marked out of date (yellow bar, status bar), and Word, print, STAAD and GA outputs are blocked until the analysis is run (Run analysis button, F5, or Analyze > Run analysis in the desktop program). Switching to structure supported is now instant. \"Calculate after every change\" brings back the old behaviour. Self-supported designs still update live. No calculation change." },
     { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
     { version: "4.12.0", change: "Desktop program: start screen (new design by type, open, recent designs) and a New design window where the user names the design, enters job details and chooses the folder to save it in. Web page: the desktop connector can start a new design with project details or as a copy of a saved one. No calculation change." },
@@ -12361,6 +12386,132 @@ var COURSE_GAP = 0.38;
     setTimeout(function () { button.textContent = was; button.classList.remove('saved'); }, 1600);
   }
 
+  /* ── Guided steps ───────────────────────────────────────────────────────
+     The tabs are taken in order, like the page control in STAAD. A step counts as done when the user moves on
+     with Next (an opened design has every step done). Its dot then shows the checks that belong to it:
+     green no problems, amber warnings, red errors. Steps not reached yet show no result. */
+  function guidedOn() { return lsGet('ss-guided') !== '0'; }
+  STATE.stepsDone = STATE.stepsDone || {};
+  var STEP_AREAS = {
+    project: ['Design method'],
+    geometry: ['Geometry'],
+    tower: ['Supporting structure'],
+    guys: ['Guys'],
+    platforms: ['Platforms'],
+    zones: ['Shell zones', 'Shell', 'Shell fabrication zones', 'Stability'],
+    loads: ['Unit weights & allowances'],
+    wind: ['Wind', 'Fatigue'],
+    seismic: ['Seismic'],
+    materials: ['Materials'],
+    base: ['Base design', '10 · Base design'],
+    footing: ['Footing', '10b · Concrete footing', 'Foundation'],
+    flanges: ['Flanges', 'Shell flange joints'],
+    combos: ['Assumptions']
+  };
+  var STEP_NOTES = {
+    project: 'Job details for the report cover, the design method (working stress, IS 800:1984, or limit state, IS 800:2007) and how the stack is supported.',
+    geometry: 'Height, diameter and base level of the stack, and the ladder and staircase levels. These set the size of everything that follows.',
+    tower: 'The lattice tower that carries the stack: levels, tie levels, member sections and bracing. Members, joints and base plates are checked to IS 800.',
+    guys: 'The wire-rope guys: levels, anchor radius, rope size and pretension.',
+    platforms: 'Platform levels, type and loads.',
+    zones: 'Shell plate zones and thicknesses. The thickness floor follows IS 6533 (Part 2) cl 7.3.1; the shell is checked for stress and stability.',
+    loads: 'Unit weights and allowances: platforms, ladders, lining, insulation and the miscellaneous allowance, and the damping used for dynamics.',
+    wind: 'Wind on the stack (IS 875 Part 3), across-wind (vortex) checks and fatigue.',
+    seismic: 'Earthquake loads (IS 1893).',
+    materials: 'Steel grades and properties for the shell, flanges and base.',
+    base: 'Base plate, chair, gussets and anchor bolts.',
+    footing: 'The concrete footing: size, depth, soil bearing, overturning and sliding.',
+    flanges: 'Shell flange joints: flange rings and bolts.',
+    combos: 'Load combinations and the analysis assumptions.',
+    results: 'All checks together. The report and drawings use these results.',
+    report: 'The design calculation report: print it, or export it to Word.'
+  };
+  var STEP_TOOLS = { zones: 'shell thickness', base: 'base chair and anchor bolts', flanges: 'flange joints', tower: 'tower members', guys: 'guys' };
+  function stepOfWhere(where) {
+    for (var sid in STEP_AREAS) if (STEP_AREAS[sid].indexOf(where) >= 0) {
+      if (sid === 'tower' && !(STATE.input.support && STATE.input.support.type === 'structural')) return null;
+      if (sid === 'guys' && !(STATE.input.support && STATE.input.support.type === 'guyed')) return null;
+      return sid;
+    }
+    return null;
+  }
+  var STEP_STATUS_TEXT = { done: 'Done, no problems', warn: 'Done, with warnings', error: 'Done, needs attention: checks fail', todo: 'Not done yet' };
+  var findingsCache = { r: null, list: [] };
+  function findings() {
+    if (findingsCache.r !== result) { var l = []; try { l = Engine.validate(result) || []; } catch (e) {} findingsCache = { r: result, list: l }; }
+    return findingsCache.list;
+  }
+  function stepTabs() {
+    return TABS.filter(function (tb) {
+      if (tb.id === 'view3d') return false;
+      if (tb.structuralOnly && !(STATE.input.support && STATE.input.support.type === 'structural')) return false;
+      if (tb.guyedOnly && !(STATE.input.support && STATE.input.support.type === 'guyed')) return false;
+      return true;
+    });
+  }
+  function stepInfo(id) {
+    var list = stepTabs(), k = -1;
+    for (var j = 0; j < list.length; j++) if (list[j].id === id) k = j;
+    if (k < 0) return null;
+    var status = null, areas = STEP_AREAS[id];
+    if (areas && STATE.stepsDone[id]) {
+      var mine = findings().filter(function (x) { return areas.indexOf(x.where) >= 0; });
+      status = mine.some(function (x) { return x.severity === 'error'; }) ? 'error' : mine.some(function (x) { return x.severity === 'warning'; }) ? 'warn' : 'done';
+    } else if (areas) status = 'todo';
+    return { n: k + 1, of: list.length, k: k, list: list, status: status };
+  }
+  function renderGuide() {
+    var old = document.getElementById('guide-bar'); if (old) old.remove();
+    var st = document.getElementById('wbstatus');
+    if (st && !st.querySelector('.s-guided')) {
+      var sp = document.createElement('span'); sp.className = 's-guided'; sp.style.cursor = 'pointer';
+      sp.textContent = guidedOn() ? 'Guided steps: on' : 'Guided steps: off';
+      sp.title = 'Show or hide the step numbers and the Back / Next bar';
+      sp.onclick = function () { lsSet('ss-guided', guidedOn() ? '0' : '1'); render(); showStale(); };
+      st.insertBefore(sp, st.children[1] || null);
+    }
+    if (!guidedOn()) return;
+    var t = currentTab(), info = stepInfo(t.id);
+    var host = document.getElementById('inputs');
+    if (!info || !host || host.hidden || (STATE.search && STATE.search.trim())) return;
+    var bar = el('div', 'guide-bar'); bar.id = 'guide-bar';
+    var prev = info.list[info.k - 1], next = info.list[info.k + 1];
+    bar.innerHTML = '<div class="gb-h">Step ' + info.n + ' of ' + info.of + ' \u00B7 ' + t.label + '</div>' +
+      '<div class="gb-n">' + (STEP_NOTES[t.id] || '') + '</div>';
+    var row = el('div', 'gb-row');
+    if (prev) { var bp = el('button', 'pill', '\u25C2 Back'); bp.onclick = function () { selectTab(prev.id); }; row.appendChild(bp); }
+    if (next) {
+      var bn = el('button', 'pill gb-next', 'Next: ' + next.label + ' \u25B8');
+      bn.onclick = function () {
+        STATE.stepsDone[t.id] = true;
+        selectTab(next.id);
+        if (next.id === 'results' && (STATE.stale || STATE.calcError) && window.__ssRun) window.__ssRun();
+      };
+      row.appendChild(bn);
+    }
+    bar.appendChild(row);
+    host.insertBefore(bar, host.firstChild);
+  }
+  (function () {
+    var css = document.createElement('style');
+    css.textContent = '.app.classic .wbtab { position: relative; }' +
+      '.wbtab .stp { position: absolute; left: 4px; top: 3px; font: 600 9px/1 var(--mono, monospace); color: #6b6b6b; }' +
+      '.wbtab .sd { position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; }' +
+      '.wbtab .sd-todo { border: 1.5px solid #9a9a9a; box-sizing: border-box; }' +
+      '.wbtab .sd-done { background: #2f9e6e; }' +
+      '.wbtab .sd-warn { background: #d99a1c; }' +
+      '.wbtab .sd-error { background: #c53a3a; }' +
+      '.guide-bar { margin: 8px 8px 4px; padding: 10px 12px; border: 1px solid #b9c9dc; background: #eef4fb; border-radius: 4px; font-family: var(--display, Arial, sans-serif); }' +
+      '.finding .goto { margin-top: 5px; font-size: 12px; } .finding .goto a { color: #1769aa; font-weight: 600; text-decoration: none; } .finding .goto a:hover { text-decoration: underline; }' +
+      '.guide-bar .gb-h { font-weight: 700; font-size: 13px; color: #0a246a; margin-bottom: 3px; }' +
+      '.guide-bar .gb-n { font-size: 12px; color: #33475b; line-height: 1.4; }' +
+      '.guide-bar .gb-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }' +
+      '.guide-bar .pill { cursor: pointer; background: #fff; color: #142233; }' +
+      '.guide-bar .gb-next { background: #1769aa !important; color: #fff !important; border-color: #1769aa !important; }' +
+      '@media print { .guide-bar { display: none !important; } }';
+    document.head.appendChild(css);
+  })();
+
   /* ── Run analysis (tower and guyed designs) ───────────────────────────
      result always belongs to STATE.resultSig (the inputs it was calculated from). When the inputs differ, the
      screen says the results are out of date and the reports are blocked until the analysis is run again. */
@@ -12484,6 +12635,9 @@ var COURSE_GAP = 0.38;
     STATE.history = [];
     result = solve(STATE.input);
     adopt(); showCalcError(); showStale();
+    // an opened or copied design is complete, so every step counts as done; a new design starts at step 1
+    STATE.stepsDone = {};
+    if (source !== 'new') TABS.forEach(function (tb) { STATE.stepsDone[tb.id] = true; });
     render();
     rebuildModel();
     if (outcome.notes.length) {
@@ -13268,7 +13422,17 @@ var COURSE_GAP = 0.38;
     }
 
     if ((b = addGroup('geometry', '2 · Geometry'))) {
-      N(b, 'Total height H', 'geometry.totalHeight', 'm', 0.5, { also: clearZones });
+      N(b, 'Total height H', 'geometry.totalHeight', 'm', 0.5, { also: function (d) {
+        clearZones(d);
+        // the tower or the guys follow the new height (the notes say what moved)
+        if (d.support && d.support.type === 'structural') { Engine.fitTowerToStack(d); STATE.fitMoves = d.fitMoves; delete d.fitMoves; }
+        if (d.support && d.support.type === 'guyed' && d.support.guyed && (d.support.guyed.levels || []).some(function (lv) { return lv.el > d.geometry.totalHeight - 1e-9; })) {
+          var g0 = Engine.guyedConfig(Object.assign({}, d, { support: Object.assign({}, d.support, { guyed: Object.assign({}, d.support.guyed, { levels: [] }) }) }));
+          d.support.guyed.levels = g0.levels.map(function (x) { return { el: x.el, radius: x.radius, dia: x.dia }; });
+          STATE.fitMoves = ['Guy levels refitted to the new height: ' + d.support.guyed.levels.map(function (x) { return x.el; }).join(', ') + ' m.'];
+        }
+      } });
+      if (STATE.fitMoves && STATE.fitMoves.length && i.support && i.support.type !== 'self') b.appendChild(el('p', 'hint', 'Fitted to the stack: ' + STATE.fitMoves.join(' ')));
       N(b, 'Base above ground', 'geometry.baseElevation', 'm', 0.1);
       N(b, 'Shell top ID', 'geometry.topId', 'mm', 25, { also: clearZones });
       var structU = i.support && i.support.type === 'structural' && (!i.support.tower || i.support.tower.uniformDiameter !== false);
@@ -14170,24 +14334,38 @@ var COURSE_GAP = 0.38;
       '<span style="flex:1"></span>' + pill(s.status.overall) + '</div>';
     if (r.tower) h += prelimBanner();
 
-    var fc = Engine.countBySeverity(r.findings);
+    // Guided steps: checks of steps not done yet wait until the user reaches them (or asks to see all)
+    var shownF = r.findings, waiting = [];
+    if (guidedOn() && !STATE.showAllFindings) {
+      shownF = r.findings.filter(function (x) { var sid = stepOfWhere(x.where); if (!sid || STATE.stepsDone[sid]) return true; waiting.push(sid); return false; });
+    }
+    var fc = Engine.countBySeverity(shownF);
     var chips = '<div class="sev-bar">';
     if (fc.error) chips += '<span class="sev-chip error"><i></i>' + fc.error + ' error' + (fc.error > 1 ? 's' : '') + '</span>';
     if (fc.warning) chips += '<span class="sev-chip warning"><i></i>' + fc.warning + ' warning' + (fc.warning > 1 ? 's' : '') + '</span>';
     if (fc.advice) chips += '<span class="sev-chip advice"><i></i>' + fc.advice + ' advice</span>';
-    if (!r.findings.length) chips += '<span class="sev-chip none"><i></i>no findings</span>';
+    if (!shownF.length) chips += '<span class="sev-chip none"><i></i>no findings</span>';
     chips += '</div>';
 
     h += '<details class="group"' + (fc.error ? ' open' : opened('findings')) + '><summary>Validation</summary><div class="body">' +
       chips + '<div class="findings">';
-    r.findings.forEach(function (x) {
+    if (waiting.length) {
+      var wl = []; waiting.forEach(function (sid) { if (wl.indexOf(sid) < 0) wl.push(sid); });
+      h += '<p class="hint" style="padding:8px 16px;margin:0">' + waiting.length + ' more check result' + (waiting.length > 1 ? 's' : '') +
+        ' belong to steps not done yet (' + wl.map(function (sid) { var si = stepInfo(sid); return si ? si.n + ' ' + TABS.filter(function (tb) { return tb.id === sid; })[0].label : sid; }).join(', ') +
+        '). They appear when you finish those steps. <a href="#" data-showall="1">Show all now</a></p>';
+    } else if (STATE.showAllFindings && guidedOn()) h += '<p class="hint" style="padding:8px 16px;margin:0"><a href="#" data-showall="0">Show only the steps done</a></p>';
+    shownF.forEach(function (x) {
+      var sid = (x.severity === 'error' || x.severity === 'warning') ? stepOfWhere(x.where) : null, si = sid ? stepInfo(sid) : null;
+      var tool = sid && STEP_TOOLS[sid] ? ' (automatic sizing there: ' + STEP_TOOLS[sid] + ')' : '';
       h += '<div class="finding ' + x.severity + '"><div class="sev"></div><div>' +
         '<div class="ttl">' + x.title + '</div>' +
         '<div class="det">' + x.detail + '</div>' +
         '<div class="meta">' + (x.clause ? '<b>' + x.clause + '</b> · ' : '') + x.where + '</div>' +
+        (si && sid !== currentTab().id ? '<div class="goto"><a href="#" data-goto="' + sid + '">Go to step ' + si.n + ' \u00B7 ' + TABS.filter(function (tb) { return tb.id === sid; })[0].label + tool + ' \u25B8</a></div>' : '') +
         '</div></div>';
     });
-    if (!r.findings.length) {
+    if (!shownF.length) {
       h += '<p class="hint" style="padding:12px 16px">Nothing to flag. Inputs are internally consistent and every code minimum is met.</p>';
     }
     h += '</div></div></details>';
@@ -14317,6 +14495,8 @@ var COURSE_GAP = 0.38;
     h += '</tbody></table></div></div></details>';
 
     host.innerHTML = h;
+    host.querySelectorAll('a[data-goto]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); selectTab(a.getAttribute('data-goto')); }; });
+    host.querySelectorAll('a[data-showall]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); STATE.showAllFindings = a.getAttribute('data-showall') === '1'; render(); showStale(); }; });
     BASE3D.lastR = r;
     if (BASE3D.open) { clearTimeout(BASE3D.timer); BASE3D.timer = setTimeout(function () { if (BASE3D.open) openBase3D(r, BASE3D.open.state()); }, 200); }
 
@@ -15198,6 +15378,7 @@ var COURSE_GAP = 0.38;
     renderReport();
     renderWorkbench();
     try { renderMemberCard(); } catch (eCard) {}
+    try { renderGuide(); } catch (eGuide) { console.warn(eGuide); }
   }
 
   /* ── Workbench shell: menu bar, icon rail, page title, status bar ─────
@@ -15240,7 +15421,9 @@ var COURSE_GAP = 0.38;
     TABS.forEach(function (tb) {
       if (tb.structuralOnly && !(STATE.input.support && STATE.input.support.type === 'structural')) return;
       if (tb.guyedOnly && !(STATE.input.support && STATE.input.support.type === 'guyed')) return;
-      var b = el('button', 'wbtab' + (tb.id === t.id ? ' on' : ''), '<i>' + tb.icon + '</i><span>' + tb.label + '</span>');
+      var gs = guidedOn() && tb.id !== 'view3d' ? stepInfo(tb.id) : null;
+      var b = el('button', 'wbtab' + (tb.id === t.id ? ' on' : ''), '<i>' + tb.icon + '</i><span>' + tb.label + '</span>' +
+        (gs ? '<b class="stp">' + gs.n + '</b>' + (gs.status ? '<em class="sd sd-' + gs.status + '" title="' + STEP_STATUS_TEXT[gs.status] + '"></em>' : '') : ''));
       b.type = 'button'; b.title = tb.label;
       b.onclick = function () { selectTab(tb.id); };
       railEl.appendChild(b);

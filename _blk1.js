@@ -2324,6 +2324,27 @@ var Engine = (() => {
       moves.push(`Tower scaled to a top platform at ${r2(top)} m (1.5 m below the stack top).`);
       top = r2(top);
     }
+    // Stack taller than the tower: add panels at the tower's usual panel height up to a top platform 1.5 m below the
+    // stack top, and tie levels at the tower's usual tie spacing (the top platform is always tied). Not for tapered towers,
+    // whose taper is set by the user.
+    if (top < H - 1.5 - 0.5 && !towerIsTapered(T)) {
+      const target = H - 1.5, r20 = (v) => Math.round(v * 20) / 20;
+      const lv = [...new Set(T.levels)].sort((a, b) => a - b);
+      const gaps = lv.slice(1).map((v, i) => v - lv[i]).sort((a, b) => a - b);
+      const pan = Math.max(1.5, Math.min(3.5, gaps[Math.floor(gaps.length / 2)] || 3));
+      const n = Math.max(1, Math.ceil((target - top) / pan - 1e-9)), step = (target - top) / n;
+      const added = [];
+      for (let k = 1; k <= n; k++) added.push(k === n ? r20(target) : r20(top + k * step));
+      T.levels = [...lv, ...added];
+      const tl = [...new Set(T.tieLevels)].sort((a, b) => a - b);
+      const tg = tl.slice(1).map((v, i) => v - tl[i]).sort((a, b) => a - b);
+      const tsp = tg.length ? tg[Math.floor(tg.length / 2)] : 5;
+      const newTies = []; let last = tl.length ? tl[tl.length - 1] : top;
+      added.forEach((l, k) => { if (l - last >= tsp - 1e-6 || k === added.length - 1) { newTies.push(l); last = l; } });
+      T.tieLevels = [...tl, ...newTies];
+      moves.push(`Tower extended to a top platform at ${r20(target)} m (1.5 m below the stack top): ${added.length} level${added.length > 1 ? "s" : ""} added about ${round2(step, 2)} m apart, tie level${newTies.length > 1 ? "s" : ""} added at ${newTies.join(", ")} m. Member sizes are not changed: check them under Tower.`);
+      top = r20(target);
+    } else if (top < H - 1.5 - 0.5) moves.push(`Tapered tower: its top platform (${top} m) is below the stack top less 1.5 m; extend the levels under Tower.`);
     T.levels = [...new Set(T.levels)].sort((a, b) => a - b);
     if (!towerIsTri(T) && !towerIsTapered(T) && towerLadderPosition(T) === "inside" && T.baseWidth / 2 - T.tieHalfSize < 1.0) {
       T.ladderPosition = "outsideAlternate";
@@ -3905,6 +3926,17 @@ var Engine = (() => {
       const d = Dmm - cover - 1.5 * dBar;                                          // mm, mean of the two layers
       const wself = Wself / A;
       let MposMax = 0, MnegMax = 0, Vmax = 0, gov = null, qu = 0;
+      const ov = Math.max(0, (L - W) / 2 - cl / 2);
+      const legPu = Math.max(...tw.lsReactions.flatMap((row) => row.legs.map((x) => x[1]))), Pu = kN(legPu);
+      const b0 = Math.min(4 * (cl * 1e3 + d), 2 * (ov * 1e3 + cl * 1e3 + d / 2) + 2 * (cl * 1e3 + d));   // punching perimeter, edge-limited
+      const tauP = Pu * 1e3 / (b0 * d), tauPall = 0.25 * Math.sqrt(fck);   // soil reaction inside the perimeter conservatively ignored; ks = 1 (square pedestal)   // IS 456 cl 31.6.3.1
+      // uplift: anchor bolt bond length in the pedestal + raft (IS 456 cl 26.2.1, plain bar tau_bd, bolts treated as plain)
+      const tauBd = { 20: 1.2, 25: 1.4, 30: 1.5, 35: 1.7, 40: 1.9 }[Math.min(40, Math.max(20, Math.round(fck / 5) * 5))] ?? 1.4;
+      const Tb = tw.bolts?.worst?.Tb ? kN(tw.bolts.worst.Tb) * (tw.method === "LS" ? 1 : 1.5) : 0;   // factored pull per bolt
+      const Ld = Tb > 0 ? Tb * 1e3 / (Math.PI * T.legBolts.dia * tauBd) : 0, Lavail = hp * 1e3 + Dmm - cover;
+      // A trial that already fails on punching or bolt bond (neither uses the bending grid) can never be chosen,
+      // so a trial that is only being tried (soilOnly) skips the grid. The raft that is returned is evaluated in full.
+      if (soilOnly && (tauP / tauPall > 1 + 1e-9 || (Lavail > 0 ? Ld / Lavail : 9) > 1 + 1e-9)) return { L, Dmm, Wself, soil, ratio: Math.max(soil.ratio, tauP / tauPall, Lavail > 0 ? Ld / Lavail : 9), ok: false, soilOnly: true };
       const legFace = [W / 2 + cl / 2 + d / 1e3, W / 2 - cl / 2 - d / 1e3];
       for (const row of tw.lsReactions) {
         const r = resultant(row, Dm), V = r.V + Wself, exs = r.Mz / V, ezs = r.Mx / V, ex = Math.abs(exs), ez = Math.abs(ezs);
@@ -3926,20 +3958,12 @@ var Engine = (() => {
         let qmax = 0; for (let u = 0; u < NG; u++) for (let v = 0; v < NG; v++) qmax = Math.max(qmax, q(-half + (u + 0.5) * L / NG, -half + (v + 0.5) * L / NG) - wself); qu = Math.max(qu, qmax);
       }
       const Mov = 1.5 * MposMax / L, Mspan = 1.5 * MnegMax / L;                    // kN m per metre: bottom (soil up) / top steel
-      const ov = Math.max(0, (L - W) / 2 - cl / 2);
       const astB = Math.max(ast(Mov * 1e6, 1000, d), 0.0012 * 1000 * Dmm), astT = Math.max(ast(Mspan * 1e6, 1000, d), 0.0012 * 1000 * Dmm);
       const sp = (a0) => Number.isFinite(a0) ? Math.min(Math.floor(Math.PI / 4 * dBar * dBar * 1000 / a0 / 10) * 10, 300, 3 * d) : 0;
       const spB = sp(astB), spT = sp(astT);
       const pt = 100 * (spB > 0 ? Math.PI / 4 * dBar * dBar * 1000 / Math.min(spB, spT || spB) : 0) / (1000 * d);
       const kS = Dmm >= 300 ? 1 : 1.1;
       const Vone = 1.5 * Vmax / L, tauV = Vone * 1e3 / (1000 * d), tc = kS * tauC(pt);   // kN per metre at d from the leg pedestal faces
-      const legPu = Math.max(...tw.lsReactions.flatMap((row) => row.legs.map((x) => x[1]))), Pu = kN(legPu);
-      const b0 = Math.min(4 * (cl * 1e3 + d), 2 * (ov * 1e3 + cl * 1e3 + d / 2) + 2 * (cl * 1e3 + d));   // punching perimeter, edge-limited
-      const tauP = Pu * 1e3 / (b0 * d), tauPall = 0.25 * Math.sqrt(fck);   // soil reaction inside the perimeter conservatively ignored; ks = 1 (square pedestal)   // IS 456 cl 31.6.3.1
-      // uplift: anchor bolt bond length in the pedestal + raft (IS 456 cl 26.2.1, plain bar tau_bd, bolts treated as plain)
-      const tauBd = { 20: 1.2, 25: 1.4, 30: 1.5, 35: 1.7, 40: 1.9 }[Math.min(40, Math.max(20, Math.round(fck / 5) * 5))] ?? 1.4;
-      const Tb = tw.bolts?.worst?.Tb ? kN(tw.bolts.worst.Tb) * (tw.method === "LS" ? 1 : 1.5) : 0;   // factored pull per bolt
-      const Ld = Tb > 0 ? Tb * 1e3 / (Math.PI * T.legBolts.dia * tauBd) : 0, Lavail = hp * 1e3 + Dmm - cover;
       const flexOver = !Number.isFinite(astB) || !Number.isFinite(astT) || (spB > 0 && spB < 100) || (spT > 0 && spT < 100);   // bars closer than 100 mm: deepen the raft
       const ratio = Math.max(soil.ratio, flexOver ? 9 : 0, tauV / tc, tauP / tauPall, Lavail > 0 ? Ld / Lavail : 9);
       return { L, Dmm, Wself, soil, qu, quCombo: gov, d, ov, Mov, Mspan, astB, astT, spB, spT, tauV, tauC: tc, Pu, b0, tauP, tauPall, Tb, Ld, Lavail, ratio, ok: ratio <= 1 + 1e-9, flexOver, legPed: cl, stackPed: cs, hp };
@@ -5552,9 +5576,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.13.0";
+  var ENGINE_VERSION = "4.14.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.14.0", change: "Guided steps: the tabs are numbered steps with a status dot (hollow not done, green done, amber warnings, red errors) and a Back / Next bar with a short note; checks appear for the steps that are done, each failure links to the step that fixes it and names the automatic sizing tool there. Changing the height of a structure supported stack refits the tower (extends it as well as shortening it; member sizes are left for the user) and a guyed stack refits guy levels that end up above the top. Speed: the raft sizing skips the bending grid for trial sizes that already fail on punching or bolt bond; a 50 m tower design calculates about 10 times faster. No calculation change (every result identical to 4.13.0 on all saved jobs and a new 50 m design)." },
     { version: "4.13.0", change: "Run analysis, as in STAAD: on structure supported and guyed designs an edit no longer recalculates the whole tower straight away. The change is kept, the results, tables and 3D are greyed and marked out of date (yellow bar, status bar), and Word, print, STAAD and GA outputs are blocked until the analysis is run (Run analysis button, F5, or Analyze > Run analysis in the desktop program). Switching to structure supported is now instant. \"Calculate after every change\" brings back the old behaviour. Self-supported designs still update live. No calculation change." },
     { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
     { version: "4.12.0", change: "Desktop program: start screen (new design by type, open, recent designs) and a New design window where the user names the design, enters job details and chooses the folder to save it in. Web page: the desktop connector can start a new design with project details or as a copy of a saved one. No calculation change." },
