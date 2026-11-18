@@ -2212,6 +2212,7 @@ body:has(.app) { background:#d4d0c8; font-size:11px; }
       <button id="u-si" aria-pressed="false">SI</button>
     </div>
     <span id="overall"></span>
+    <button id="f-run" class="pill" hidden style="cursor:pointer;background:none;color:var(--fg)" title="Run the analysis (F5)" onclick="window.__ssRun&&window.__ssRun()">Run analysis</button>
     <button class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" onclick="window.__ssPrint ? window.__ssPrint() : window.print()">Print report</button>
     <button id="f-word" class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" title="Download the report as a Word file (.docx)" onclick="window.exportWordReport&&window.exportWordReport(this)">Word report</button>
     <button id="f-signout" class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" title="Sign out of your account">Sign out</button>
@@ -7807,9 +7808,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.12.1";
+  var ENGINE_VERSION = "4.13.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.13.0", change: "Run analysis, as in STAAD: on structure supported and guyed designs an edit no longer recalculates the whole tower straight away. The change is kept, the results, tables and 3D are greyed and marked out of date (yellow bar, status bar), and Word, print, STAAD and GA outputs are blocked until the analysis is run (Run analysis button, F5, or Analyze > Run analysis in the desktop program). Switching to structure supported is now instant. \"Calculate after every change\" brings back the old behaviour. Self-supported designs still update live. No calculation change." },
     { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
     { version: "4.12.0", change: "Desktop program: start screen (new design by type, open, recent designs) and a New design window where the user names the design, enters job details and chooses the folder to save it in. Web page: the desktop connector can start a new design with project details or as a copy of a saved one. No calculation change." },
     { version: "4.11.1", change: "Speed: structure supported jobs recalculate faster (about 2 times on Chakan) after every change, including switching the support type. The raft sizing no longer works out the bending grid for trial sizes that already fail on soil pressure, overturning or sliding (they can never be chosen), and the base-parts weight iteration reuses its first run instead of repeating it. Every result is identical to 4.11.0 (checked on all saved jobs)." },
@@ -12250,6 +12252,7 @@ var COURSE_GAP = 0.38;
     return Engine.solve(input);
   }
   var result = solve(STATE.input);
+  STATE.resultSig = JSON.stringify(STATE.input); STATE.stale = false;
 
   var $ = function (s) { return document.querySelector(s); };
 
@@ -12320,9 +12323,19 @@ var COURSE_GAP = 0.38;
     if (((STATE.input.design && STATE.input.design.method) || 'WS') !== prevMethod) {
       STATE.suggestion = null; STATE.flangeSuggestion = null; STATE.chairSuggestion = null; STATE.boltSuggestion = null; STATE.towerSuggestion = null; STATE.guySuggestion = null;
     }
+    // Tower and guyed designs: like STAAD, the analysis runs when the user asks (Run analysis, F5), not on every
+    // edit. The change is kept and the results are marked out of date until the next run (see showStale).
+    if (manualRun(STATE.input)) {
+      STATE.history.push(prev);
+      if (STATE.history.length > 25) STATE.history.shift();
+      STATE.stale = JSON.stringify(STATE.input) !== STATE.resultSig;
+      render();
+      showCalcError(); showStale();
+      return;
+    }
     try {
       result = solve(STATE.input);
-      STATE.calcError = null;
+      adopt();
       STATE.history.push(prev);
       if (STATE.history.length > 25) STATE.history.shift();
     } catch (e) {
@@ -12334,7 +12347,7 @@ var COURSE_GAP = 0.38;
       if (STATE.history.length > 25) STATE.history.shift();
     }
     render();
-    showCalcError();
+    showCalcError(); showStale();
     if (!REDUCED && scene && modelGroup && canMorph(before, result)) morphModel(before, result);
     else rebuildModel();
   }
@@ -12347,6 +12360,83 @@ var COURSE_GAP = 0.38;
     button.classList.add('saved');
     setTimeout(function () { button.textContent = was; button.classList.remove('saved'); }, 1600);
   }
+
+  /* ── Run analysis (tower and guyed designs) ───────────────────────────
+     result always belongs to STATE.resultSig (the inputs it was calculated from). When the inputs differ, the
+     screen says the results are out of date and the reports are blocked until the analysis is run again. */
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function manualRun(inp) { return isStructUI(inp) && lsGet('ss-autorun') !== '1'; }
+  // the current result now belongs to the current inputs
+  function adopt() { STATE.resultSig = JSON.stringify(STATE.input); STATE.stale = false; STATE.calcError = null; }
+  function runAnalysis() {
+    if (!STATE.stale && !STATE.calcError) return;
+    var good = STATE.calcError ? STATE.calcError.goodInput : JSON.parse(STATE.resultSig || 'null');
+    setBusyNote('Running the analysis' + (STATE.input.support && STATE.input.support.type === 'guyed' ? ' (guys)...' : ' (tower)...'));
+    requestAnimationFrame(function () {
+      setTimeout(function () {
+        try { result = solve(STATE.input); adopt(); }
+        catch (e) { STATE.stale = false; STATE.calcError = { message: String((e && e.message) || e), goodInput: good || STATE.input }; }
+        setBusyNote(null);
+        render(); rebuildModel(); showCalcError(); showStale();
+      }, 30);
+    });
+  }
+  window.__ssRun = runAnalysis;
+  function setBusyNote(text) {
+    var o = document.getElementById('run-busy');
+    if (!text) { if (o) o.remove(); return; }
+    if (!o) {
+      o = document.createElement('div'); o.id = 'run-busy';
+      o.style.cssText = 'position:fixed;inset:0;z-index:8500;background:rgba(10,20,32,.35);display:flex;align-items:center;justify-content:center';
+      o.innerHTML = '<div style="background:var(--ink,#fff);color:var(--fg,#142233);border-radius:8px;padding:16px 22px;font:14px var(--display,Arial,sans-serif);box-shadow:0 10px 40px rgba(0,0,0,.25)"></div>';
+      document.body.appendChild(o);
+    }
+    o.firstChild.textContent = text;
+  }
+  /* Yellow bar and greyed results while the results are out of date. */
+  function showStale() {
+    var on = !!STATE.stale && !STATE.calcError;
+    document.body.classList.toggle('ss-stale', on);
+    var runBtn = document.getElementById('f-run');
+    if (runBtn) {
+      runBtn.hidden = !isStructUI(STATE.input) && !STATE.stale;
+      runBtn.classList.toggle('ss-run-due', on);
+      runBtn.title = on ? 'Inputs changed since the last analysis. Run it again (F5).' : 'Run the analysis (F5)';
+    }
+    var st = document.getElementById('wbstatus');
+    if (st && on && !st.querySelector('.s-stale')) { var sp = document.createElement('span'); sp.className = 's-stale'; sp.textContent = 'RESULTS OUT OF DATE'; st.appendChild(sp); }
+    var bar = document.getElementById('stale-bar');
+    if (!on) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'stale-bar'; bar.setAttribute('role', 'status');
+      bar.style.cssText = 'position:fixed;left:50%;top:44px;transform:translateX(-50%);z-index:7900;max-width:min(860px,92vw);' +
+        'background:#fff4d6;color:#5a3d00;border:1px solid #e8b84a;border-radius:6px;padding:8px 12px;box-shadow:0 6px 20px rgba(0,0,0,.15);' +
+        'font:13px/1.4 var(--display,Arial,sans-serif);display:flex;gap:12px;align-items:center';
+      bar.innerHTML = '<div><b>Inputs changed.</b> The results, checks and 3D are for the previous values until you run the analysis. Reports are blocked until then.</div>';
+      var b = document.createElement('button');
+      b.textContent = 'Run analysis (F5)';
+      b.style.cssText = 'flex:none;cursor:pointer;background:#1769aa;color:#fff;border:0;border-radius:4px;padding:7px 12px;font:600 12px var(--display,Arial,sans-serif)';
+      b.onclick = runAnalysis;
+      var lab = document.createElement('label');
+      lab.style.cssText = 'flex:none;font-size:11.5px;display:flex;gap:4px;align-items:center;cursor:pointer';
+      lab.innerHTML = '<input type="checkbox" style="margin:0">Calculate after every change';
+      lab.firstChild.onchange = function () { lsSet('ss-autorun', this.checked ? '1' : '0'); if (this.checked) runAnalysis(); };
+      bar.appendChild(b); bar.appendChild(lab);
+      document.body.appendChild(bar);
+    }
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'F5') { e.preventDefault(); if (STATE.stale || STATE.calcError) runAnalysis(); }
+  });
+  (function () {
+    var css = document.createElement('style');
+    css.textContent = 'body.ss-stale #results, body.ss-stale #reportpane, body.ss-stale #sheets, body.ss-stale #stage canvas { opacity: .45; filter: grayscale(.6); transition: opacity .2s; }' +
+      '#f-run.ss-run-due { background: #1769aa !important; color: #fff !important; }' +
+      '#wbstatus .s-stale { background: #e8b84a; color: #3d2a00; font-weight: 600; padding: 0 8px; }' +
+      '@media print { #stale-bar, #calc-error, #run-busy { display: none !important; } }';
+    document.head.appendChild(css);
+  })();
 
   /* Red bar across the screen while the inputs cannot be calculated (see recompute). */
   function showCalcError() {
@@ -12372,11 +12462,15 @@ var COURSE_GAP = 0.38;
     back.onclick = function () {
       STATE.input = JSON.parse(JSON.stringify(STATE.calcError.goodInput));
       STATE.calcError = null;
-      result = solve(STATE.input); render(); rebuildModel(); showCalcError();
+      result = solve(STATE.input); adopt(); render(); rebuildModel(); showCalcError(); showStale();
     };
     bar.appendChild(txt); bar.appendChild(back);
   }
   function calcBlocked() {
+    if (STATE.stale && !STATE.calcError) {
+      alert('The results are out of date: the inputs changed after the last analysis.\n\nPress Run analysis (F5) first, so the report and files match the inputs.');
+      return true;
+    }
     if (!STATE.calcError) return false;
     alert('The current values cannot be calculated, so the report would not match the inputs.\n\nReason: ' + STATE.calcError.message + '\n\nCorrect the value, or use "Go back to the last values that worked", then try again.');
     return true;
@@ -12389,7 +12483,7 @@ var COURSE_GAP = 0.38;
     var dnEl = $('#design-name'); if (dnEl) dnEl.value = outcome.name;
     STATE.history = [];
     result = solve(STATE.input);
-    STATE.calcError = null; showCalcError();
+    adopt(); showCalcError(); showStale();
     render();
     rebuildModel();
     if (outcome.notes.length) {
@@ -13265,6 +13359,7 @@ var COURSE_GAP = 0.38;
         var mk = function (label, base) {
           var bt = el('button', 'pill', label); bt.style.cssText = 'cursor:pointer;background:none;color:var(--blue-glow);margin:2px 8px 8px 0';
           bt.onclick = function () {
+            if (calcBlocked()) return;
             var sf = null; try { sf = Engine.staadFile(result, base); } catch (err) { alert('Could not write the STAAD file: ' + err.message); return; }
             if (!sf) { alert('Run a structurally supported design first.'); return; }
             var blob = new Blob([sf.text], { type: 'text/plain' }), a = document.createElement('a');
@@ -14021,14 +14116,19 @@ var COURSE_GAP = 0.38;
     undo.onclick = function () {
       if (!STATE.history.length) return;
       STATE.input = STATE.history.pop();
-      try { result = solve(STATE.input); STATE.calcError = null; }
-      catch (e) { STATE.calcError = { message: String((e && e.message) || e), goodInput: STATE.calcError ? STATE.calcError.goodInput : STATE.input }; }
-      render(); rebuildModel(); showCalcError();
+      if (manualRun(STATE.input)) {
+        STATE.calcError = null;
+        STATE.stale = JSON.stringify(STATE.input) !== STATE.resultSig;
+      } else {
+        try { result = solve(STATE.input); adopt(); }
+        catch (e) { STATE.calcError = { message: String((e && e.message) || e), goodInput: STATE.calcError ? STATE.calcError.goodInput : STATE.input }; }
+      }
+      render(); rebuildModel(); showCalcError(); showStale();
     };
     var reset = el('button', 'pill', 'Reset to workbook case'); reset.style.cssText = 'cursor:pointer;background:none;color:var(--fg)';
     reset.onclick = function () {
       STATE.input = JSON.parse(JSON.stringify(Engine.defaultInput));
-      STATE.history = []; result = solve(STATE.input); STATE.calcError = null; render(); rebuildModel(); showCalcError();
+      STATE.history = []; result = solve(STATE.input); adopt(); render(); rebuildModel(); showCalcError(); showStale();
     };
     actions.appendChild(undo); actions.appendChild(reset);
     host.appendChild(actions);
@@ -14339,6 +14439,7 @@ var COURSE_GAP = 0.38;
 
     var btnGA = $('#fab-generate-ga');
     if (btnGA) btnGA.onclick = function () {
+      if (calcBlocked()) return;
       var status = $('#fab-status');
       status.hidden = false; status.className = 'fabgen-status fabgen-status-busy'; status.textContent = 'Generating…'; btnGA.disabled = true;
       setTimeout(function () {

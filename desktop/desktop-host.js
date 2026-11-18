@@ -53,6 +53,8 @@
         host.newDesign();
         lastSig = null;
         bridge.reply(arg, { ok: true, name: host.designName(), sig: host.signature() });
+      } else if (cmd === 'run') {
+        if (window.__ssRun) window.__ssRun();
       } else if (cmd === 'print') {
         if (window.__ssPrint) window.__ssPrint(); else window.print();
       } else if (cmd === 'word') {

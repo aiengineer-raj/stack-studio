@@ -80,7 +80,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Bundled fonts loaded (Archivo, IBM Plex Mono)', boot.archivo && boot.plex);
   check('Sign out button hidden', boot.signoutHidden);
   check('Page menu row folded away (only the Windows menu shows)', boot.pageMenuHidden && boot.toolbarTop < 20, 'toolbar at ' + boot.toolbarTop + ' px');
-  check('Engine version 4.12.1', boot.engine === '4.12.1', boot.engine);
+  check('Engine version 4.13.0', boot.engine === '4.13.0', boot.engine);
   await page.screenshot({ path: path.join(outDir, '1-start.png') });
 
   // 1b. Start screen and New design window
@@ -113,6 +113,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     nf.input.project.site === 'Pune' && nf.input.project.preparedBy === 'R. Patil' && nf.input.project.checkedBy === 'A. Checker');
   check('Chosen type applied with a tower fitted (structure supported)', nf.input.support.type === 'structural' && !!nf.input.support.tower);
   check('Start screen closes after creating', !(await shown()));
+  await page.waitForFunction(() => !document.body.classList.contains('ss-stale') && !document.getElementById('run-busy'), null, { timeout: 180000 });
+  check('New tower design: first analysis runs by itself', await page.evaluate(() => !document.body.classList.contains('ss-stale') && !!document.querySelector('.wbtab[title="Tower"], .wbtab')));
   check('Title shows the new file, not marked unsaved', /Desktop test tower stack\.stack\) - Stack Studio$/.test(await title()) && !(await state()).dirty, await title());
   await page.screenshot({ path: path.join(outDir, '1c-created.png') });
 
@@ -195,7 +197,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await clickMenu('save-as');
   await waitFor(async () => fs.existsSync(saved) && !(await state()).dirty, 10000, 'save');
   const savedJson = JSON.parse(fs.readFileSync(saved, 'utf8'));
-  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.12.1');
+  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.13.0');
   check('Saved design data equals the original', JSON.stringify(savedJson.input) === JSON.stringify(original.input));
   check('Saved name is the edited name', savedJson.name === 'Chakan desktop test', savedJson.name);
   check('Title no longer marked unsaved after saving', !/\*/.test(await title()), await title());
@@ -212,6 +214,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(3000);
   const reopened = await page.evaluate(() => JSON.parse(window.StackStudioHost.fileText()));
   check('Saved file reopens to the same design', JSON.stringify(reopened.input) === JSON.stringify(original.input) && reopened.name === 'Chakan desktop test');
+
+  // 5b. Run analysis: an edit on a tower design marks results out of date and blocks the report; Analyze > Run analysis clears it
+  await page.evaluate(() => { const t = [...document.querySelectorAll('.wbtab')].find((b) => /^Geometry$/i.test((b.title || b.textContent).trim())); if (t) t.click(); });
+  await sleep(800);
+  await page.evaluate(() => {
+    const lab = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent.trim() === 'Base above ground');
+    let row = lab.parentElement; for (let k = 0; k < 4 && row; k++) { const i = row.querySelector('input'); if (i) { i.value = '0.6'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); return; } row = row.parentElement; }
+  });
+  await sleep(800);
+  check('Tower design edit: results marked out of date', await page.evaluate(() => document.body.classList.contains('ss-stale') && !!document.getElementById('stale-bar')));
+  const nd = pageDialogs.length;
+  await clickMenu('word');
+  await sleep(800);
+  check('Word report blocked while out of date', pageDialogs.length === nd + 1 && /out of date/.test(pageDialogs[pageDialogs.length - 1]), pageDialogs[pageDialogs.length - 1]);
+  await clickMenu('run');
+  await page.waitForFunction(() => !document.body.classList.contains('ss-stale') && !document.getElementById('run-busy'), null, { timeout: 180000 });
+  check('Analyze > Run analysis brings the results up to date', await page.evaluate(() => !document.body.classList.contains('ss-stale')));
 
   // 6. Word report
   const docx = path.join(outDir, 'report.docx');

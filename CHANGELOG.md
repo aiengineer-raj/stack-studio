@@ -2,6 +2,10 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.13.0
+
+Run analysis, as in STAAD. On structure supported and guyed designs an edit no longer runs the full tower analysis straight away: the change is kept, and the results, tables and 3D are greyed and marked out of date (yellow bar and "RESULTS OUT OF DATE" in the status bar) until the analysis is run with the Run analysis button, F5, or Analyze > Run analysis in the desktop program. While out of date the Word report, print, STAAD file and GA drawing are blocked, so no output can disagree with the inputs. Switching a design to structure supported is now instant (was 7 to 19 s on the test machine); the analysis then takes a few seconds when run. "Calculate after every change" on the yellow bar restores the old behaviour. Self-supported designs still update live. No calculation change.
+
 ## 4.12.1
 
 Fix: a structure supported stack with a pinned (or envelope) stack base could stop calculating with "Tower model is unstable" after the height or the diameter was changed, for example a new design changed to 50 m x 1000 mm. With a pinned base nothing held the stack against twisting about its own axis (the tie struts are radial and pinned at the stack), so the stiffness matrix was singular and whether the solver noticed depended on round-off. The twist carries no load; it is now held at the stack base in the analysis only. The support stays PINNED in the report and the STAAD file. Check against 4.12.0 on all saved jobs: self-supported and fixed-base jobs identical; pinned and envelope tower jobs differ only in the 6th significant figure or in values that are effectively zero (one fewer free degree of freedom). Regression, STAAD comparisons and the 44 verification checks unchanged.

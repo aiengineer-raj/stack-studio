@@ -267,7 +267,11 @@
             } catch (e) { setBusy(null); err.textContent = 'Could not create the design: ' + (e && e.message || e); return; }
             bridge.call('save-new', { path: tg.path, preparedBy: project.preparedBy, checkedBy: project.checkedBy }).then(function (res) {
               setBusy(null);
-              if (res && res.ok) hideStart();
+              if (res && res.ok) {
+                hideStart();
+                // A new tower or guyed design: run its first analysis straight away (later edits wait for Run analysis).
+                if (document.body.classList.contains('ss-stale') && window.__ssRun) window.__ssRun();
+              }
               else err.textContent = (res && res.error) || 'Could not save the design.';
             });
           });

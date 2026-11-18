@@ -367,6 +367,13 @@ function buildMenu() {
     },
     { role: 'editMenu' },
     {
+      label: '&Analyze',
+      submenu: [
+        // F5 itself is handled by the page (so it also works in the browser version)
+        { id: 'run', label: 'Run analysis\tF5', click: () => sendPage('run') }
+      ]
+    },
+    {
       label: '&View',
       submenu: [
         { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
