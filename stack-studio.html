@@ -2376,6 +2376,7 @@ var Engine = (() => {
     platformArea: () => platformArea,
     projectedArea: () => projectedArea,
     reconcileBom: () => reconcileBom,
+    setProgress: () => (fn) => { progressHook = typeof fn === "function" ? fn : null; },
     resolveBasePartsWeight: () => resolveBasePartsWeight,
     riskCoefficientK1: () => riskCoefficientK1,
     sanitizeDxfText: () => sanitizeDxfText,
@@ -7341,6 +7342,7 @@ var Engine = (() => {
   // src/engine/solve.ts
   var worst = (a, b) => a === "CHECK" || b === "CHECK" ? "CHECK" : a === "REVIEW" || b === "REVIEW" ? "REVIEW" : "PASS";
   function solve(input0) {
+    progress("Stack model and wind", 0);
     // Structurally supported with the ladder on the tower (default): the stack carries no ladder; the cat ladder
     // runs outside one tower face from ground to the top platform and its weight and wind go to the tower legs.
     let input = (input0.support?.type === "structural" && towerLadderPosition({ ...defaultTower, ...(input0.support?.tower || {}) }) !== "stack")
@@ -7377,6 +7379,7 @@ var Engine = (() => {
     let towerRefDeflCm, towerCtx, towerModesAcross, towerVortexSets;
     if (structural) {
       // Structurally supported: the first frequency comes from the stack + tower frame model, not the free cantilever.
+      progress("Tower model and natural frequency", 0.1);
       const tm = towerModal(input, segments, preLoads, E_ACTIVE, lateralForces(input, zones, segments, segments.map(() => 101.9716), {}));
       frequency1 = { ...frequency1, f1: tm.frequency, period: tm.period };
       towerRefDeflCm = tm.refDeflectionCm; towerCtx = tm.ctx; towerModesAcross = tm.modesAcross; towerVortexSets = tm.vortexSets;
@@ -7385,6 +7388,7 @@ var Engine = (() => {
     if (guyed) {
       // Guyed stack: the first frequency comes from the stack + guys model at the erection tension. The erection tension follows the
       // static wind (cl 11.6), so a first pass is made on the 3 s gust forces before the gust factor and vortex checks.
+      progress("Guys: first analysis", 0.1);
       const pre = guyedAnalysis(input, segments, preLoads, { S: lateralForces(input, zones, segments, designPressures(input, segments, 1, "gust").map((p) => p.pd), {}), G: [], ka: 1 }, E_ACTIVE, null);
       frequency1 = { ...frequency1, f1: pre.modes[0].frequency, period: pre.modes[0].period };
       const rf = pre.refFa, refF = lateralForces(input, zones, segments, segments.map(() => 101.9716), {});
@@ -7447,6 +7451,7 @@ var Engine = (() => {
     let tower = null;
     if (structural) {
       // Stack wind fields come from the 3D frame (stack tied to the tower), worst of 8 wind directions.
+      progress("Tower analysis: wind directions and combinations", 0.25);
       tower = towerAnalysisEnvelope(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total) }, ka, E_ACTIVE, towerCtx, (() => {
         const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
         return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
@@ -7460,6 +7465,7 @@ var Engine = (() => {
     let guyedRes = null;
     if (guyed) {
       // Stack wind fields come from the non-linear stack + guys model: worst wind direction, cold and hot
+      progress("Guyed analysis", 0.25);
       guyedRes = guyedAnalysis(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total), ka }, E_ACTIVE, (() => {
         const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
         return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
@@ -7471,6 +7477,7 @@ var Engine = (() => {
       topDeflectionCm = guyedRes.topDeflectionCm;
       delete guyedRes.refFa;
     }
+    progress("Seismic", 0.55);
     const seismic1 = seismicLoads(input, segments, nodes1, grandTotal1, frequency1.period, frequency1.cgHeight);
     const nSegAll = segments.length;
     const axialDL1 = [];
@@ -7610,6 +7617,7 @@ var Engine = (() => {
     // against uplift: Wdead keeps the stack's own minimum weight.
     const guyBaseV = guyedRes ? (guyedRes.guyAxial[nSeg - 1] ?? 0) * (designIsLS ? 1.5 : 1) : 0;
     const basePerCombination = (guyBaseV ? baseLoadSets.map((st) => ({ ...st, Wdead: Math.min(st.Wdead ?? st.W, st.W), W: st.W + guyBaseV })) : baseLoadSets).map((st) => {
+      progress("Base and anchor bolts", 0.65);
       const b = baseDesign(input, zones, st.W, st.V, st.M, st.Wdead);
       return { set: st, b, ratio: baseRatio(b) };
     });
@@ -7636,6 +7644,7 @@ var Engine = (() => {
     const footing = padFooting;
     // structurally supported: leg base plates, raft under the tower and stack, bolted joints, tie collars (step 3)
     let towerDesign = null;
+    progress("Tower base plates, joints, collars and raft", 0.72);
     if (tower) {
       towerDesign = {
         legPlates: towerLegPlates(input, tower.config, tower),
@@ -7648,9 +7657,11 @@ var Engine = (() => {
         raft: towerRaftDesign(input, tower.config, tower, base.geometry.basePlateOd, base.embedmentProvided)
       };
     }
+    progress("Flanges", 0.86);
     const flanges = flangeDesign(input, zones, loads, fields);
     // fatigue under vortex-induced oscillation (IS 800:2007 cl 13.6(a)(3))
     let fatigue;
+    progress("Fatigue under vortex shedding", 0.9);
     try { fatigue = vortexFatigue(input, { segments, zones, across, flanges, base, structural, nodes, femModes, vortexSets: towerVortexSets, tower, minDeadWeight: grandTotalMin }); }
     catch (e) { fatigue = { on: true, status: "CHECK", rows: [], modes: [], error: String(e && e.message || e) }; }
     // guyed: the fatigue routine works on the free cantilever or the tower frame; it is not applied to a guyed stack in this version
@@ -7832,9 +7843,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.14.0";
+  var ENGINE_VERSION = "4.15.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.15.0", change: "Background calculation: Run analysis runs in a separate worker, so the screen stays usable (scroll, change tabs, read the inputs) while a progress panel shows the run, the stage (tower model, tower analysis, seismic, base, raft, flanges, fatigue) and the elapsed time, with Cancel (or Esc). Editing during a run keeps the results marked out of date; reports wait until the run ends. Where a worker cannot start, the analysis runs as before. No calculation change: the background result is identical to the same calculation run on the screen thread, including the STAAD file." },
     { version: "4.14.0", change: "Guided steps: the tabs are numbered steps with a status dot (hollow not done, green done, amber warnings, red errors) and a Back / Next bar with a short note; checks appear for the steps that are done, each failure links to the step that fixes it and names the automatic sizing tool there. Changing the height of a structure supported stack refits the tower (extends it as well as shortening it; member sizes are left for the user) and a guyed stack refits guy levels that end up above the top. Speed: the raft sizing skips the bending grid for trial sizes that already fail on punching or bolt bond; a 50 m tower design calculates about 10 times faster. No calculation change (every result identical to 4.13.0 on all saved jobs and a new 50 m design)." },
     { version: "4.13.0", change: "Run analysis, as in STAAD: on structure supported and guyed designs an edit no longer recalculates the whole tower straight away. The change is kept, the results, tables and 3D are greyed and marked out of date (yellow bar, status bar), and Word, print, STAAD and GA outputs are blocked until the analysis is run (Run analysis button, F5, or Analyze > Run analysis in the desktop program). Switching to structure supported is now instant. \"Calculate after every change\" brings back the old behaviour. Self-supported designs still update live. No calculation change." },
     { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
@@ -11502,6 +11514,10 @@ ${fmt(e.pos.y)}\r
       note: !converged ? "Did not settle \u2014 check the joint moment rather than the plate." : boltsGovern ? "Plate thicknesses converged, but one or more joints are limited by BOLT stress, which thickness cannot fix." : opt.snapToCommercial ? "Converged and snapped to stocked plate sizes. Every joint meets the cl.7.3.4 6 mm minimum." : `Converged on ${opt.increment} mm steps.`
     };
   }
+  /* Progress reporting for the background calculation (desktop and web): solve() names each stage as it starts.
+     Reporting only; nothing here changes a result. */
+  let progressHook = null;
+  function progress(stage, frac) { if (progressHook) { try { progressHook(stage, frac); } catch (e) { /* never let reporting stop a calculation */ } } }
   function resolveBasePartsWeight(input, tolerance = 0.5, maxIterations = 25) {
     const before = solve(input);
     const trace = [];
@@ -12520,8 +12536,104 @@ var COURSE_GAP = 0.38;
   function manualRun(inp) { return isStructUI(inp) && lsGet('ss-autorun') !== '1'; }
   // the current result now belongs to the current inputs
   function adopt() { STATE.resultSig = JSON.stringify(STATE.input); STATE.stale = false; STATE.calcError = null; }
+  /* Background calculation. The analysis runs in a Web Worker built from this page's own engine script, so the
+     screen stays usable, a progress panel shows the stage, and Cancel stops it. The worker runs exactly what
+     solve() above runs (base-parts weight iteration, then the converged run) on a copy of the inputs and sends the
+     result back as plain data; the three helper functions a tower result carries are rebuilt here (the STAAD text is
+     prepared in the worker). If a worker cannot be started, the analysis runs here as before. */
+  var CALC = { worker: null, busy: false, id: 0, sig: null, input: null, noWorker: false, t0: 0 };
+  var WORKER_GLUE = [
+    'var lastStage = null, run = 0, id = 0;',
+    'Engine.setProgress(function (stage, frac) {',
+    '  if (frac === 0) run++;',
+    '  var key = run + "|" + stage; if (key === lastStage) return; lastStage = key;',
+    '  postMessage({ type: "progress", id: id, run: run, stage: stage, frac: frac });',
+    '});',
+    'onmessage = function (ev) {',
+    '  var m = ev.data; if (!m || m.type !== "solve") return;',
+    '  id = m.id; run = 0; lastStage = null;',
+    '  try {',
+    '    var input = m.input, resolution = Engine.resolveBasePartsWeight(input), r;',
+    '    if (resolution.converged) r = Engine.solve(Object.assign({}, input, { assumptions: Object.assign({}, input.assumptions, { assumedBasePartsKg: resolution.resolved }) }));',
+    '    else r = Engine.solve(input);',
+    '    var staad = null, staadError = null;',
+    '    if (r.tower && typeof r.tower.staadFile === "function") { try { staad = r.tower.staadFile(); } catch (e) { staadError = String(e && e.message || e); } }',
+    '    var ms = r.tower && r.tower.modes;',
+    '    if (ms && typeof ms.dofOf === "function") {',
+    '      var n = ms.Md ? ms.Md.length : 0, dof = new Int8Array(n), node = new Array(n);',
+    '      for (var a = 0; a < n; a++) { dof[a] = ms.dofOf(a); node[a] = ms.nodeOf(a); }',
+    '      delete ms.dofOf; delete ms.nodeOf; ms.__dof = dof; ms.__node = node;',
+    '    }',
+    '    postMessage({ type: "done", id: id, result: r, resolution: resolution, staad: staad, staadError: staadError });',
+    '  } catch (e) { postMessage({ type: "error", id: id, message: String(e && e.message || e) }); }',
+    '};'
+  ].join("\n");
+  function calcWorker() {
+    if (CALC.worker || CALC.noWorker) return CALC.worker;
+    try {
+      var src = Array.prototype.find.call(document.scripts, function (sc) { return /^\s*"use strict";\s*var Engine = /.test(sc.textContent); });
+      if (!src || typeof Worker === 'undefined') throw new Error('no worker support');
+      var url = URL.createObjectURL(new Blob([src.textContent, '\n;\n', WORKER_GLUE], { type: 'text/javascript' }));
+      CALC.worker = new Worker(url);
+      CALC.worker.onmessage = onCalcMessage;
+      CALC.worker.onerror = function (e) { e.preventDefault && e.preventDefault(); calcFailed('The background calculation stopped: ' + (e.message || 'unknown error')); };
+    } catch (e) { CALC.noWorker = true; CALC.worker = null; }
+    return CALC.worker;
+  }
+  // the tower result's helper functions, rebuilt from the plain data the worker sends
+  function reviveResult(r, msg) {
+    if (r && r.tower) {
+      var ms = r.tower.modes;
+      if (ms && ms.__dof) { var dof = ms.__dof, node = ms.__node; ms.dofOf = function (a) { return dof[a]; }; ms.nodeOf = function (a) { return node[a]; }; }
+      if (msg.staad != null || msg.staadError) {
+        var txt = msg.staad, err = msg.staadError;
+        Object.defineProperty(r.tower, 'staadFile', { enumerable: false, configurable: true, value: function () { if (err) throw new Error(err); return txt; } });
+      }
+    }
+    return r;
+  }
+  function onCalcMessage(ev) {
+    var m = ev.data; if (!m || m.id !== CALC.id) return;
+    if (m.type === 'progress') { showProgress(m); return; }
+    CALC.busy = false; showProgress(null);
+    var sentSig = CALC.sig, sentInput = CALC.input;
+    if (m.type === 'done') {
+      result = reviveResult(m.result, m);
+      STATE.basePartsResolution = m.resolution;
+      STATE.resultSig = sentSig; STATE.calcError = null;
+      STATE.stale = JSON.stringify(STATE.input) !== sentSig;   // edited while it ran: still out of date
+    } else {
+      STATE.stale = false;
+      STATE.calcError = { message: m.message, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : sentInput };
+    }
+    render(); rebuildModel(); showCalcError(); showStale();
+  }
+  function calcFailed(msg) {
+    if (CALC.worker) { try { CALC.worker.terminate(); } catch (e) {} CALC.worker = null; }
+    CALC.busy = false; showProgress(null);
+    STATE.calcError = { message: msg, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : STATE.input };
+    render(); showCalcError(); showStale();
+  }
+  function cancelAnalysis() {
+    if (!CALC.busy) return;
+    if (CALC.worker) { try { CALC.worker.terminate(); } catch (e) {} CALC.worker = null; }
+    CALC.busy = false; CALC.id++; showProgress(null);
+    STATE.stale = JSON.stringify(STATE.input) !== STATE.resultSig;
+    render(); showCalcError(); showStale();
+  }
+  window.__ssCancel = cancelAnalysis;
   function runAnalysis() {
     if (!STATE.stale && !STATE.calcError) return;
+    var sig = JSON.stringify(STATE.input);
+    if (CALC.busy) { if (sig === CALC.sig) return; cancelAnalysis(); }   // inputs changed since this run started: restart
+    var w = calcWorker();
+    if (!w) return runAnalysisHere();
+    CALC.busy = true; CALC.id++; CALC.sig = sig; CALC.input = JSON.parse(sig); CALC.t0 = Date.now();
+    showProgress({ run: 1, stage: 'Starting', frac: 0 });
+    w.postMessage({ type: 'solve', id: CALC.id, input: CALC.input });
+  }
+  // fallback: the same calculation on this thread (the screen waits)
+  function runAnalysisHere() {
     var good = STATE.calcError ? STATE.calcError.goodInput : JSON.parse(STATE.resultSig || 'null');
     setBusyNote('Running the analysis' + (STATE.input.support && STATE.input.support.type === 'guyed' ? ' (guys)...' : ' (tower)...'));
     requestAnimationFrame(function () {
@@ -12532,6 +12644,29 @@ var COURSE_GAP = 0.38;
         render(); rebuildModel(); showCalcError(); showStale();
       }, 30);
     });
+  }
+  /* Progress panel (bottom right). The bar counts analysis runs (the base-parts weight iteration usually needs
+     about three) and the stage within the run; it is an estimate, the stage names are exact. */
+  function showProgress(m) {
+    var p = document.getElementById('calc-progress');
+    if (!m) { if (p) p.remove(); return; }
+    if (!p) {
+      p = document.createElement('div'); p.id = 'calc-progress'; p.setAttribute('role', 'status');
+      p.style.cssText = 'position:fixed;right:18px;bottom:34px;z-index:8600;width:320px;background:var(--ink,#fff);color:var(--fg,#142233);' +
+        'border:1px solid #b9c9dc;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:12px 14px;font:13px/1.35 var(--display,Arial,sans-serif)';
+      p.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Running the analysis</b><span id="cp-time" style="font:11px var(--mono,monospace);color:#6b7c8f"></span></div>' +
+        '<div id="cp-stage" style="font-size:12px;color:#33475b;margin:6px 0 8px;min-height:16px"></div>' +
+        '<div style="height:8px;background:#e3eaf2;border-radius:4px;overflow:hidden"><div id="cp-bar" style="height:100%;width:0;background:#1769aa;transition:width .3s"></div></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:9px"><span style="font-size:11px;color:#6b7c8f">You can keep working while it runs.</span>' +
+        '<button id="cp-cancel" style="cursor:pointer;background:#fff;border:1px solid #c7d3e0;border-radius:4px;padding:4px 10px;font:12px var(--display,Arial,sans-serif)">Cancel</button></div>';
+      document.body.appendChild(p);
+      p.querySelector('#cp-cancel').onclick = cancelAnalysis;
+      clearInterval(CALC.timer);
+      CALC.timer = setInterval(function () { var t = document.getElementById('cp-time'); if (!t) { clearInterval(CALC.timer); return; } t.textContent = Math.round((Date.now() - CALC.t0) / 1000) + ' s'; }, 500);
+    }
+    var runs = Math.max(3, m.run || 1), done = ((m.run || 1) - 1 + (m.frac || 0)) / runs;
+    p.querySelector('#cp-stage').textContent = 'Run ' + (m.run || 1) + ' \u00B7 ' + m.stage;
+    p.querySelector('#cp-bar').style.width = Math.max(3, Math.min(97, Math.round(done * 100))) + '%';
   }
   window.__ssRun = runAnalysis;
   function setBusyNote(text) {
@@ -12579,6 +12714,7 @@ var COURSE_GAP = 0.38;
   }
   document.addEventListener('keydown', function (e) {
     if (e.key === 'F5') { e.preventDefault(); if (STATE.stale || STATE.calcError) runAnalysis(); }
+    if (e.key === 'Escape' && CALC.busy) cancelAnalysis();
   });
   (function () {
     var css = document.createElement('style');
@@ -12618,6 +12754,7 @@ var COURSE_GAP = 0.38;
     bar.appendChild(txt); bar.appendChild(back);
   }
   function calcBlocked() {
+    if (CALC.busy) { alert('The analysis is still running. Wait for it to finish, then try again.'); return true; }
     if (STATE.stale && !STATE.calcError) {
       alert('The results are out of date: the inputs changed after the last analysis.\n\nPress Run analysis (F5) first, so the report and files match the inputs.');
       return true;
@@ -18478,6 +18615,10 @@ var COURSE_GAP = 0.38;
      Unused in the browser. */
   window.StackStudioHost = {
     designName: function () { return STATE.designName || 'Untitled design'; },
+    // for the automated tests: the result now on screen, and whether an analysis is running
+    currentResult: function () { return result; },
+    isCalculating: function () { return CALC.busy; },
+    calcMode: function () { return CALC.noWorker ? 'screen' : (CALC.worker ? 'worker' : 'not started'); },
     signature: function () { return (STATE.designName || '') + '\n' + JSON.stringify(STATE.input); },
     fileText: function () {
       return JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2);

@@ -2,6 +2,10 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.15.0
+
+Background calculation with a progress bar. Run analysis (tower and guyed designs) now runs in a separate worker built from the page's own engine, so the screen stays usable while it runs: scroll, change tabs, read or edit inputs. A panel at the bottom right shows the run number, the stage (tower model and frequency, tower analysis, seismic, base and anchor bolts, tower plates and raft, flanges, fatigue), a bar and the elapsed time, with Cancel (or Esc). Editing during a run keeps the results marked out of date when the run ends; Word, print, STAAD and GA wait until it has finished. If a worker cannot be started the analysis runs on the screen thread as before. The engine only gained a progress report (stage names); no calculation changed: the background result is identical, value by value, to the same calculation on the screen thread, and so is the STAAD file. Regression, STAAD comparisons and the 44 verification checks unchanged.
+
 ## 4.14.0
 
 Guided steps. The tabs on the left are numbered steps, in the order an engineer works (like the page control in STAAD). Each has a status dot: hollow not done yet, green done with no problems, amber warnings, red errors. A Back / Next bar at the top of each input step says what the step is for. Next marks the step done; arriving at Results runs the analysis if it is out of date. Opened designs count as complete. "Guided steps: on/off" in the status bar switches it off.

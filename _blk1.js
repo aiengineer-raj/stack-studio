@@ -120,6 +120,7 @@ var Engine = (() => {
     platformArea: () => platformArea,
     projectedArea: () => projectedArea,
     reconcileBom: () => reconcileBom,
+    setProgress: () => (fn) => { progressHook = typeof fn === "function" ? fn : null; },
     resolveBasePartsWeight: () => resolveBasePartsWeight,
     riskCoefficientK1: () => riskCoefficientK1,
     sanitizeDxfText: () => sanitizeDxfText,
@@ -5085,6 +5086,7 @@ var Engine = (() => {
   // src/engine/solve.ts
   var worst = (a, b) => a === "CHECK" || b === "CHECK" ? "CHECK" : a === "REVIEW" || b === "REVIEW" ? "REVIEW" : "PASS";
   function solve(input0) {
+    progress("Stack model and wind", 0);
     // Structurally supported with the ladder on the tower (default): the stack carries no ladder; the cat ladder
     // runs outside one tower face from ground to the top platform and its weight and wind go to the tower legs.
     let input = (input0.support?.type === "structural" && towerLadderPosition({ ...defaultTower, ...(input0.support?.tower || {}) }) !== "stack")
@@ -5121,6 +5123,7 @@ var Engine = (() => {
     let towerRefDeflCm, towerCtx, towerModesAcross, towerVortexSets;
     if (structural) {
       // Structurally supported: the first frequency comes from the stack + tower frame model, not the free cantilever.
+      progress("Tower model and natural frequency", 0.1);
       const tm = towerModal(input, segments, preLoads, E_ACTIVE, lateralForces(input, zones, segments, segments.map(() => 101.9716), {}));
       frequency1 = { ...frequency1, f1: tm.frequency, period: tm.period };
       towerRefDeflCm = tm.refDeflectionCm; towerCtx = tm.ctx; towerModesAcross = tm.modesAcross; towerVortexSets = tm.vortexSets;
@@ -5129,6 +5132,7 @@ var Engine = (() => {
     if (guyed) {
       // Guyed stack: the first frequency comes from the stack + guys model at the erection tension. The erection tension follows the
       // static wind (cl 11.6), so a first pass is made on the 3 s gust forces before the gust factor and vortex checks.
+      progress("Guys: first analysis", 0.1);
       const pre = guyedAnalysis(input, segments, preLoads, { S: lateralForces(input, zones, segments, designPressures(input, segments, 1, "gust").map((p) => p.pd), {}), G: [], ka: 1 }, E_ACTIVE, null);
       frequency1 = { ...frequency1, f1: pre.modes[0].frequency, period: pre.modes[0].period };
       const rf = pre.refFa, refF = lateralForces(input, zones, segments, segments.map(() => 101.9716), {});
@@ -5191,6 +5195,7 @@ var Engine = (() => {
     let tower = null;
     if (structural) {
       // Stack wind fields come from the 3D frame (stack tied to the tower), worst of 8 wind directions.
+      progress("Tower analysis: wind directions and combinations", 0.25);
       tower = towerAnalysisEnvelope(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total) }, ka, E_ACTIVE, towerCtx, (() => {
         const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
         return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
@@ -5204,6 +5209,7 @@ var Engine = (() => {
     let guyedRes = null;
     if (guyed) {
       // Stack wind fields come from the non-linear stack + guys model: worst wind direction, cold and hot
+      progress("Guyed analysis", 0.25);
       guyedRes = guyedAnalysis(input, segments, loads1, { S: staticComponents.map((c3) => c3.total), G: gefComponents.map((c3) => c3.total), ka }, E_ACTIVE, (() => {
         const legacy = (input.seismic.codeEdition ?? "IS 1893:2002") === "IS 1893:1984";
         return { Z: input.seismic.zone === "Custom" ? input.seismic.customZ : ZONE_FACTORS[input.seismic.zone], I: input.assumptions.importanceFactorI, soil: input.seismic.soil, dampingFactor: dampingFactorPart4(input.seismic.dampingPct), legacy };
@@ -5215,6 +5221,7 @@ var Engine = (() => {
       topDeflectionCm = guyedRes.topDeflectionCm;
       delete guyedRes.refFa;
     }
+    progress("Seismic", 0.55);
     const seismic1 = seismicLoads(input, segments, nodes1, grandTotal1, frequency1.period, frequency1.cgHeight);
     const nSegAll = segments.length;
     const axialDL1 = [];
@@ -5354,6 +5361,7 @@ var Engine = (() => {
     // against uplift: Wdead keeps the stack's own minimum weight.
     const guyBaseV = guyedRes ? (guyedRes.guyAxial[nSeg - 1] ?? 0) * (designIsLS ? 1.5 : 1) : 0;
     const basePerCombination = (guyBaseV ? baseLoadSets.map((st) => ({ ...st, Wdead: Math.min(st.Wdead ?? st.W, st.W), W: st.W + guyBaseV })) : baseLoadSets).map((st) => {
+      progress("Base and anchor bolts", 0.65);
       const b = baseDesign(input, zones, st.W, st.V, st.M, st.Wdead);
       return { set: st, b, ratio: baseRatio(b) };
     });
@@ -5380,6 +5388,7 @@ var Engine = (() => {
     const footing = padFooting;
     // structurally supported: leg base plates, raft under the tower and stack, bolted joints, tie collars (step 3)
     let towerDesign = null;
+    progress("Tower base plates, joints, collars and raft", 0.72);
     if (tower) {
       towerDesign = {
         legPlates: towerLegPlates(input, tower.config, tower),
@@ -5392,9 +5401,11 @@ var Engine = (() => {
         raft: towerRaftDesign(input, tower.config, tower, base.geometry.basePlateOd, base.embedmentProvided)
       };
     }
+    progress("Flanges", 0.86);
     const flanges = flangeDesign(input, zones, loads, fields);
     // fatigue under vortex-induced oscillation (IS 800:2007 cl 13.6(a)(3))
     let fatigue;
+    progress("Fatigue under vortex shedding", 0.9);
     try { fatigue = vortexFatigue(input, { segments, zones, across, flanges, base, structural, nodes, femModes, vortexSets: towerVortexSets, tower, minDeadWeight: grandTotalMin }); }
     catch (e) { fatigue = { on: true, status: "CHECK", rows: [], modes: [], error: String(e && e.message || e) }; }
     // guyed: the fatigue routine works on the free cantilever or the tower frame; it is not applied to a guyed stack in this version
@@ -5576,9 +5587,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.14.0";
+  var ENGINE_VERSION = "4.15.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.15.0", change: "Background calculation: Run analysis runs in a separate worker, so the screen stays usable (scroll, change tabs, read the inputs) while a progress panel shows the run, the stage (tower model, tower analysis, seismic, base, raft, flanges, fatigue) and the elapsed time, with Cancel (or Esc). Editing during a run keeps the results marked out of date; reports wait until the run ends. Where a worker cannot start, the analysis runs as before. No calculation change: the background result is identical to the same calculation run on the screen thread, including the STAAD file." },
     { version: "4.14.0", change: "Guided steps: the tabs are numbered steps with a status dot (hollow not done, green done, amber warnings, red errors) and a Back / Next bar with a short note; checks appear for the steps that are done, each failure links to the step that fixes it and names the automatic sizing tool there. Changing the height of a structure supported stack refits the tower (extends it as well as shortening it; member sizes are left for the user) and a guyed stack refits guy levels that end up above the top. Speed: the raft sizing skips the bending grid for trial sizes that already fail on punching or bolt bond; a 50 m tower design calculates about 10 times faster. No calculation change (every result identical to 4.13.0 on all saved jobs and a new 50 m design)." },
     { version: "4.13.0", change: "Run analysis, as in STAAD: on structure supported and guyed designs an edit no longer recalculates the whole tower straight away. The change is kept, the results, tables and 3D are greyed and marked out of date (yellow bar, status bar), and Word, print, STAAD and GA outputs are blocked until the analysis is run (Run analysis button, F5, or Analyze > Run analysis in the desktop program). Switching to structure supported is now instant. \"Calculate after every change\" brings back the old behaviour. Self-supported designs still update live. No calculation change." },
     { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
@@ -9246,6 +9258,10 @@ ${fmt(e.pos.y)}\r
       note: !converged ? "Did not settle \u2014 check the joint moment rather than the plate." : boltsGovern ? "Plate thicknesses converged, but one or more joints are limited by BOLT stress, which thickness cannot fix." : opt.snapToCommercial ? "Converged and snapped to stocked plate sizes. Every joint meets the cl.7.3.4 6 mm minimum." : `Converged on ${opt.increment} mm steps.`
     };
   }
+  /* Progress reporting for the background calculation (desktop and web): solve() names each stage as it starts.
+     Reporting only; nothing here changes a result. */
+  let progressHook = null;
+  function progress(stage, frac) { if (progressHook) { try { progressHook(stage, frac); } catch (e) { /* never let reporting stop a calculation */ } } }
   function resolveBasePartsWeight(input, tolerance = 0.5, maxIterations = 25) {
     const before = solve(input);
     const trace = [];

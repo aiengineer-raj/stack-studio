@@ -29,7 +29,7 @@ unchanged apart from the three swaps listed at the top of that file.
 | `desktop-host.js` | Runs inside the page: skips sign-in, connects the File menu |
 | `start-screen.js` | Runs inside the page: start screen and New design window |
 | `prepare.js` | Builds `app/` from `../stack-studio.html` for offline use; fails if anything still loads from the internet |
-| `test-desktop.js` | Runs the real program and checks 41 things (see the top of the file) |
+| `test-desktop.js` | Runs the real program and checks 42 things (see the top of the file) |
 | `build/icon.ico` | Program icon (Veda mark) |
 
 ## Build the installer (Windows, office computer)
@@ -51,7 +51,7 @@ The installer appears as `desktop\dist\Stack-Studio-Setup-<version>.exe`.
 
 ```
 npm start          (runs the program from the source)
-npm test           (runs the 41 automated checks)
+npm test           (runs the 42 automated checks)
 ```
 
 ## Releasing a new version

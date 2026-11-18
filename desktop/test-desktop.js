@@ -80,7 +80,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Bundled fonts loaded (Archivo, IBM Plex Mono)', boot.archivo && boot.plex);
   check('Sign out button hidden', boot.signoutHidden);
   check('Page menu row folded away (only the Windows menu shows)', boot.pageMenuHidden && boot.toolbarTop < 20, 'toolbar at ' + boot.toolbarTop + ' px');
-  check('Engine version 4.14.0', boot.engine === '4.14.0', boot.engine);
+  check('Engine version 4.15.0', boot.engine === '4.15.0', boot.engine);
   await page.screenshot({ path: path.join(outDir, '1-start.png') });
 
   // 1b. Start screen and New design window
@@ -197,7 +197,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await clickMenu('save-as');
   await waitFor(async () => fs.existsSync(saved) && !(await state()).dirty, 10000, 'save');
   const savedJson = JSON.parse(fs.readFileSync(saved, 'utf8'));
-  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.14.0');
+  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.15.0');
   check('Saved design data equals the original', JSON.stringify(savedJson.input) === JSON.stringify(original.input));
   check('Saved name is the edited name', savedJson.name === 'Chakan desktop test', savedJson.name);
   check('Title no longer marked unsaved after saving', !/\*/.test(await title()), await title());
@@ -231,6 +231,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await clickMenu('run');
   await page.waitForFunction(() => !document.body.classList.contains('ss-stale') && !document.getElementById('run-busy'), null, { timeout: 180000 });
   check('Analyze > Run analysis brings the results up to date', await page.evaluate(() => !document.body.classList.contains('ss-stale')));
+  check('The analysis ran in the background worker', (await page.evaluate(() => window.StackStudioHost.calcMode())) === 'worker', await page.evaluate(() => window.StackStudioHost.calcMode()));
 
   // 6. Word report
   const docx = path.join(outDir, 'report.docx');

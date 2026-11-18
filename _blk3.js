@@ -292,8 +292,104 @@
   function manualRun(inp) { return isStructUI(inp) && lsGet('ss-autorun') !== '1'; }
   // the current result now belongs to the current inputs
   function adopt() { STATE.resultSig = JSON.stringify(STATE.input); STATE.stale = false; STATE.calcError = null; }
+  /* Background calculation. The analysis runs in a Web Worker built from this page's own engine script, so the
+     screen stays usable, a progress panel shows the stage, and Cancel stops it. The worker runs exactly what
+     solve() above runs (base-parts weight iteration, then the converged run) on a copy of the inputs and sends the
+     result back as plain data; the three helper functions a tower result carries are rebuilt here (the STAAD text is
+     prepared in the worker). If a worker cannot be started, the analysis runs here as before. */
+  var CALC = { worker: null, busy: false, id: 0, sig: null, input: null, noWorker: false, t0: 0 };
+  var WORKER_GLUE = [
+    'var lastStage = null, run = 0, id = 0;',
+    'Engine.setProgress(function (stage, frac) {',
+    '  if (frac === 0) run++;',
+    '  var key = run + "|" + stage; if (key === lastStage) return; lastStage = key;',
+    '  postMessage({ type: "progress", id: id, run: run, stage: stage, frac: frac });',
+    '});',
+    'onmessage = function (ev) {',
+    '  var m = ev.data; if (!m || m.type !== "solve") return;',
+    '  id = m.id; run = 0; lastStage = null;',
+    '  try {',
+    '    var input = m.input, resolution = Engine.resolveBasePartsWeight(input), r;',
+    '    if (resolution.converged) r = Engine.solve(Object.assign({}, input, { assumptions: Object.assign({}, input.assumptions, { assumedBasePartsKg: resolution.resolved }) }));',
+    '    else r = Engine.solve(input);',
+    '    var staad = null, staadError = null;',
+    '    if (r.tower && typeof r.tower.staadFile === "function") { try { staad = r.tower.staadFile(); } catch (e) { staadError = String(e && e.message || e); } }',
+    '    var ms = r.tower && r.tower.modes;',
+    '    if (ms && typeof ms.dofOf === "function") {',
+    '      var n = ms.Md ? ms.Md.length : 0, dof = new Int8Array(n), node = new Array(n);',
+    '      for (var a = 0; a < n; a++) { dof[a] = ms.dofOf(a); node[a] = ms.nodeOf(a); }',
+    '      delete ms.dofOf; delete ms.nodeOf; ms.__dof = dof; ms.__node = node;',
+    '    }',
+    '    postMessage({ type: "done", id: id, result: r, resolution: resolution, staad: staad, staadError: staadError });',
+    '  } catch (e) { postMessage({ type: "error", id: id, message: String(e && e.message || e) }); }',
+    '};'
+  ].join("\n");
+  function calcWorker() {
+    if (CALC.worker || CALC.noWorker) return CALC.worker;
+    try {
+      var src = Array.prototype.find.call(document.scripts, function (sc) { return /^\s*"use strict";\s*var Engine = /.test(sc.textContent); });
+      if (!src || typeof Worker === 'undefined') throw new Error('no worker support');
+      var url = URL.createObjectURL(new Blob([src.textContent, '\n;\n', WORKER_GLUE], { type: 'text/javascript' }));
+      CALC.worker = new Worker(url);
+      CALC.worker.onmessage = onCalcMessage;
+      CALC.worker.onerror = function (e) { e.preventDefault && e.preventDefault(); calcFailed('The background calculation stopped: ' + (e.message || 'unknown error')); };
+    } catch (e) { CALC.noWorker = true; CALC.worker = null; }
+    return CALC.worker;
+  }
+  // the tower result's helper functions, rebuilt from the plain data the worker sends
+  function reviveResult(r, msg) {
+    if (r && r.tower) {
+      var ms = r.tower.modes;
+      if (ms && ms.__dof) { var dof = ms.__dof, node = ms.__node; ms.dofOf = function (a) { return dof[a]; }; ms.nodeOf = function (a) { return node[a]; }; }
+      if (msg.staad != null || msg.staadError) {
+        var txt = msg.staad, err = msg.staadError;
+        Object.defineProperty(r.tower, 'staadFile', { enumerable: false, configurable: true, value: function () { if (err) throw new Error(err); return txt; } });
+      }
+    }
+    return r;
+  }
+  function onCalcMessage(ev) {
+    var m = ev.data; if (!m || m.id !== CALC.id) return;
+    if (m.type === 'progress') { showProgress(m); return; }
+    CALC.busy = false; showProgress(null);
+    var sentSig = CALC.sig, sentInput = CALC.input;
+    if (m.type === 'done') {
+      result = reviveResult(m.result, m);
+      STATE.basePartsResolution = m.resolution;
+      STATE.resultSig = sentSig; STATE.calcError = null;
+      STATE.stale = JSON.stringify(STATE.input) !== sentSig;   // edited while it ran: still out of date
+    } else {
+      STATE.stale = false;
+      STATE.calcError = { message: m.message, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : sentInput };
+    }
+    render(); rebuildModel(); showCalcError(); showStale();
+  }
+  function calcFailed(msg) {
+    if (CALC.worker) { try { CALC.worker.terminate(); } catch (e) {} CALC.worker = null; }
+    CALC.busy = false; showProgress(null);
+    STATE.calcError = { message: msg, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : STATE.input };
+    render(); showCalcError(); showStale();
+  }
+  function cancelAnalysis() {
+    if (!CALC.busy) return;
+    if (CALC.worker) { try { CALC.worker.terminate(); } catch (e) {} CALC.worker = null; }
+    CALC.busy = false; CALC.id++; showProgress(null);
+    STATE.stale = JSON.stringify(STATE.input) !== STATE.resultSig;
+    render(); showCalcError(); showStale();
+  }
+  window.__ssCancel = cancelAnalysis;
   function runAnalysis() {
     if (!STATE.stale && !STATE.calcError) return;
+    var sig = JSON.stringify(STATE.input);
+    if (CALC.busy) { if (sig === CALC.sig) return; cancelAnalysis(); }   // inputs changed since this run started: restart
+    var w = calcWorker();
+    if (!w) return runAnalysisHere();
+    CALC.busy = true; CALC.id++; CALC.sig = sig; CALC.input = JSON.parse(sig); CALC.t0 = Date.now();
+    showProgress({ run: 1, stage: 'Starting', frac: 0 });
+    w.postMessage({ type: 'solve', id: CALC.id, input: CALC.input });
+  }
+  // fallback: the same calculation on this thread (the screen waits)
+  function runAnalysisHere() {
     var good = STATE.calcError ? STATE.calcError.goodInput : JSON.parse(STATE.resultSig || 'null');
     setBusyNote('Running the analysis' + (STATE.input.support && STATE.input.support.type === 'guyed' ? ' (guys)...' : ' (tower)...'));
     requestAnimationFrame(function () {
@@ -304,6 +400,29 @@
         render(); rebuildModel(); showCalcError(); showStale();
       }, 30);
     });
+  }
+  /* Progress panel (bottom right). The bar counts analysis runs (the base-parts weight iteration usually needs
+     about three) and the stage within the run; it is an estimate, the stage names are exact. */
+  function showProgress(m) {
+    var p = document.getElementById('calc-progress');
+    if (!m) { if (p) p.remove(); return; }
+    if (!p) {
+      p = document.createElement('div'); p.id = 'calc-progress'; p.setAttribute('role', 'status');
+      p.style.cssText = 'position:fixed;right:18px;bottom:34px;z-index:8600;width:320px;background:var(--ink,#fff);color:var(--fg,#142233);' +
+        'border:1px solid #b9c9dc;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:12px 14px;font:13px/1.35 var(--display,Arial,sans-serif)';
+      p.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Running the analysis</b><span id="cp-time" style="font:11px var(--mono,monospace);color:#6b7c8f"></span></div>' +
+        '<div id="cp-stage" style="font-size:12px;color:#33475b;margin:6px 0 8px;min-height:16px"></div>' +
+        '<div style="height:8px;background:#e3eaf2;border-radius:4px;overflow:hidden"><div id="cp-bar" style="height:100%;width:0;background:#1769aa;transition:width .3s"></div></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:9px"><span style="font-size:11px;color:#6b7c8f">You can keep working while it runs.</span>' +
+        '<button id="cp-cancel" style="cursor:pointer;background:#fff;border:1px solid #c7d3e0;border-radius:4px;padding:4px 10px;font:12px var(--display,Arial,sans-serif)">Cancel</button></div>';
+      document.body.appendChild(p);
+      p.querySelector('#cp-cancel').onclick = cancelAnalysis;
+      clearInterval(CALC.timer);
+      CALC.timer = setInterval(function () { var t = document.getElementById('cp-time'); if (!t) { clearInterval(CALC.timer); return; } t.textContent = Math.round((Date.now() - CALC.t0) / 1000) + ' s'; }, 500);
+    }
+    var runs = Math.max(3, m.run || 1), done = ((m.run || 1) - 1 + (m.frac || 0)) / runs;
+    p.querySelector('#cp-stage').textContent = 'Run ' + (m.run || 1) + ' \u00B7 ' + m.stage;
+    p.querySelector('#cp-bar').style.width = Math.max(3, Math.min(97, Math.round(done * 100))) + '%';
   }
   window.__ssRun = runAnalysis;
   function setBusyNote(text) {
@@ -351,6 +470,7 @@
   }
   document.addEventListener('keydown', function (e) {
     if (e.key === 'F5') { e.preventDefault(); if (STATE.stale || STATE.calcError) runAnalysis(); }
+    if (e.key === 'Escape' && CALC.busy) cancelAnalysis();
   });
   (function () {
     var css = document.createElement('style');
@@ -390,6 +510,7 @@
     bar.appendChild(txt); bar.appendChild(back);
   }
   function calcBlocked() {
+    if (CALC.busy) { alert('The analysis is still running. Wait for it to finish, then try again.'); return true; }
     if (STATE.stale && !STATE.calcError) {
       alert('The results are out of date: the inputs changed after the last analysis.\n\nPress Run analysis (F5) first, so the report and files match the inputs.');
       return true;
@@ -6250,6 +6371,10 @@
      Unused in the browser. */
   window.StackStudioHost = {
     designName: function () { return STATE.designName || 'Untitled design'; },
+    // for the automated tests: the result now on screen, and whether an analysis is running
+    currentResult: function () { return result; },
+    isCalculating: function () { return CALC.busy; },
+    calcMode: function () { return CALC.noWorker ? 'screen' : (CALC.worker ? 'worker' : 'not started'); },
     signature: function () { return (STATE.designName || '') + '\n' + JSON.stringify(STATE.input); },
     fileText: function () {
       return JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2);
