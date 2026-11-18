@@ -47,6 +47,16 @@ The installer appears as `desktop\dist\Stack-Studio-Setup-<version>.exe`.
 `npm run dist` refuses to build if the engine version in `../stack-studio.html` and the version in
 `package.json` differ, so update `"version"` in `package.json` with each release.
 
+## Building the installer on Linux
+
+Works with Wine installed. If Wine fails on the build machine (for example "free(): invalid pointer"), extract the
+uninstaller without Wine:
+
+```
+node patch-builder.js
+SS_NO_WINE=1 npm run dist
+```
+
 ## Run and test without installing
 
 ```
