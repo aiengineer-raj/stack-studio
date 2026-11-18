@@ -68,8 +68,9 @@ fs.writeFileSync(path.join(fontOut, 'fonts.css'), css);
 // 3. No Firebase sign-in in the desktop program; connect the File menu instead
 html = replaceOnce(html,
   '<script type="module" src="./firebase-bridge.js"></script>',
-  '<script src="desktop-host.js"></script>', 'firebase-bridge tag');
+  '<script src="desktop-host.js"></script><script src="start-screen.js"></script>', 'firebase-bridge tag');
 fs.copyFileSync(path.join(__dirname, 'desktop-host.js'), path.join(out, 'desktop-host.js'));
+fs.copyFileSync(path.join(__dirname, 'start-screen.js'), path.join(out, 'start-screen.js'));
 
 // 4. Nothing may still load from the internet
 const external = [];

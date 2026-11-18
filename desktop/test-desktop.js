@@ -35,6 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
+  const jobTextAtStart = fs.readFileSync(jobFile, 'utf8');
 
   const app = await electron.launch({
     // STACK_EXE = a packed program to test instead of the source folder
@@ -46,6 +47,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const page = await app.firstWindow();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  const pageDialogs = [];
+  page.on('dialog', (d) => { pageDialogs.push(d.message().split('\n')[0]); d.dismiss().catch(() => {}); });
 
   const state = () => app.evaluate(() => global.__stackDesktopTest.state());
   const clickMenu = (id) => app.evaluate(({ Menu }, id) => { Menu.getApplicationMenu().getMenuItemById(id).click(); }, id);
@@ -77,8 +80,94 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Bundled fonts loaded (Archivo, IBM Plex Mono)', boot.archivo && boot.plex);
   check('Sign out button hidden', boot.signoutHidden);
   check('Page menu row folded away (only the Windows menu shows)', boot.pageMenuHidden && boot.toolbarTop < 20, 'toolbar at ' + boot.toolbarTop + ' px');
-  check('Engine version 4.11.1', boot.engine === '4.11.1', boot.engine);
+  check('Engine version 4.12.0', boot.engine === '4.12.0', boot.engine);
   await page.screenshot({ path: path.join(outDir, '1-start.png') });
+
+  // 1b. Start screen and New design window
+  const shown = () => page.evaluate(() => window.__stackStart && window.__stackStart.isShown());
+  check('Start screen shows when the program opens', await shown());
+  const projDir = path.join(outDir, 'Projects', 'Z-27-099 Test chimney');   // does not exist yet
+  await page.click('.ss-type[data-type="structural"]');
+  await page.waitForSelector('#ss-name');
+  await page.fill('#ss-name', 'Desktop test tower stack');
+  await page.fill('#ss-job', 'Z-27-099');
+  await page.fill('#ss-client', 'Test client');
+  await page.fill('#ss-site', 'Pune');
+  await page.fill('#ss-prep', 'R. Patil');
+  await page.fill('#ss-chk', 'A. Checker');
+  await page.fill('#ss-folder', projDir);
+  await page.dispatchEvent('#ss-folder', 'input');
+  const preview = await page.textContent('#ss-file');
+  check('New design window shows where the file will be saved', preview.includes(path.join(projDir, 'Desktop test tower stack.stack')), preview);
+  await page.screenshot({ path: path.join(outDir, '1b-new-design.png') });
+  await app.evaluate(({ dialog }) => { global.__asked = []; dialog.showMessageBox = async (_w, o) => { global.__asked.push(o.message); return { response: 0 }; }; });
+  await page.click('#ss-create');
+  const newFile = path.join(projDir, 'Desktop test tower stack.stack');
+  await waitFor(async () => fs.existsSync(newFile) && (await state()).currentPath === newFile, 120000, 'new design saved');
+  await sleep(1500);
+  const asked1 = await app.evaluate(() => global.__asked.slice());
+  check('Missing folder: asks, then creates it', asked1.length === 1 && /does not exist/.test(asked1[0]) && fs.existsSync(projDir), asked1.join(' | '));
+  const nf = JSON.parse(fs.readFileSync(newFile, 'utf8'));
+  check('New design saved in the chosen folder straight away', nf.format === 'stack-studio-design' && nf.name === 'Desktop test tower stack');
+  check('Job details written into the design', nf.input.project.orderNo === 'Z-27-099' && nf.input.project.client === 'Test client' &&
+    nf.input.project.site === 'Pune' && nf.input.project.preparedBy === 'R. Patil' && nf.input.project.checkedBy === 'A. Checker');
+  check('Chosen type applied with a tower fitted (structure supported)', nf.input.support.type === 'structural' && !!nf.input.support.tower);
+  check('Start screen closes after creating', !(await shown()));
+  check('Title shows the new file, not marked unsaved', /Desktop test tower stack\.stack\) - Stack Studio$/.test(await title()) && !(await state()).dirty, await title());
+  await page.screenshot({ path: path.join(outDir, '1c-created.png') });
+
+  // Same name again: asks before replacing; Cancel leaves the file alone
+  const before = fs.statSync(newFile).mtimeMs;
+  await clickMenu('new');
+  await page.waitForSelector('#ss-name');
+  check('File > New design opens the New design window', await shown());
+  const remembered = await page.evaluate(() => [document.getElementById('ss-prep').value, document.getElementById('ss-chk').value, document.getElementById('ss-folder').value]);
+  check('Prepared / checked by and folder remembered', remembered[0] === 'R. Patil' && remembered[1] === 'A. Checker' && remembered[2] === projDir, remembered.join(' | '));
+  await page.fill('#ss-name', 'Desktop test tower stack');
+  await app.evaluate(({ dialog }) => { global.__asked = []; dialog.showMessageBox = async (_w, o) => { global.__asked.push(o.message); return { response: 1 }; }; });
+  await page.click('#ss-create');
+  await sleep(1500);
+  const asked2 = await app.evaluate(() => global.__asked.slice());
+  check('Existing file: asks before replacing; Cancel keeps it', asked2.length === 1 && /already exists/.test(asked2[0]) && fs.statSync(newFile).mtimeMs === before, asked2.join(' | '));
+
+  // Guyed type, and a copy of a saved design (the New design window is still open)
+  await page.fill('#ss-name', 'Desktop test guyed');
+  await page.check('input[name=ss-type][value=guyed]');
+  await page.click('#ss-create');
+  const guyFile = path.join(projDir, 'Desktop test guyed.stack');
+  await waitFor(async () => fs.existsSync(guyFile) && (await state()).currentPath === guyFile, 120000, 'guyed design saved');
+  const gf = JSON.parse(fs.readFileSync(guyFile, 'utf8'));
+  check('Guyed type applied with guy levels fitted', gf.input.support.type === 'guyed' && !!(gf.input.support.guyed && gf.input.support.guyed.levels && gf.input.support.guyed.levels.length));
+  await clickMenu('new');
+  await page.waitForSelector('#ss-name');
+  await page.check('input[name=ss-from][value=copy]');
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, jobFile);
+  await page.click('#ss-copyb');
+  await waitFor(async () => (await page.inputValue('#ss-copy')) === jobFile, 10000, 'copy chosen');
+  await page.fill('#ss-name', 'Chakan copy');
+  await page.fill('#ss-job', 'Z-27-100');
+  await page.click('#ss-create');
+  const copyFile = path.join(projDir, 'Chakan copy.stack');
+  await waitFor(async () => fs.existsSync(copyFile) && (await state()).currentPath === copyFile, 120000, 'copy saved');
+  const cf = JSON.parse(fs.readFileSync(copyFile, 'utf8'));
+  const chk = await page.evaluate((t) => window.Engine.fromFile(t).input, fs.readFileSync(jobFile, 'utf8'));
+  const strip = (i) => { const c = JSON.parse(JSON.stringify(i)); delete c.project; return JSON.stringify(c); };
+  check('Copy of a saved design: same design data, new name and job number', cf.name === 'Chakan copy' && cf.input.project.orderNo === 'Z-27-100' && strip(cf.input) === strip(chk));
+  check('The copied-from file is not changed', fs.readFileSync(jobFile, 'utf8') === jobTextAtStart);
+
+  // Close design returns to the start screen; recent list opens the design
+  await page.evaluate(() => window.__stackStart.hide());
+  await clickMenu('close');
+  await waitFor(shown, 10000, 'start screen after close');
+  check('File > Close design returns to the start screen', await shown());
+  await page.waitForSelector('#ss-recent .ss-row');
+  const recentText = await page.textContent('#ss-recent');
+  check('Recent designs lists the new design with its folder', recentText.includes('Desktop test tower stack') && recentText.includes(projDir));
+  await page.screenshot({ path: path.join(outDir, '1d-start-recent.png') });
+  await page.click(`#ss-recent .ss-row[title="${newFile.replace(/\\/g, '\\\\')}"]`);
+  await waitFor(async () => (await state()).currentPath === newFile && !(await shown()), 60000, 'open from recent');
+  check('Clicking a recent design opens it', true);
+  await sleep(1500);
 
   // 2. File > Open
   await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, jobFile);
@@ -106,7 +195,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await clickMenu('save-as');
   await waitFor(async () => fs.existsSync(saved) && !(await state()).dirty, 10000, 'save');
   const savedJson = JSON.parse(fs.readFileSync(saved, 'utf8'));
-  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.11.1');
+  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.12.0');
   check('Saved design data equals the original', JSON.stringify(savedJson.input) === JSON.stringify(original.input));
   check('Saved name is the edited name', savedJson.name === 'Chakan desktop test', savedJson.name);
   check('Title no longer marked unsaved after saving', !/\*/.test(await title()), await title());

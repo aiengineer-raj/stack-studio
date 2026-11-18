@@ -2,6 +2,10 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.12.0
+
+Desktop program: a start screen when the program opens, like STAAD. New design by type (self-supported, structure supported, guyed), Open design, and Recent designs with folder, date and engine version. The New design window takes the design name, job number, client, site, document number, prepared and checked by, the type, and whether to start from standard values or a copy of a saved design. The user chooses the folder to save in with Browse; the design is saved there straight away. File > Close design returns to the start screen; File > New design opens the New design window. Word report, DXF and STAAD files default to the design's own folder. Prepared by / Checked by are remembered for the next new design. No calculation change.
+
 ## 4.11.1
 
 Speed: structure supported jobs recalculate faster after every change, including switching the support type (Chakan about 2.2 times, Ankleshwar about 1.4 times). The raft sizing skips the bending-grid calculation for trial sizes that already fail on soil pressure, overturning or sliding, since those can never be chosen; on Chakan that was 207 of 239 trials per run. The base-parts weight iteration reuses its first run instead of repeating it. Every result is identical to 4.11.0: the complete result of all 24 saved jobs and test cases was compared value by value (only the elapsed-time field differs). Desktop program rebuilt as 4.11.1.

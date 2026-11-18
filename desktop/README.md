@@ -6,6 +6,10 @@ The same Stack Studio as the website, packed as a Windows program for Veda staff
 - Works with no internet. three.js and the fonts are packed inside; nothing is fetched from the web
   (the program blocks any attempt, and the test checks it).
 - No sign-in.
+- **Start screen** when the program opens: New design by type (self-supported, structure supported, guyed),
+  Open design, and Recent designs. The **New design** window takes the design name, job details and type,
+  starts from standard values or a copy of a saved design, and saves to a folder the user chooses (Browse).
+  File > Close design returns to the start screen.
 - **File** menu: New, Open, Open recent, Save (Ctrl+S), Save as, Export Word report, Print report.
 - Designs save as `.stack` files wherever you choose. A `.stack` file is the same JSON as the web
   **Export** (`.stack.json`), so files move freely between the website and the program.
@@ -23,8 +27,9 @@ unchanged apart from the three swaps listed at the top of that file.
 | `main.js` | The program: window, menus, Open/Save, Save dialogs, offline guard |
 | `preload.js` | The only link between the page and the program (no file access for the page) |
 | `desktop-host.js` | Runs inside the page: skips sign-in, connects the File menu |
+| `start-screen.js` | Runs inside the page: start screen and New design window |
 | `prepare.js` | Builds `app/` from `../stack-studio.html` for offline use; fails if anything still loads from the internet |
-| `test-desktop.js` | Runs the real program and checks 20 things (see the top of the file) |
+| `test-desktop.js` | Runs the real program and checks 37 things (see the top of the file) |
 | `build/icon.ico` | Program icon (Veda mark) |
 
 ## Build the installer (Windows, office computer)
@@ -46,7 +51,7 @@ The installer appears as `desktop\dist\Stack-Studio-Setup-<version>.exe`.
 
 ```
 npm start          (runs the program from the source)
-npm test           (runs the 20 automated checks)
+npm test           (runs the 37 automated checks)
 ```
 
 ## Releasing a new version

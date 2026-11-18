@@ -5955,8 +5955,21 @@
       loadOutcome(Engine.fromFile(String(text)), label || 'file');
       return STATE.designName;
     },
-    newDesign: function () {
-      loadOutcome({ input: JSON.parse(JSON.stringify(Engine.defaultInput)), name: 'Untitled design', notes: [] }, 'new');
+    // opts (optional): { name, project: { client, site, orderNo, preparedBy, checkedBy, ... } }
+    newDesign: function (opts) {
+      opts = opts || {};
+      var input = JSON.parse(JSON.stringify(Engine.defaultInput));
+      if (opts.project) input.project = Object.assign({}, input.project, opts.project);
+      loadOutcome({ input: input, name: opts.name || 'Untitled design', notes: [] }, 'new');
+    },
+    // A new design that starts as a copy of a saved one, with a new name and project details.
+    newFromText: function (text, opts) {
+      opts = opts || {};
+      var o = Engine.fromFile(String(text));
+      if (opts.project) o.input.project = Object.assign({}, o.input.project, opts.project);
+      if (opts.name) o.name = opts.name;
+      loadOutcome(o, opts.label || 'a copied design');
+      return STATE.designName;
     }
   };
 

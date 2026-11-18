@@ -122,8 +122,19 @@ async function confirmDiscard() {
   return saveDesign(false);
 }
 
+/* File > New design: the New design window (name, type, folder) on the start screen. */
 async function newDesign() {
   if (!(await confirmDiscard())) return;
+  if (await resetToBlank()) sendPage('show-start', { newDesign: true });
+}
+
+/* File > Close design: back to the start screen. */
+async function closeDesign() {
+  if (!(await confirmDiscard())) return;
+  if (await resetToBlank()) sendPage('show-start', {});
+}
+
+async function resetToBlank() {
   try {
     const r = await askPage('new');
     if (!r.ok) throw new Error(r.error);
@@ -131,7 +142,16 @@ async function newDesign() {
     designName = r.name;
     savedSig = currentSig = r.sig;
     updateTitle();
-  } catch (err) { showError('Could not start a new design.', err); }
+    return true;
+  } catch (err) { showError('Could not close the design.', err); return false; }
+}
+
+function sendPage(cmd, arg) { if (win && pageReady) win.webContents.send('page-command', cmd, arg === undefined ? 0 : arg); }
+
+/* Folder of the open design, else the last folder used. */
+function workDir() {
+  if (currentPath && fs.existsSync(path.dirname(currentPath))) return path.dirname(currentPath);
+  return lastDir();
 }
 
 async function openFile(file) {
@@ -146,12 +166,13 @@ async function openFile(file) {
     rememberDir(file);
     addRecent(file);
     updateTitle();
+    sendPage('hide-start');
     return true;
   } catch (err) { showError(`Could not open ${path.basename(file)}.`, err); return false; }
 }
 
 async function openDialog() {
-  if (!(await confirmDiscard())) return;
+  if (!(await confirmDiscard())) return false;
   const r = await dialog.showOpenDialog(win, {
     title: 'Open design',
     defaultPath: lastDir(),
@@ -161,8 +182,8 @@ async function openDialog() {
       { name: 'All files', extensions: ['*'] }
     ]
   });
-  if (r.canceled || !r.filePaths.length) return;
-  await openFile(r.filePaths[0]);
+  if (r.canceled || !r.filePaths.length) return false;
+  return openFile(r.filePaths[0]);
 }
 
 async function openRecent(file) {
@@ -181,7 +202,7 @@ async function saveDesign(forceAsk) {
   if (!file) {
     const r = await dialog.showSaveDialog(win, {
       title: 'Save design',
-      defaultPath: path.join(lastDir(), safeFileStem(designName) + '.stack'),
+      defaultPath: path.join(workDir(), safeFileStem(designName) + '.stack'),
       filters: [
         { name: 'Stack Studio design', extensions: ['stack'] },
         { name: 'Stack Studio design (web format name)', extensions: ['json'] }
@@ -227,6 +248,95 @@ async function about() {
   });
 }
 
+/* ---------- Start screen requests (start-screen.js) ---------- */
+
+function recentInfo() {
+  return (settings().recent || []).slice(0, MAX_RECENT).map((f) => {
+    const row = { path: f, exists: false };
+    try {
+      const st = fs.statSync(f);
+      row.exists = st.isFile();
+      row.mtime = st.mtimeMs;
+      if (st.size < 5e6) {
+        const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+        row.name = j.name || '';
+        row.engineVersion = j.engineVersion || '';
+      }
+    } catch { /* missing or not readable: shown as not found */ }
+    return row;
+  });
+}
+
+async function hostCall(name, arg) {
+  if (name === 'start-info') {
+    const s = settings();
+    return { recent: recentInfo(), lastDir: lastDir(), preparedBy: s.preparedBy || '', checkedBy: s.checkedBy || '', version: app.getVersion() };
+  }
+  if (name === 'browse-folder') {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose the folder to save the design in',
+      defaultPath: arg && fs.existsSync(arg) ? arg : lastDir(),
+      properties: ['openDirectory', 'createDirectory']
+    });
+    return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+  }
+  if (name === 'browse-design') {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose the design to copy',
+      defaultPath: lastDir(),
+      properties: ['openFile'],
+      filters: [{ name: 'Stack Studio design', extensions: DESIGN_EXT }, { name: 'All files', extensions: ['*'] }]
+    });
+    if (r.canceled || !r.filePaths.length) return null;
+    const f = r.filePaths[0];
+    try {
+      const text = fs.readFileSync(f, 'utf8');
+      let nm = ''; try { nm = JSON.parse(text).name || ''; } catch { /* checked when copied */ }
+      return { path: f, text, name: nm };
+    } catch (err) { showError(`Could not read ${f}.`, err); return null; }
+  }
+  if (name === 'target') {
+    const folder = String((arg && arg.folder) || '').trim();
+    if (!folder) return { error: 'Choose the folder to save the design in.' };
+    if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
+      const r = await dialog.showMessageBox(win, {
+        type: 'question', title: 'Stack Studio', message: 'This folder does not exist yet. Create it?',
+        detail: folder, buttons: ['Create folder', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true
+      });
+      if (r.response !== 0) return { cancel: true };
+      try { fs.mkdirSync(folder, { recursive: true }); } catch (err) { return { error: 'Could not create the folder: ' + err.message }; }
+    }
+    const file = path.join(folder, safeFileStem(arg.name) + '.stack');
+    if (fs.existsSync(file)) {
+      const r = await dialog.showMessageBox(win, {
+        type: 'warning', title: 'Stack Studio', message: `"${path.basename(file)}" already exists in this folder. Replace it?`,
+        detail: file, buttons: ['Replace', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true
+      });
+      if (r.response !== 0) return { cancel: true };
+    }
+    return { path: file };
+  }
+  if (name === 'save-new') {
+    const file = arg && arg.path;
+    try {
+      const r = await askPage('get-file');
+      if (!r.ok) throw new Error(r.error);
+      writeAtomic(file, r.text);
+      currentPath = file;
+      designName = r.name;
+      savedSig = currentSig = r.sig;
+      const s = settings(); s.preparedBy = arg.preparedBy || ''; s.checkedBy = arg.checkedBy || ''; saveSettings(s);
+      rememberDir(file);
+      addRecent(file);
+      updateTitle();
+      return { ok: true };
+    } catch (err) { return { ok: false, error: 'Could not save the design: ' + ((err && err.message) || err) }; }
+  }
+  if (name === 'open-path') return { ok: await openFile(arg) };
+  if (name === 'open-dialog') return { ok: await openDialog() };
+  return null;
+}
+
 /* ---------- Menu ---------- */
 
 function buildMenu() {
@@ -235,7 +345,7 @@ function buildMenu() {
     {
       label: '&File',
       submenu: [
-        { id: 'new', label: '&New design', accelerator: 'CmdOrCtrl+N', click: newDesign },
+        { id: 'new', label: '&New design...', accelerator: 'CmdOrCtrl+N', click: newDesign },
         { id: 'open', label: '&Open...', accelerator: 'CmdOrCtrl+O', click: openDialog },
         {
           label: 'Open &recent',
@@ -243,6 +353,8 @@ function buildMenu() {
             ? recent.map((f) => ({ label: f, click: () => openRecent(f) }))
             : [{ label: '(none yet)', enabled: false }]
         },
+        { type: 'separator' },
+        { id: 'close', label: '&Close design', accelerator: 'CmdOrCtrl+W', click: closeDesign },
         { type: 'separator' },
         { id: 'save', label: '&Save', accelerator: 'CmdOrCtrl+S', click: () => saveDesign(false) },
         { id: 'save-as', label: 'Save &as...', accelerator: 'CmdOrCtrl+Shift+S', click: () => saveDesign(true) },
@@ -362,7 +474,7 @@ if (!app.requestSingleInstanceLock()) {
       const ext = path.extname(name).replace('.', '') || '*';
       item.setSaveDialogOptions({
         title: 'Save file',
-        defaultPath: path.join(lastDir(), name),
+        defaultPath: path.join(workDir(), name),
         filters: [{ name: ext.toUpperCase() + ' file', extensions: [ext] }, { name: 'All files', extensions: ['*'] }]
       });
       item.once('done', (_ev, state) => {
@@ -379,6 +491,7 @@ if (!app.requestSingleInstanceLock()) {
       } catch { /* leave as not dirty */ }
       updateTitle();
       if (pendingOpen) { const f = pendingOpen; pendingOpen = null; openFile(f); }
+      else sendPage('show-start', {});
     });
     ipcMain.on('design-changed', (_e, sig, name) => {
       currentSig = sig;
@@ -386,6 +499,7 @@ if (!app.requestSingleInstanceLock()) {
       if (savedSig === null) savedSig = sig;
       updateTitle();
     });
+    ipcMain.handle('host-call', (_e, name, arg) => hostCall(name, arg));
     ipcMain.on('page-reply', (_e, id, payload) => {
       const w = waiting.get(id);
       if (w) { waiting.delete(id); w.resolve(payload); }
