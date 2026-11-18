@@ -2212,7 +2212,7 @@ body:has(.app) { background:#d4d0c8; font-size:11px; }
       <button id="u-si" aria-pressed="false">SI</button>
     </div>
     <span id="overall"></span>
-    <button class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" onclick="window.print()">Print report</button>
+    <button class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" onclick="window.__ssPrint ? window.__ssPrint() : window.print()">Print report</button>
     <button id="f-word" class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" title="Download the report as a Word file (.docx)" onclick="window.exportWordReport&&window.exportWordReport(this)">Word report</button>
     <button id="f-signout" class="pill" style="cursor:pointer;background:none;color:var(--fg-2)" title="Sign out of your account">Sign out</button>
   </header>
@@ -4685,6 +4685,7 @@ var Engine = (() => {
     const idx = new Map(ids.map((id, i) => [id, i])); const n = ids.length * 6;
     const restrained = new Uint8Array(n);
     for (const [id, f3] of model.supports) for (let d = 0; d < 6; d++) if (f3[d]) restrained[idx.get(id) * 6 + d] = 1;
+    for (const id of model.twistLock || []) restrained[idx.get(id) * 6 + 4] = 1;   // see buildTower: stack twist about its own axis
     const mem = new Map(); const K = new Float64Array(n * n);
     for (const m of model.members) {
       const { L, R } = twAxes(model.nodes.get(m.i), model.nodes.get(m.j));
@@ -4989,11 +4990,16 @@ var Engine = (() => {
     const supports = new Map(); const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
     supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    // A pinned stack base leaves the stack free to twist about its own axis: the tie struts are radial and pinned at
+    // the stack, so nothing resists that twist and the stiffness matrix is singular (whether the solver notices depends
+    // on round-off). The twist carries no load, so it is held at the base in the analysis only (as STAAD does for a zero-
+    // stiffness direction); the support itself stays PINNED in the report and the STAAD file.
+    const twistLock = T.stackBase === "pinned" ? [stackNodes[0]] : [];
     const editLog = applyTowerEdits(T, nodes, members, addMember);
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
     const lo = (y) => c - wAt(y) / 2, hi = (y) => c + wAt(y) / 2;
-    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights: [], hatches: [], railGaps: [],
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, twistLock, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights: [], hatches: [], railGaps: [],
       tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern, tri: true, nLegs: 3, inside, legXZ, pfAt, paAt, editLog,
       ladderMoved: p0 !== "stack" && p0 !== "outside" };
   }
@@ -5179,11 +5185,16 @@ var Engine = (() => {
     const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
     supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    // A pinned stack base leaves the stack free to twist about its own axis: the tie struts are radial and pinned at
+    // the stack, so nothing resists that twist and the stiffness matrix is singular (whether the solver notices depends
+    // on round-off). The twist carries no load, so it is held at the base in the analysis only (as STAAD does for a zero-
+    // stiffness direction); the support itself stays PINNED in the report and the STAAD file.
+    const twistLock = T.stackBase === "pinned" ? [stackNodes[0]] : [];
     // orphan check
     const editLog = applyTowerEdits(T, nodes, members, addMember);
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
-    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights, hatches, railGaps,
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, twistLock, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights, hatches, railGaps,
       editLog, tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern };
   }
 
@@ -5497,7 +5508,7 @@ var Engine = (() => {
     const t0 = Date.now();
     const tw = ctx ? ctx.tw : buildTower(input, segments, E_stack);
     const T = tw.T;
-    const fa = ctx ? ctx.fa : frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
+    const fa = ctx ? ctx.fa : frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports, twistLock: tw.twistLock });
     const { cases, zones, shares } = towerLoadCases(input, tw, loads, stackWind, ka);
     for (const lc of cases) fa.run(lc);
     // second-order (P-delta) run of the wind cases: geometric stiffness from the gravity axial forces of the design loads
@@ -5508,7 +5519,7 @@ var Engine = (() => {
       for (const m of tw.members) { const e = fa.members.get(m.id); const nm = (fa.station("DL", m.id, e.L / 2)[0] + fa.station("LL", m.id, e.L / 2)[0]) * gam; if (Math.abs(nm) > 1e-6) geoN.set(m.id, nm); }
       const topN = tw.stackNodes[tw.stackNodes.length - 1], legTop = tw.levelNodes.get(tw.top).legs;
       const d1 = {}; for (const lc of cases.filter((c3) => c3.set)) { d1[lc.id] = { stack: Math.hypot(...[0, 2].map((k) => fa.disp(lc.id, topN)[k])), tower: Math.max(...legTop.map((n2) => Math.hypot(fa.disp(lc.id, n2)[0], fa.disp(lc.id, n2)[2]))), legs: tw.legBase.map((n2) => fa.results.get(lc.id).reactions.get(n2)[1]) }; }
-      const fa2 = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports }, { geoN });
+      const fa2 = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports, twistLock: tw.twistLock }, { geoN });
       let ampS = 1, ampT = 1, ampL = 1, gov = null;
       for (const lc of cases.filter((c3) => c3.set)) {
         const res = fa2.run(lc); fa.results.set(lc.id, res);
@@ -6319,7 +6330,7 @@ var Engine = (() => {
 
   function towerModal(input, segments, loads, E_stack, refStackForces) {
     const tw = buildTower(input, segments, E_stack);
-    const fa = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
+    const fa = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports, twistLock: tw.twistLock });
     const { cases } = towerLoadCases(input, tw, loads, {}, 1);
     fa.run(cases.find((c3) => c3.id === "DL"));
     const Fdl = fa.results.get("DL").applied; const mass = new Map();
@@ -6340,7 +6351,7 @@ var Engine = (() => {
     // stack base envelope: the pinned base is the more flexible frame; its lower frequency governs gust and vortex checks
     if (towerConfig(input).stackBase === "envelope") {
       const inP = { ...input, support: { ...input.support, tower: { ...(input.support?.tower || {}), stackBase: "pinned" } } };
-      const twP = buildTower(inP, segments, E_stack); const faP = frameAnalyse({ nodes: twP.nodes, members: twP.members, supports: twP.supports });
+      const twP = buildTower(inP, segments, E_stack); const faP = frameAnalyse({ nodes: twP.nodes, members: twP.members, supports: twP.supports, twistLock: twP.twistLock });
       const casesP = towerLoadCases(inP, twP, loads, {}, 1).cases; faP.run(casesP.find((c3) => c3.id === "DL"));
       const FdP = faP.results.get("DL").applied; const massP = new Map(); faP.ids.forEach((id, k) => { const w = Math.abs(FdP[k * 6 + 1]); if (w) massP.set(id, w / 9.80665); });
       const msP = faP.modes(massP, 6), modeP = msP[0];
@@ -7796,9 +7807,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.12.0";
+  var ENGINE_VERSION = "4.12.1";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
     { version: "4.12.0", change: "Desktop program: start screen (new design by type, open, recent designs) and a New design window where the user names the design, enters job details and chooses the folder to save it in. Web page: the desktop connector can start a new design with project details or as a copy of a saved one. No calculation change." },
     { version: "4.11.1", change: "Speed: structure supported jobs recalculate faster (about 2 times on Chakan) after every change, including switching the support type. The raft sizing no longer works out the bending grid for trial sizes that already fail on soil pressure, overturning or sliding (they can never be chosen), and the base-parts weight iteration reuses its first run instead of repeating it. Every result is identical to 4.11.0 (checked on all saved jobs)." },
     { version: "4.11.0", change: "Structure supported stacks: tap any tower member in the 3D model to identify it. The member turns yellow and a card shows its number, type, section, position (leg or face), level, joints, length, slenderness, largest tension and compression, governing case and stress ratio. The numbers are the same as report Appendix A." },
@@ -12310,12 +12322,19 @@ var COURSE_GAP = 0.38;
     }
     try {
       result = solve(STATE.input);
+      STATE.calcError = null;
       STATE.history.push(prev);
       if (STATE.history.length > 25) STATE.history.shift();
     } catch (e) {
+      // The new values cannot be calculated. Say so on screen: everything shown is still the previous result,
+      // so the inputs and the results no longer match until the value is corrected or the change is undone.
       console.warn('Design not solvable with these values yet:', e);
+      STATE.calcError = { message: String((e && e.message) || e), goodInput: STATE.calcError ? STATE.calcError.goodInput : prev };
+      STATE.history.push(prev);
+      if (STATE.history.length > 25) STATE.history.shift();
     }
     render();
+    showCalcError();
     if (!REDUCED && scene && modelGroup && canMorph(before, result)) morphModel(before, result);
     else rebuildModel();
   }
@@ -12329,12 +12348,48 @@ var COURSE_GAP = 0.38;
     setTimeout(function () { button.textContent = was; button.classList.remove('saved'); }, 1600);
   }
 
+  /* Red bar across the screen while the inputs cannot be calculated (see recompute). */
+  function showCalcError() {
+    var bar = document.getElementById('calc-error');
+    if (!STATE.calcError) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'calc-error';
+      bar.setAttribute('role', 'alert');
+      bar.style.cssText = 'position:fixed;left:50%;top:44px;transform:translateX(-50%);z-index:8000;max-width:min(900px,92vw);' +
+        'background:#b3261e;color:#fff;border-radius:6px;padding:10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.25);' +
+        'font:13px/1.4 var(--display,Arial,sans-serif);display:flex;gap:14px;align-items:center';
+      document.body.appendChild(bar);
+    }
+    bar.innerHTML = '';
+    var txt = document.createElement('div');
+    txt.innerHTML = '<b>These values cannot be calculated.</b> The results, checks and 3D on screen are still for the previous values, ' +
+      'so they do not match the inputs. Correct the value or go back. Reports are blocked until then.' +
+      '<div style="opacity:.85;font-size:12px;margin-top:3px">Reason: ' + escH(STATE.calcError.message) + '</div>';
+    var back = document.createElement('button');
+    back.textContent = 'Go back to the last values that worked';
+    back.style.cssText = 'flex:none;cursor:pointer;background:#fff;color:#b3261e;border:0;border-radius:4px;padding:7px 10px;font:600 12px var(--display,Arial,sans-serif)';
+    back.onclick = function () {
+      STATE.input = JSON.parse(JSON.stringify(STATE.calcError.goodInput));
+      STATE.calcError = null;
+      result = solve(STATE.input); render(); rebuildModel(); showCalcError();
+    };
+    bar.appendChild(txt); bar.appendChild(back);
+  }
+  function calcBlocked() {
+    if (!STATE.calcError) return false;
+    alert('The current values cannot be calculated, so the report would not match the inputs.\n\nReason: ' + STATE.calcError.message + '\n\nCorrect the value, or use "Go back to the last values that worked", then try again.');
+    return true;
+  }
+  window.__ssPrint = function () { if (!calcBlocked()) window.print(); };
+
   function loadOutcome(outcome, source) {
     STATE.input = outcome.input;
     STATE.designName = outcome.name;
     var dnEl = $('#design-name'); if (dnEl) dnEl.value = outcome.name;
     STATE.history = [];
     result = solve(STATE.input);
+    STATE.calcError = null; showCalcError();
     render();
     rebuildModel();
     if (outcome.notes.length) {
@@ -13966,12 +14021,14 @@ var COURSE_GAP = 0.38;
     undo.onclick = function () {
       if (!STATE.history.length) return;
       STATE.input = STATE.history.pop();
-      result = solve(STATE.input); render(); rebuildModel();
+      try { result = solve(STATE.input); STATE.calcError = null; }
+      catch (e) { STATE.calcError = { message: String((e && e.message) || e), goodInput: STATE.calcError ? STATE.calcError.goodInput : STATE.input }; }
+      render(); rebuildModel(); showCalcError();
     };
     var reset = el('button', 'pill', 'Reset to workbook case'); reset.style.cssText = 'cursor:pointer;background:none;color:var(--fg)';
     reset.onclick = function () {
       STATE.input = JSON.parse(JSON.stringify(Engine.defaultInput));
-      STATE.history = []; result = solve(STATE.input); render(); rebuildModel();
+      STATE.history = []; result = solve(STATE.input); STATE.calcError = null; render(); rebuildModel(); showCalcError();
     };
     actions.appendChild(undo); actions.appendChild(reset);
     host.appendChild(actions);
@@ -18109,6 +18166,7 @@ var COURSE_GAP = 0.38;
   /** Word report: the same content as the printed report, as an editable .docx. */
   function exportWordReport(btn) {
     if (!result) return Promise.resolve(null);
+    if (calcBlocked()) return Promise.resolve(null);
     var label = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
     var pane = $('#reportpane');

@@ -2,6 +2,12 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.12.1
+
+Fix: a structure supported stack with a pinned (or envelope) stack base could stop calculating with "Tower model is unstable" after the height or the diameter was changed, for example a new design changed to 50 m x 1000 mm. With a pinned base nothing held the stack against twisting about its own axis (the tie struts are radial and pinned at the stack), so the stiffness matrix was singular and whether the solver noticed depended on round-off. The twist carries no load; it is now held at the stack base in the analysis only. The support stays PINNED in the report and the STAAD file. Check against 4.12.0 on all saved jobs: self-supported and fixed-base jobs identical; pinned and envelope tower jobs differ only in the 6th significant figure or in values that are effectively zero (one fewer free degree of freedom). Regression, STAAD comparisons and the 44 verification checks unchanged.
+
+Screen: when the values cannot be calculated, a red notice now says so and that the results shown are for the previous values, offers to go back to the last values that worked, and blocks the Word and printed report until fixed. Before, the screen silently kept the previous results while the input showed the new value. Undo after a failed change now returns to the value just before it.
+
 ## 4.12.0
 
 Desktop program: a start screen when the program opens, like STAAD. New design by type (self-supported, structure supported, guyed), Open design, and Recent designs with folder, date and engine version. The New design window takes the design name, job number, client, site, document number, prepared and checked by, the type, and whether to start from standard values or a copy of a saved design. The user chooses the folder to save in with Browse; the design is saved there straight away. File > Close design returns to the start screen; File > New design opens the New design window. Word report, DXF and STAAD files default to the design's own folder. Prepared by / Checked by are remembered for the next new design. No calculation change.

@@ -121,12 +121,19 @@
     }
     try {
       result = solve(STATE.input);
+      STATE.calcError = null;
       STATE.history.push(prev);
       if (STATE.history.length > 25) STATE.history.shift();
     } catch (e) {
+      // The new values cannot be calculated. Say so on screen: everything shown is still the previous result,
+      // so the inputs and the results no longer match until the value is corrected or the change is undone.
       console.warn('Design not solvable with these values yet:', e);
+      STATE.calcError = { message: String((e && e.message) || e), goodInput: STATE.calcError ? STATE.calcError.goodInput : prev };
+      STATE.history.push(prev);
+      if (STATE.history.length > 25) STATE.history.shift();
     }
     render();
+    showCalcError();
     if (!REDUCED && scene && modelGroup && canMorph(before, result)) morphModel(before, result);
     else rebuildModel();
   }
@@ -140,12 +147,48 @@
     setTimeout(function () { button.textContent = was; button.classList.remove('saved'); }, 1600);
   }
 
+  /* Red bar across the screen while the inputs cannot be calculated (see recompute). */
+  function showCalcError() {
+    var bar = document.getElementById('calc-error');
+    if (!STATE.calcError) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'calc-error';
+      bar.setAttribute('role', 'alert');
+      bar.style.cssText = 'position:fixed;left:50%;top:44px;transform:translateX(-50%);z-index:8000;max-width:min(900px,92vw);' +
+        'background:#b3261e;color:#fff;border-radius:6px;padding:10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.25);' +
+        'font:13px/1.4 var(--display,Arial,sans-serif);display:flex;gap:14px;align-items:center';
+      document.body.appendChild(bar);
+    }
+    bar.innerHTML = '';
+    var txt = document.createElement('div');
+    txt.innerHTML = '<b>These values cannot be calculated.</b> The results, checks and 3D on screen are still for the previous values, ' +
+      'so they do not match the inputs. Correct the value or go back. Reports are blocked until then.' +
+      '<div style="opacity:.85;font-size:12px;margin-top:3px">Reason: ' + escH(STATE.calcError.message) + '</div>';
+    var back = document.createElement('button');
+    back.textContent = 'Go back to the last values that worked';
+    back.style.cssText = 'flex:none;cursor:pointer;background:#fff;color:#b3261e;border:0;border-radius:4px;padding:7px 10px;font:600 12px var(--display,Arial,sans-serif)';
+    back.onclick = function () {
+      STATE.input = JSON.parse(JSON.stringify(STATE.calcError.goodInput));
+      STATE.calcError = null;
+      result = solve(STATE.input); render(); rebuildModel(); showCalcError();
+    };
+    bar.appendChild(txt); bar.appendChild(back);
+  }
+  function calcBlocked() {
+    if (!STATE.calcError) return false;
+    alert('The current values cannot be calculated, so the report would not match the inputs.\n\nReason: ' + STATE.calcError.message + '\n\nCorrect the value, or use "Go back to the last values that worked", then try again.');
+    return true;
+  }
+  window.__ssPrint = function () { if (!calcBlocked()) window.print(); };
+
   function loadOutcome(outcome, source) {
     STATE.input = outcome.input;
     STATE.designName = outcome.name;
     var dnEl = $('#design-name'); if (dnEl) dnEl.value = outcome.name;
     STATE.history = [];
     result = solve(STATE.input);
+    STATE.calcError = null; showCalcError();
     render();
     rebuildModel();
     if (outcome.notes.length) {
@@ -1777,12 +1820,14 @@
     undo.onclick = function () {
       if (!STATE.history.length) return;
       STATE.input = STATE.history.pop();
-      result = solve(STATE.input); render(); rebuildModel();
+      try { result = solve(STATE.input); STATE.calcError = null; }
+      catch (e) { STATE.calcError = { message: String((e && e.message) || e), goodInput: STATE.calcError ? STATE.calcError.goodInput : STATE.input }; }
+      render(); rebuildModel(); showCalcError();
     };
     var reset = el('button', 'pill', 'Reset to workbook case'); reset.style.cssText = 'cursor:pointer;background:none;color:var(--fg)';
     reset.onclick = function () {
       STATE.input = JSON.parse(JSON.stringify(Engine.defaultInput));
-      STATE.history = []; result = solve(STATE.input); render(); rebuildModel();
+      STATE.history = []; result = solve(STATE.input); STATE.calcError = null; render(); rebuildModel(); showCalcError();
     };
     actions.appendChild(undo); actions.appendChild(reset);
     host.appendChild(actions);
@@ -5920,6 +5965,7 @@
   /** Word report: the same content as the printed report, as an editable .docx. */
   function exportWordReport(btn) {
     if (!result) return Promise.resolve(null);
+    if (calcBlocked()) return Promise.resolve(null);
     var label = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
     var pane = $('#reportpane');

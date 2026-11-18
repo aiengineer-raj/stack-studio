@@ -2430,6 +2430,7 @@ var Engine = (() => {
     const idx = new Map(ids.map((id, i) => [id, i])); const n = ids.length * 6;
     const restrained = new Uint8Array(n);
     for (const [id, f3] of model.supports) for (let d = 0; d < 6; d++) if (f3[d]) restrained[idx.get(id) * 6 + d] = 1;
+    for (const id of model.twistLock || []) restrained[idx.get(id) * 6 + 4] = 1;   // see buildTower: stack twist about its own axis
     const mem = new Map(); const K = new Float64Array(n * n);
     for (const m of model.members) {
       const { L, R } = twAxes(model.nodes.get(m.i), model.nodes.get(m.j));
@@ -2734,11 +2735,16 @@ var Engine = (() => {
     const supports = new Map(); const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
     supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    // A pinned stack base leaves the stack free to twist about its own axis: the tie struts are radial and pinned at
+    // the stack, so nothing resists that twist and the stiffness matrix is singular (whether the solver notices depends
+    // on round-off). The twist carries no load, so it is held at the base in the analysis only (as STAAD does for a zero-
+    // stiffness direction); the support itself stays PINNED in the report and the STAAD file.
+    const twistLock = T.stackBase === "pinned" ? [stackNodes[0]] : [];
     const editLog = applyTowerEdits(T, nodes, members, addMember);
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
     const lo = (y) => c - wAt(y) / 2, hi = (y) => c + wAt(y) / 2;
-    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights: [], hatches: [], railGaps: [],
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, twistLock, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights: [], hatches: [], railGaps: [],
       tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern, tri: true, nLegs: 3, inside, legXZ, pfAt, paAt, editLog,
       ladderMoved: p0 !== "stack" && p0 !== "outside" };
   }
@@ -2924,11 +2930,16 @@ var Engine = (() => {
     const legFix = T.legSupport === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1];
     levelNodes.get(0).legs.forEach((id) => supports.set(id, legFix));
     supports.set(stackNodes[0], T.stackBase === "pinned" ? [1, 1, 1, 0, 0, 0] : [1, 1, 1, 1, 1, 1]);
+    // A pinned stack base leaves the stack free to twist about its own axis: the tie struts are radial and pinned at
+    // the stack, so nothing resists that twist and the stiffness matrix is singular (whether the solver notices depends
+    // on round-off). The twist carries no load, so it is held at the base in the analysis only (as STAAD does for a zero-
+    // stiffness direction); the support itself stays PINNED in the report and the STAAD file.
+    const twistLock = T.stackBase === "pinned" ? [stackNodes[0]] : [];
     // orphan check
     const editLog = applyTowerEdits(T, nodes, members, addMember);
     const used = new Set(); members.forEach((m) => { used.add(m.i); used.add(m.j); });
     for (const id of [...nodes.keys()]) if (!used.has(id)) nodes.delete(id);
-    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights, hatches, railGaps,
+    return { T, W, c, a, levels, allLevels, top, ties, nodes, members, supports, twistLock, stackNodes, stackEls: els, stackMembers, legBase: levelNodes.get(0).legs, levelNodes, decks, deckInfo, deckMiss, ladderPos, flights, hatches, railGaps,
       editLog, tapered, Wtop: Wt, taperTopEl: yTaper, wAt, lo, hi, panelPattern };
   }
 
@@ -3242,7 +3253,7 @@ var Engine = (() => {
     const t0 = Date.now();
     const tw = ctx ? ctx.tw : buildTower(input, segments, E_stack);
     const T = tw.T;
-    const fa = ctx ? ctx.fa : frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
+    const fa = ctx ? ctx.fa : frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports, twistLock: tw.twistLock });
     const { cases, zones, shares } = towerLoadCases(input, tw, loads, stackWind, ka);
     for (const lc of cases) fa.run(lc);
     // second-order (P-delta) run of the wind cases: geometric stiffness from the gravity axial forces of the design loads
@@ -3253,7 +3264,7 @@ var Engine = (() => {
       for (const m of tw.members) { const e = fa.members.get(m.id); const nm = (fa.station("DL", m.id, e.L / 2)[0] + fa.station("LL", m.id, e.L / 2)[0]) * gam; if (Math.abs(nm) > 1e-6) geoN.set(m.id, nm); }
       const topN = tw.stackNodes[tw.stackNodes.length - 1], legTop = tw.levelNodes.get(tw.top).legs;
       const d1 = {}; for (const lc of cases.filter((c3) => c3.set)) { d1[lc.id] = { stack: Math.hypot(...[0, 2].map((k) => fa.disp(lc.id, topN)[k])), tower: Math.max(...legTop.map((n2) => Math.hypot(fa.disp(lc.id, n2)[0], fa.disp(lc.id, n2)[2]))), legs: tw.legBase.map((n2) => fa.results.get(lc.id).reactions.get(n2)[1]) }; }
-      const fa2 = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports }, { geoN });
+      const fa2 = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports, twistLock: tw.twistLock }, { geoN });
       let ampS = 1, ampT = 1, ampL = 1, gov = null;
       for (const lc of cases.filter((c3) => c3.set)) {
         const res = fa2.run(lc); fa.results.set(lc.id, res);
@@ -4064,7 +4075,7 @@ var Engine = (() => {
 
   function towerModal(input, segments, loads, E_stack, refStackForces) {
     const tw = buildTower(input, segments, E_stack);
-    const fa = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports });
+    const fa = frameAnalyse({ nodes: tw.nodes, members: tw.members, supports: tw.supports, twistLock: tw.twistLock });
     const { cases } = towerLoadCases(input, tw, loads, {}, 1);
     fa.run(cases.find((c3) => c3.id === "DL"));
     const Fdl = fa.results.get("DL").applied; const mass = new Map();
@@ -4085,7 +4096,7 @@ var Engine = (() => {
     // stack base envelope: the pinned base is the more flexible frame; its lower frequency governs gust and vortex checks
     if (towerConfig(input).stackBase === "envelope") {
       const inP = { ...input, support: { ...input.support, tower: { ...(input.support?.tower || {}), stackBase: "pinned" } } };
-      const twP = buildTower(inP, segments, E_stack); const faP = frameAnalyse({ nodes: twP.nodes, members: twP.members, supports: twP.supports });
+      const twP = buildTower(inP, segments, E_stack); const faP = frameAnalyse({ nodes: twP.nodes, members: twP.members, supports: twP.supports, twistLock: twP.twistLock });
       const casesP = towerLoadCases(inP, twP, loads, {}, 1).cases; faP.run(casesP.find((c3) => c3.id === "DL"));
       const FdP = faP.results.get("DL").applied; const massP = new Map(); faP.ids.forEach((id, k) => { const w = Math.abs(FdP[k * 6 + 1]); if (w) massP.set(id, w / 9.80665); });
       const msP = faP.modes(massP, 6), modeP = msP[0];
@@ -5541,9 +5552,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.12.0";
+  var ENGINE_VERSION = "4.12.1";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.12.1", change: "Fix: a structure supported stack with a pinned stack base could stop calculating (\"Tower model is unstable\") after the height or diameter was changed. With a pinned base nothing held the stack against twisting about its own axis; the twist carries no load and is now held at the base in the analysis only (the support stays PINNED in the report and the STAAD file). Saved jobs give the same results (differences only in the 6th significant figure or in values that are effectively zero). Screen: when values cannot be calculated, a red notice now says so, offers to go back to the last values that worked, and blocks the Word and printed report; before, the screen silently kept the previous results." },
     { version: "4.12.0", change: "Desktop program: start screen (new design by type, open, recent designs) and a New design window where the user names the design, enters job details and chooses the folder to save it in. Web page: the desktop connector can start a new design with project details or as a copy of a saved one. No calculation change." },
     { version: "4.11.1", change: "Speed: structure supported jobs recalculate faster (about 2 times on Chakan) after every change, including switching the support type. The raft sizing no longer works out the bending grid for trial sizes that already fail on soil pressure, overturning or sliding (they can never be chosen), and the base-parts weight iteration reuses its first run instead of repeating it. Every result is identical to 4.11.0 (checked on all saved jobs)." },
     { version: "4.11.0", change: "Structure supported stacks: tap any tower member in the 3D model to identify it. The member turns yellow and a card shows its number, type, section, position (leg or face), level, joints, length, slenderness, largest tension and compression, governing case and stress ratio. The numbers are the same as report Appendix A." },
