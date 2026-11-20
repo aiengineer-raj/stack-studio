@@ -277,7 +277,7 @@ function solidWorksMaterialDb(densityGcc) {
   return file;
 }
 
-function solidWorksData(cad, asmFile, materialDb) {
+function solidWorksData(cad, asmFile, materialDb, ga) {
   const n = (x) => String(Number(x));
   const lines = [
     'name=' + String(cad.name).replace(/[\r\n]+/g, ' '),
@@ -293,7 +293,35 @@ function solidWorksData(cad, asmFile, materialDb) {
   const b = cad.base;
   if (b) lines.push('base=' + [b.plateOd, b.plateId, b.plateT, b.topOd, b.topId, b.topT, b.gussetH, b.gussetT, b.gussetN,
     b.boltD, b.boltN, b.pcd, b.boltL, b.boltProj, b.anchorSide, b.anchorT, b.hole].map(n).join(';'));
+  if (ga) {
+    lines.push('ga=' + ga.template, 'tbdir=' + ga.tbDir, 'tbspec=' + ga.tbSpec, 'tblogo=' + ga.tbLogo);
+    for (const [k, v] of Object.entries(ga.props)) lines.push('gaprop=' + k + ';' + String(v).replace(/[\r\n]+/g, ' '));
+  }
   return lines.join('\r\n') + '\r\n';
+}
+
+/* GA drawing settings: the Veda A1 template (made first if it is not installed yet) and the title block values,
+ * all from the design's Project tab. Nothing is made up: a field left blank there stays blank on the drawing. */
+function gaSettings(cad) {
+  const p = cad.project || {};
+  const v = (x) => { const t = String(x == null ? '' : x).trim(); return t === '\u2014' ? '---' : t; };
+  const d = new Date();
+  const today = String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear();
+  const rev = v(p.revision) || '0';
+  const swDir = path.dirname(solidWorksScript());
+  return {
+    template: path.join(vedaTemplatesDir(), 'Veda A1.drwdot'),
+    tbDir: vedaTemplatesDir(),
+    tbSpec: path.join(swDir, 'titleblock', 'veda-titleblock.txt'),
+    tbLogo: path.join(swDir, 'titleblock', 'veda-logo.jpg'),
+    props: {
+      ProjectNo: v(p.orderNo), Client: v(p.client), Consultant: v(p.consultant), Unit: v(p.servedBy),
+      Title: 'STEEL CHIMNEY ' + cad.totalHeight + ' m HT x ' + Math.round(cad.topId) + ' mm ID', Title2: 'GENERAL ARRANGEMENT',
+      DrawnBy: v(p.preparedBy), DrawnDate: today, CheckedBy: v(p.checkedBy), ApprovedBy: v(p.approvedBy),
+      DrawingNo: v(cad.drawingNo), AltNo: rev,
+      AltNo1: rev, AltText1: v(p.revisionNote), AltDate1: today, AltBy1: v(p.preparedBy)
+    }
+  };
 }
 
 /* What the model must weigh: shell zones + flange rings (two per joint) less the bolt holes. */
@@ -313,7 +341,7 @@ function runSolidWorksScript(dataFile, extraArgs) {
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), ...args],
       { windowsHide: true, timeout: 60 * 60 * 1000, maxBuffer: 1 << 20 },
       (err, stdout, stderr) => {
-        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE)\|/.test(l));
+        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE|DWG|GAERR)\|/.test(l));
         if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
         else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 60 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
       });
@@ -381,10 +409,11 @@ async function buildSolidWorksModel() {
   if (cad.base && fs.existsSync(`${asmStem} - Base.SLDPRT`)) existing.push(path.basename(`${asmStem} - Base.SLDPRT`));
   (cad.platforms || []).forEach((p, i) => { if (fs.existsSync(`${asmStem} - P${i + 1}.SLDPRT`)) existing.push(path.basename(`${asmStem} - P${i + 1}.SLDPRT`)); });
   if (cad.ladder && fs.existsSync(`${asmStem} - Ladder.SLDPRT`)) existing.push(path.basename(`${asmStem} - Ladder.SLDPRT`));
+  if (fs.existsSync(`${asmStem} - GA.SLDDRW`)) existing.push(path.basename(`${asmStem} - GA.SLDDRW`));
   if (existing.length) {
     const r = await dialog.showMessageBox(win, {
       type: 'warning', title: 'Stack Studio', buttons: ['Replace', 'Cancel'], defaultId: 1, cancelId: 1,
-      message: 'Section parts with these names already exist in that folder. Replace them?',
+      message: 'Files with these names already exist in that folder. Replace them?',
       detail: existing.join('\n') + '\n\nClose them in SOLIDWORKS first if they are open.'
     });
     if (r.response !== 0) return;
@@ -393,11 +422,11 @@ async function buildSolidWorksModel() {
   swBusy = true;
   buildMenu();
   if (win) win.setProgressBar(2);   // Windows taskbar: busy
-  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''}${cad.ladder ? ', the ladder' : ''} and the assembly... (SOLIDWORKS opens if it is not running; a full chimney takes 10-20 minutes)`);
+  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''}${cad.ladder ? ', the ladder' : ''}, the assembly and the GA drawing... (SOLIDWORKS opens if it is not running; a full chimney takes 10-20 minutes)`);
   let lines;
   try {
     const db = solidWorksMaterialDb(cad.steelDensity);
-    fs.writeFileSync(dataFile, solidWorksData(cad, asmFile, db), 'utf8');
+    fs.writeFileSync(dataFile, solidWorksData(cad, asmFile, db, gaSettings(cad)), 'utf8');
     lines = await runSolidWorksScript(dataFile);
   } catch (err) {
     lines = ['ERROR|' + ((err && err.message) || err)];
@@ -433,6 +462,8 @@ async function buildSolidWorksModel() {
   const basePart = parts.find((p) => p.no === 'Base');
   const baseExpKg = basePart ? basePart.expected * rho : 0;
   const asmKg = Number(asmLine[2]);
+  const dwgLine = (lines.find((l) => l.startsWith('DWG|')) || '').split('|').filter(Boolean);
+  const gaErr = lines.find((l) => l.startsWith('GAERR|'));
   const ok = worst < 0.01 && Math.abs(pct(asmKg, exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
@@ -456,6 +487,8 @@ async function buildSolidWorksModel() {
       ...(platParts.length ? [
         `Platforms ${kg(platParts.reduce((s, p) => s + p.mass, 0))} kg in the model (Veda standard A23 1067 members) against ${kg(platBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation (${(cad.platformUnitWeight || 160)} kg/m2). Knee braces, pad plates and the ladder opening are not modelled yet.`
       ] : []),
+      ...(dwgLine.length ? ['', `GA drawing: ${dwgLine[1]} (A1, Veda title block; elevation at 1:${dwgLine[2]}, bill of materials with ${dwgLine[3]} rows).`]
+        : gaErr ? ['', 'The GA drawing could not be made: ' + gaErr.slice(6)] : []),
       ...(ladPart ? [
         `Ladder ${kg(ladPart.mass)} kg in the model (Veda standard A23 1067 members) against ${kg(ladBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation.`
       ] : [])
@@ -763,6 +796,6 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // Read by the automated test only (desktop/test-desktop.js).
-global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
+global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, gaSettings, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
   readUtf16: (f) => { const b = fs.readFileSync(f); return { bom: b[0] === 0xff && b[1] === 0xfe, text: b.slice(2).toString('utf16le') }; },
-  solidWorksFilesPresent: () => [solidWorksScript(), 'StackToSolidWorks.cs', 'VedaTitleBlock.cs', 'titleblock/veda-titleblock.txt', 'titleblock/veda-logo.jpg'].every((f) => fs.existsSync(path.resolve(path.dirname(solidWorksScript()), f))), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };
+  solidWorksFilesPresent: () => [solidWorksScript(), 'StackToSolidWorks.cs', 'VedaTitleBlock.cs', 'VedaGA.cs', 'titleblock/veda-titleblock.txt', 'titleblock/veda-logo.jpg'].every((f) => fs.existsSync(path.resolve(path.dirname(solidWorksScript()), f))), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };

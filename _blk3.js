@@ -6414,6 +6414,11 @@
             hole: d + (d <= 14 ? 1 : d <= 24 ? 2 : 3)   // IS 800:2007 Table 19 standard clearance hole
           };
         })(result.base && result.base.geometry, result.base),
+        // title block of the GA drawing: the design's project details, as typed on the Project tab
+        project: Object.assign({}, result.input.project || {}),
+        drawingNo: (STATE.fabMeta && STATE.fabMeta.drawingNo) || '',
+        totalHeight: result.input.geometry.totalHeight,
+        topId: result.zones.reduce(function (a, z) { return z.elTop > a.el ? { el: z.elTop, id: z.topId } : a; }, { el: -1e9, id: 0 }).id,
         bom: Engine.billOfMaterials(result).filter(function (x) { return /^(Shell zone|Flange|Base plate|Top plate|Gusset|Foundation bolt|Anchor plate|Platform|Cat ladder)/.test(x.item); })
           .map(function (x) { return { item: x.item, totalMass: x.totalMass }; })
       };

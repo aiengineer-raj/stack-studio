@@ -27,7 +27,7 @@ try {
     foreach ($d in $dlls) { [void][System.Reflection.Assembly]::LoadFrom($d) }
     $only = Join-Path $PSScriptRoot 'only.txt'
     if (Test-Path $only) { $env:STACK_SW_ONLY = [System.IO.File]::ReadAllText($only) } else { $env:STACK_SW_ONLY = '' }
-    $srcs = @((Join-Path $PSScriptRoot 'StackToSolidWorks.cs'), (Join-Path $PSScriptRoot 'VedaTitleBlock.cs'))
+    $srcs = @((Join-Path $PSScriptRoot 'StackToSolidWorks.cs'), (Join-Path $PSScriptRoot 'VedaTitleBlock.cs'), (Join-Path $PSScriptRoot 'VedaGA.cs'))
     Add-Type -Path $srcs -ReferencedAssemblies $dlls
     if ($Templates -ne '') {
         $tb = Join-Path $PSScriptRoot 'titleblock'

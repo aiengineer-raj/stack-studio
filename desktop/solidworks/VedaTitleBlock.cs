@@ -70,9 +70,14 @@ public static class VedaTitleBlock
     {
         Spec spec = Read(specFile);
         if (!File.Exists(logoFile)) throw new Exception("The Veda logo file is missing: " + logoFile);
-        Directory.CreateDirectory(outDir);
-        ISldWorks sw = StackToSolidWorks.Connect();
+        return BuildWith(StackToSolidWorks.Connect(), outDir, specFile, logoFile);
+    }
 
+    public static string BuildWith(ISldWorks sw, string outDir, string specFile, string logoFile)
+    {
+        Spec spec = Read(specFile);
+        if (!File.Exists(logoFile)) throw new Exception("The Veda logo file is missing: " + logoFile);
+        Directory.CreateDirectory(outDir);
         string baseTemplate = DrawingTemplate(sw);
         var result = new List<string>();
         foreach (string size in new[] { "A3", "A1" })

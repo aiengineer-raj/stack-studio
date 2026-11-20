@@ -270,7 +270,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const exp = t.expectedSteel(cad);
     return { ok: true, n: cad.zones.length, nf: cad.flanges.length, sections: t.sectionCount(cad),
       text: t.solidWorksData(cad, 'C:\\x\\a.SLDASM', db), bom: cad.bom.filter((x) => /^(Shell zone|Flange)/.test(x.item)).reduce((s, x) => s + x.totalMass, 0), exp, base: cad.base,
-      dbBom: raw.bom, dbText: raw.text, script: t.solidWorksFilesPresent() };
+      dbBom: raw.bom, dbText: raw.text, script: t.solidWorksFilesPresent(),
+      gaText: t.solidWorksData(cad, 'C:\\x\\a.SLDASM', db, t.gaSettings(cad)) };
   });
   const pageR = await page.evaluate(() => { const r = window.StackStudioHost.currentResult(); return { z: r.zones.length, f: r.flanges.length }; });
   check('Shell zones and flanges handed to the SOLIDWORKS link', sw.ok && sw.n === pageR.z && sw.nf === pageR.f && sw.n > 0,
@@ -283,6 +284,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Base design handed to the SOLIDWORKS link', sw.ok && sw.base && sw.base.boltN > 0 && sw.base.plateOd > sw.base.plateId && /^base=/m.test(sw.text),
     sw.ok && sw.base ? sw.base.boltN + ' x M' + sw.base.boltD + ' on PCD ' + sw.base.pcd : '');
   check('SOLIDWORKS link files are present', sw.ok && sw.script);
+  check('GA drawing: Veda A1 template and title block fields handed to the SOLIDWORKS link', sw.ok && /^ga=.*Veda A1\.drwdot$/m.test(sw.gaText) &&
+    /^gaprop=Title2;GENERAL ARRANGEMENT$/m.test(sw.gaText) && /^gaprop=Title;STEEL CHIMNEY \d+(\.\d+)? m HT x \d+ mm ID$/m.test(sw.gaText) && /^tbspec=.*veda-titleblock\.txt$/m.test(sw.gaText),
+    sw.ok ? ((sw.gaText.match(/^gaprop=Title;.*$/m) || [''])[0]) : '');
 
   // 7. Close with unsaved changes: Cancel keeps it open
   await page.fill('#design-name', 'unsaved edit');

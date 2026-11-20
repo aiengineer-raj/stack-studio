@@ -48,6 +48,7 @@ public static class StackToSolidWorks
         public double Density = 7850;
         public List<Zone> Zones = new List<Zone>();
         public List<Flange> Flanges = new List<Flange>();
+        public VedaGA.Settings Ga;   // GA drawing wanted (data lines ga=, gaprop=, tbdir=, tbspec=, tblogo=)
     }
 
     static readonly CultureInfo IC = CultureInfo.InvariantCulture;
@@ -70,6 +71,15 @@ public static class StackToSolidWorks
             else if (key == "material") d.Material = val;
             else if (key == "density") d.Density = Num(val);
             else if (key == "asm") d.Asm = val;
+            else if (key == "ga" || key == "tbdir" || key == "tbspec" || key == "tblogo" || key == "gaprop")
+            {
+                if (d.Ga == null) d.Ga = new VedaGA.Settings();
+                if (key == "ga") d.Ga.Template = val;
+                else if (key == "tbdir") d.Ga.TbDir = val;
+                else if (key == "tbspec") d.Ga.TbSpec = val;
+                else if (key == "tblogo") d.Ga.TbLogo = val;
+                else { int sc = val.IndexOf(';'); if (sc > 0) d.Ga.Props.Add(new[] { val.Substring(0, sc), val.Substring(sc + 1) }); }
+            }
             else if (key == "ladder")
             {
                 if (f.Length != 2) throw new Exception("Bad ladder line: " + line);
@@ -1515,6 +1525,12 @@ public static class StackToSolidWorks
             throw new Exception("SOLIDWORKS could not save " + d.Asm + " (error code " + errors + ").");
         foreach (ModelDoc2 p in docs) { try { sw.CloseDoc(p.GetTitle()); } catch (Exception) { } }
         output.AppendLine("ASM|" + d.Asm + "|" + amass.ToString("R", IC));
+        if (d.Ga != null)
+        {
+            // The model is saved by now; a drawing problem is reported but does not lose the model.
+            try { output.AppendLine(VedaGA.Build(sw, mathUtil, asm, d.Asm, amass, d.Ga)); }
+            catch (Exception ex) { output.AppendLine("GAERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
+        }
         output.Append("OK|" + sw.RevisionNumber());
         return output.ToString();
     }
