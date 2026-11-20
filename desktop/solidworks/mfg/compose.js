@@ -114,11 +114,23 @@ class Sheet {
     this.items.push({ t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, tp });
   }
 
+  // Item balloons (Veda: Ø7 circles, P.No. inside), side by side to the right of c; leader from target to the first.
+  balloon(target, c, nums, r = 3.3) {
+    nums = (Array.isArray(nums) ? nums : [nums]).filter((v) => v != null);
+    if (!nums.length) return;
+    if (target) {
+      const dx = c[0] - target[0], dy = c[1] - target[1], d = Math.hypot(dx, dy) || 1;
+      this.line(target, [c[0] - dx / d * r, c[1] - dy / d * r], LW.thin);
+      this.fill([[target[0], target[1]], [target[0] + dx / d * 1.6 - dy / d * 0.4, target[1] + dy / d * 1.6 + dx / d * 0.4], [target[0] + dx / d * 1.6 + dy / d * 0.4, target[1] + dy / d * 1.6 - dx / d * 0.4]]);
+    }
+    nums.forEach((n, i) => { const q = [c[0] + i * 2 * r, c[1]]; this.circle(q, r, LW.thin); this.text([q[0], q[1] - 1.1], String(n), 2.5, 'C'); });
+  }
+
   title(p, s, h = TXT.title) { this.text(p, s, h, 'C', 0, true); }
 
   // Leader: an open arrow at the target, a line to the shoulder, then the text lines (Veda style: text on a short
   // horizontal shoulder). Open arrow heads (two lines) so every back-end draws them the same.
-  leader(target, shoulder, lines, h = TXT.label, side = 1) {
+  leader(target, shoulder, lines, h = TXT.label, side = 1, nums) {
     const dx = shoulder[0] - target[0], dy = shoulder[1] - target[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
     const a = 2.2, w = 0.7;
     this.line(target, shoulder, LW.thin);
@@ -127,6 +139,9 @@ class Sheet {
     const width = Math.max(...lines.map((t) => String(t).length)) * h * 0.62;
     this.line(shoulder, [shoulder[0] + side * width, shoulder[1]], LW.thin);
     lines.forEach((t, i) => this.text([side > 0 ? shoulder[0] + 0.5 : shoulder[0] - 0.5, shoulder[1] + 0.9 - i * (h + 1.6)], t, h, side > 0 ? 'L' : 'R'));
+    const ns = (nums || []).filter((v, i, a) => v != null && a.indexOf(v) === i);
+    const wb = Math.max(...lines.map((t) => String(t).length)) * h * 0.74;   // generous: text widths differ between fonts
+    if (ns.length) this.balloon(null, [side > 0 ? shoulder[0] + wb + 5 : shoulder[0] - wb - 5 - (ns.length - 1) * 6.6, shoulder[1] + 1.8], ns);
   }
 
   // Hatch: parallel lines at `deg` degrees, `gap` apart, clipped to a polygon (even-odd), as plain lines so every
@@ -286,6 +301,9 @@ function stage2(S, dd, report) {
     const gl = [c[0] - b.plateOd / 2 * k * Math.sin(3 * 2 * Math.PI / b.gussetN) * 0.92, c[1] + b.plateOd / 2 * k * Math.cos(3 * 2 * Math.PI / b.gussetN) * 0.92];
     S.leader(gl, [c[0] - 42, c[1] + 22], [b.gussetN + ' NOS. EQUISPACED', 'GUSSET PLATES ' + fmt(b.gussetT) + ' THK'], TXT.label, -1);
     chairSection(S, [405, 1041], k, dd, L, b.plateT, b.topT);
+    S.balloon([405 - (b.plateOd + b.plateId) / 4 * k, 1041 + b.plateT * k / 2], [352, 1036], S.pno('base'));
+    S.balloon([405 - (b.topOd + L.topId) / 4 * k, 1041 + (b.plateT + b.gussetH + b.topT / 2) * k], [352, 1066], S.pno('top'));
+    S.balloon([405 - (L.rs0 + L.out) / 2 * k, 1041 + (b.plateT + b.gussetH * 0.45) * k], [352, 1051], S.pno('gusset'));
     S.title([405, 1012], 'DETAILS OF BASE PLATE', 4.5);
     report.stage2.push('base plate details');
   }
@@ -302,6 +320,7 @@ function stage2(S, dd, report) {
     if (Math.abs(off) >= 1) S.text([pts[0][0] - 2, y0 - 5 + 0.9], fmt(Math.round(Math.abs(off))), TXT.label, 'R');
     S.dim(pts[1], pts[2], 'v', pts[1][0] + 6, fmt(h));
     S.text([x0 + 50, y0 + 20], 'QTY :- ' + b.gussetN + ' Nos.', TXT.label, 'L');
+    S.balloon(null, [x0 + 76, y0 + 21], S.pno('gusset'));
     S.title([276, 1013], 'DETAILS OF GUSSET', 4.5);
     report.stage2.push('base gusset');
   }
@@ -318,6 +337,9 @@ function stage2(S, dd, report) {
     S.line([x1, yt - thread * k], [x2, yt - thread * k], LW.thin);
     S.line([cx, yb - 3], [cx, yt + 3], LW.thin, 'center');
     const ps = b.anchorSide * k, py = yb + plateUp * k;
+    S.balloon([x2, yb + Lb * k * 0.3], [cx + 12, yb + Lb * k * 0.3 + 6], S.pno('rod'));
+    S.balloon([cx + ps / 2, py + b.anchorT * k / 2], [cx + 18, py - 8], S.pno('sq'));
+    S.balloon([x2, yt - 15], [cx + 9, yt - 28], [S.pno('locknut'), S.pno('nut'), S.pno('washer')]);
     S.rect(cx - ps / 2, py, cx + ps / 2, py + b.anchorT * k, LW.med);
     S.dim([x1, yt], [x2, yt], 'h', yt + 5, 'M' + fmt(d));
     S.dim([x1, yt - thread * k], [x1, yt], 'v', x1 - 6, fmt(thread));
@@ -357,9 +379,11 @@ function stage2(S, dd, report) {
     const hp = [c[0] + (R + r) / 2 * Math.cos(Math.PI / 2 - Math.PI / n), c[1] + (R + r) / 2 * Math.sin(Math.PI / 2 - Math.PI / n)];
     S.leader(hp, [c[0] - 22, c[1] + R + 9], ["'N' HOLES Ø'D2' FOR BOLTS", "AT 'D1' PCD."], TXT.label);
     S.title([c[0], c[1] - R - 9], 'FLANGE DETAILS', 4.5);
-    const rows = [['EL (M)', 'FLG. OD', 'FLG. ID', 'THK', "PCD 'D1'", 'BOLT', "HOLE 'D2'", "'N'", 'QTY.']];
-    dd.flanges.slice().sort((p, q) => p.el - q.el).forEach((f) => rows.push([fmt(f.el, 1), fmt(f.od), fmt(f.id), fmt(f.t), fmt(f.pcd), 'M' + fmt(f.bolt), fmt(f.hole), fmt(f.n), '2']));
-    S.table(611, 1082, [11, 14, 13, 8, 14, 13, 16, 8, 10], rows, 6.5, 2.2);
+    const rows = [['P.NO.', 'EL (M)', 'FLG. OD', 'FLG. ID', 'THK', "PCD 'D1'", 'BOLT', "HOLE 'D2'", "'N'", 'QTY.']];
+    dd.flanges.slice().sort((p, q) => p.el - q.el).forEach((f) => rows.push([String(S.pno('flange:' + f.el.toFixed(3)) || ''), fmt(f.el, 1), fmt(f.od), fmt(f.id), fmt(f.t), fmt(f.pcd), 'M' + fmt(f.bolt), fmt(f.hole), fmt(f.n), '2']));
+    S.table(606, 1082, [9, 11, 14, 13, 8, 14, 13, 16, 8, 10], rows, 6.5, 2.2);
+    S.text([606, 1082 - rows.length * 6.5 - 5], 'BOLTS, NUTS, WASHERS:', TXT.label, 'L');
+    S.balloon(null, [650, 1082 - rows.length * 6.5 - 4.1], [S.pno('fbolt'), S.pno('fnut'), S.pno('fwasher')]);
     report.stage2.push('flange details and schedule (one row per joint, 2 rings)');
   }
 
@@ -424,6 +448,7 @@ function stage2(S, dd, report) {
       S.dim([x0 + w - tw, y0 + h], [x0 + w, y0 + h], 'h', y0 + h + 4, fmt(GTOP));
       S.leader([x0 + ch / 2, y0 + ch / 2], [x0 - 4, y0 + ch + 10], [fmt(GCH) + 'x45°', 'CHAM.'], TXT.label, -1);
       S.text([x0 + w / 2, y0 - 11], 'QTY :- ' + v.qty + ' Nos.', TXT.label, 'C');
+      S.balloon(null, [x0 + w / 2 + 14, y0 - 10], S.pno('fg:' + v.w));
       S.title([x0 + w / 2, y0 - 17], 'DETAILS OF GUSSET', 3.5);
       S.title([x0 + w / 2, y0 - 22], 'FOR FLANGE', 3.5);
     });
@@ -443,7 +468,7 @@ function stage2(S, dd, report) {
     }
     S.dim([x + 16, y + gap / 2], [x + 16, y + gap / 2 + t], 'v', x + 22, 'T/2', {});
     S.dim([x + 16, y - gap / 2 - t], [x + 16, y + gap / 2 + t], 'v', x + 28, 'T THK', {});
-    S.leader([x + 1.5, y], [x - 6, y + 22], ['CERAMIC', 'TAPE'], TXT.label, -1);
+    S.leader([x + 1.5, y], [x - 6, y + 22], ['CERAMIC', 'TAPE'], TXT.label, -1, [S.pno('tape')]);
     S.text([x - 3, y - 26], 'CHIMNEY', TXT.label, 'R'); S.text([x - 3, y - 29.5], 'INSIDE', TXT.label, 'R');
     S.title([508, 1097], "TYP.DETAIL AT 'E'", 4);
     report.stage2.push("typical detail at 'E'");
@@ -642,9 +667,9 @@ function stage3(S, dd, report, opts, elev) {
       S.dim([c[0] - Lp.rout * k, c[1]], [c[0] + Lp.rout * k, c[1]], 'h', c[1] - Lp.rout * k - 16, 'Ø' + fmt(p.od));
       const rq = polar(c, k, (radAngles[4] + radAngles[5]) / 2, (Lp.rh + Lp.rout) / 2);
       S.leader(polar(c, k, radAngles[1], (Lp.rh + Lp.rout) / 2 + 60), [c[0] + Lp.rout * k + 2, c[1] + Lp.rout * k * 0.85],
-        [PLT.radials + ' NOS. ISMC 100 RADIAL', 'ISMC 100 HEXAGON & RING'], TXT.label, 1);
-      S.leader(polar(c, k, radAngles[3], Lp.rpost), [c[0] + Lp.rout * k + 2, c[1] - Lp.rout * k * 0.8], [PLT.radials + ' NOS. 32 NB POSTS'], TXT.label, 1);
-      S.leader(rq, [c[0] - Lp.rout * k - 2, c[1] - Lp.rout * k * 0.75], ['CHQ. PLATE ' + PLT.deckT + ' THK'], TXT.label, -1);
+        [PLT.radials + ' NOS. ISMC 100 RADIAL', 'ISMC 100 HEXAGON & RING'], TXT.label, 1, [S.pno('radial:' + p.el.toFixed(3)), S.pno('hex:' + p.el.toFixed(3)), S.pno('ring')]);
+      S.leader(polar(c, k, radAngles[3], Lp.rpost), [c[0] + Lp.rout * k + 2, c[1] - Lp.rout * k * 0.8], [PLT.radials + ' NOS. 32 NB POSTS'], TXT.label, 1, [S.pno('post')]);
+      S.leader(rq, [c[0] - Lp.rout * k - 2, c[1] - Lp.rout * k * 0.75], ['CHQ. PLATE ' + PLT.deckT + ' THK'], TXT.label, -1, [S.pno('chq:' + p.el.toFixed(3))]);
       if (op) S.leader(polar(c, k, aL, (op.r0 + Lp.rout) / 2), [c[0] - Lp.rout * k - 2, c[1] + Lp.rout * k * 0.8], ['LADDER NO-1'], TXT.label, -1);
       S.title([c[0], c[1] - Lp.rout * k - 27], 'PLAN FOR PLATFORM', 4.5);
       S.title([c[0], c[1] - Lp.rout * k - 34], 'AT +' + fmt(p.el * 1000) + ' ELEVATION', 4.5);
@@ -683,6 +708,7 @@ function stage3(S, dd, report, opts, elev) {
         if (op.arcInside) S.leader(polar(c, k, aL + 0.01, op.rc + op.w), [pr[0] + sgx * 6, c[1] + R * k * 0.8], ['R' + fmt(op.w)], TXT.label, sgx);
       }
       S.text([c[0], c[1] - R * k - 25], 'CHQ. PLATE ' + PLT.deckT + ' THK - 1 NO.', TXT.label, 'C');
+      S.balloon(null, [c[0] + 23, c[1] - R * k - 24], S.pno('chq:' + p.el.toFixed(3)));
       S.title([c[0], c[1] - R * k - 33], 'CHQ. PLATE CUTTING LAYOUT', 4.5);
       report.stage3.push('chequered plate cutting layout (plate ' + PLT.plateLess + ' less than the platform OD, hole ' + PLT.holeClear + ' clear of the shell: A26 1071)');
     }
@@ -723,10 +749,10 @@ function stage3(S, dd, report, opts, elev) {
       S.dim([X(-Lp.rout), Yv(0)], [X(-Lp.rout), Yv(PLT.midH)], 'v', xl, fmt(PLT.midH));
       S.dim([X(Lp.rout), Yv(-PLT.deckT - PLT.chD)], [X(Lp.rout), Yv(0)], 'v', X(Lp.rout) + 6, fmt(PLT.deckT + PLT.chD), { low: true });
       const mb = [(mX[0] + mZ[0]) / 2, (mX[1] + mZ[1]) / 2];
-      S.leader(mb, [X(Lp.rout) + 4, Yv(Lp.yL) - 4], ['ISA 75X75X5 KNEE BRACE', fmt(Lp.braceL) + ' C/C HOLES'], TXT.label, 1);
-      S.leader([X(Lp.rpost) + PLT.p32 / 2 * ke, Yv(PLT.railH * 0.75)], [X(Lp.rout) + 8, Yv(PLT.railH * 0.85)], ['32 NB POST & TOP RAIL', '20 NB MID RAIL'], TXT.label, 1);
-      S.leader([X(Lp.rout + PLT.toeT), Yv(PLT.toeH * 0.5)], [X(Lp.rout) + 8, Yv(PLT.toeH) + 8], ['TOE FLAT 100 X 6'], TXT.label, 1);
-      S.leader([X(-Lp.rout * 0.6), Yv(0)], [X(-Lp.rout) - 4, Yv(-PLT.chD) - 10], ['CHQ. PLATE 5 THK', 'ISMC 100'], TXT.label, -1);
+      S.leader(mb, [X(Lp.rout) + 4, Yv(Lp.yL) - 4], ['ISA 75X75X5 KNEE BRACE', fmt(Lp.braceL) + ' C/C HOLES'], TXT.label, 1, [S.pno('brace:' + p.el.toFixed(3))]);
+      S.leader([X(Lp.rpost) + PLT.p32 / 2 * ke, Yv(PLT.railH * 0.75)], [X(Lp.rout) + 8, Yv(PLT.railH * 0.85)], ['32 NB POST & TOP RAIL', '20 NB MID RAIL'], TXT.label, 1, [S.pno('post'), S.pno('toprail'), S.pno('midrail')]);
+      S.leader([X(Lp.rout + PLT.toeT), Yv(PLT.toeH * 0.5)], [X(Lp.rout) + 8, Yv(PLT.toeH) + 8], ['TOE FLAT 100 X 6'], TXT.label, 1, [S.pno('toe')]);
+      S.leader([X(-Lp.rout * 0.6), Yv(0)], [X(-Lp.rout) - 4, Yv(-PLT.chD) - 10], ['CHQ. PLATE 5 THK', 'ISMC 100'], TXT.label, -1, [S.pno('chq:' + p.el.toFixed(3)), S.pno('ring')]);
       S.title([cx, bot - 10], 'PLATFORM ELEVATION', 4.5);
       report.scales.platformElevation = ne;
       report.stage3.push('platform elevation with knee braces ISA 75x75x5 at ' + B.angle + '° (A26 1071), ' + fmt(Lp.braceL) + ' c/c holes');
@@ -747,8 +773,8 @@ function stage3(S, dd, report, opts, elev) {
       S.dim([hx, yc], [hx, yc - B.cleatH / 2 * kk], 'v', c2 + 12, fmt(B.cleatH / 2), { low: true });
       S.dim([c1, yc - B.cleatH / 2 * kk], [c2, yc - B.cleatH / 2 * kk], 'h', yc - B.padH / 2 * kk - 4, fmt(B.cleatW));
       S.dim([hx, yc], [c2, yc], 'h', yc - B.padH / 2 * kk - 9, fmt(B.edge), { low: true });
-      S.leader([hx + 1, yc + 1.5], [c2 + 4, yc + 18], ['HOLE-Ø' + fmt(B.hole)], TXT.label, 1);
-      S.leader([xs + 0.5, yc + B.padH / 2 * kk - 2], [xs - 6, yc + 22], ['PAD ' + fmt(B.padT) + ' THK'], TXT.label, -1);
+      S.leader([hx + 1, yc + 1.5], [c2 + 4, yc + 18], ['HOLE-Ø' + fmt(B.hole)], TXT.label, 1, [S.pno('cleatX')]);
+      S.leader([xs + 0.5, yc + B.padH / 2 * kk - 2], [xs - 6, yc + 22], ['PAD ' + fmt(B.padT) + ' THK'], TXT.label, -1, [S.pno('pad')]);
       S.text([xs - t * kk - 2, yc - 22], 'CHIMNEY', TXT.label, 'R');
       S.title([xs + 6, 630], 'DETAIL AT- X', 4.5);
     }
@@ -771,7 +797,7 @@ function stage3(S, dd, report, opts, elev) {
       S.dim([c1, cb - B.cleatH * kk], [c1, cb], 'v', c1 - 6, fmt(B.cleatH));
       S.dim([c1, hy], [c1, cb], 'v', c1 - 12, fmt(B.edge), { low: true });
       S.dim([xr, cb], [xr, ct], 'v', xr + 5, fmt(PLT.chD));
-      S.leader([hx + 1, hy - 1.5], [c2 + 8, cb - 12], ['HOLE-Ø' + fmt(B.hole), fmt(B.cleatT) + ' THK'], TXT.label, 1);
+      S.leader([hx + 1, hy - 1.5], [c2 + 8, cb - 12], ['HOLE-Ø' + fmt(B.hole), fmt(B.cleatT) + ' THK'], TXT.label, 1, [S.pno('cleatZ')]);
       S.text([xr - 25, ct + PLT.deckT * kk + 2], 'ISMC 100 RING', TXT.label, 'C');
       S.title([xr - 20, 630], 'DETAIL AT- Z', 4.5);
     }
@@ -793,6 +819,7 @@ function stage3(S, dd, report, opts, elev) {
       // one line per platform: the brace length differs with the shell radius and platform width
       let ty = 650;
       S.text([(x0 + x1) / 2, ty], 'KNEE BRACE ISA 75 X 75 X 5', 3.2, 'C');
+      S.balloon(null, [(x0 + x1) / 2 + 30, ty + 1.2], plats.map((q) => S.pno('brace:' + q.el.toFixed(3))).filter((v, i, a) => a.indexOf(v) === i));
       for (const q of plats.slice().sort((m, o) => o.el - m.el)) {
         const Lq = platformLayout(dd, q);
         ty -= 5.5;
@@ -809,6 +836,7 @@ function stage3(S, dd, report, opts, elev) {
       S.dim([sc[0] + h + r, sc[1] - r], [sc[0] + h + r, sc[1] + r], 'v', sc[0] + h + r + 5, fmt(B.slotW));
       S.leader([sc[0] + h + r * 0.7, sc[1] - r * 0.7], [sc[0] + h + 6, sc[1] - r - 6], ['R' + fmt(B.slotW / 2)], TXT.label, 1);
       S.text([sc[0], sc[1] - r - 15], 'FOR ' + B.bolt + ' BOLTS', TXT.label, 'C');
+      S.balloon(null, [sc[0] + 15, sc[1] - r - 14], [S.pno('pbolt'), S.pno('pnut'), S.pno('pwasher')]);
       S.title([sc[0], 640], 'SLOT DETAILS', 4.5);
     }
 
@@ -830,8 +858,8 @@ function stage3(S, dd, report, opts, elev) {
       S.dim([X(-PLT.chB), cb], [X(0), cb], 'h', cb - 5, fmt(PLT.chB));
       S.dim([X(0), Yv(PLT.toeH)], [X(PLT.toeT), Yv(PLT.toeH)], 'h', Yv(PLT.toeH) + 5, fmt(PLT.toeT) + ' THK');
       S.leader([X(-150), Yv(0)], [X(-170), Yv(40)], ['CHQ. PLATE 5 THK'], TXT.label, -1);
-      S.leader([X(-PLT.chB), cb + 8], [X(-170), cb], ['ISMC 100 RING'], TXT.label, -1);
-      S.leader([xp - PLT.p32 / 2 * kk, Yv(120)], [X(-120), Yv(150)], ['32 NB RAILING POST'], TXT.label, -1);
+      S.leader([X(-PLT.chB), cb + 8], [X(-170), cb], ['ISMC 100 RING'], TXT.label, -1, [S.pno('ring')]);
+      S.leader([xp - PLT.p32 / 2 * kk, Yv(120)], [X(-120), Yv(150)], ['32 NB RAILING POST'], TXT.label, -1, [S.pno('post')]);
       S.title([X(-60), 630], 'DETAIL AT DECK EDGE', 4.5);
     }
     report.stage3.push('details X, Z, knee brace, slot, deck edge');
@@ -861,9 +889,9 @@ function stage3(S, dd, report, opts, elev) {
     S.dim([xs(Rl), y0], [xs(rc), y0], 'h', yt, fmt(L.hoopLeg));
     S.dim([xs(rc + L.hoopR), ys(-L.hoopR)], [xs(rc + L.hoopR), ys(L.hoopR)], 'v', xs(rc + L.hoopR) + 6, fmt(2 * L.hoopR));
     S.dim([xs(Rl), ys(-L.rungL / 2)], [xs(Rl), ys(L.rungL / 2)], 'v', xs(Rl) + 9, fmt(L.rungL));
-    S.leader([xs(rc) + L.hoopR * kk * Math.cos(-0.6), y0 + L.hoopR * kk * Math.sin(-0.6)], [xs(rc + L.hoopR) + 8, ys(-L.hoopR) - 8], ['R' + fmt(L.hoopR) + ' HOOP ISF 50 X 6', 'CAGE VERTICAL ISF 50 X 6 (3 NOS.)'], TXT.label, 1);
-    S.leader([xs(Rl - L.legL / 2 - 30), ys(-L.rungL / 2 - L.legL + 3)], [xs(Rl - L.legL / 2), ys(-L.hoopR) - 8], ['BRACKET ISA 75X75X5 @ ' + fmt(L.bracketPitch)], TXT.label, 1);
-    S.leader([xs(Rl + L.legL / 2), ys(L.rungL / 2 + L.legL - 3)], [xs(rmax) - 2, ys(L.hoopR) + 4], ['STILE ISA 75X75X5'], TXT.label, -1);
+    S.leader([xs(rc) + L.hoopR * kk * Math.cos(-0.6), y0 + L.hoopR * kk * Math.sin(-0.6)], [xs(rc + L.hoopR) + 8, ys(-L.hoopR) - 8], ['R' + fmt(L.hoopR) + ' HOOP ISF 50 X 6', 'CAGE VERTICAL ISF 50 X 6 (3 NOS.)'], TXT.label, 1, [S.pno('hoop'), S.pno('vertical')]);
+    S.leader([xs(Rl - L.legL / 2 - 30), ys(-L.rungL / 2 - L.legL + 3)], [xs(Rl - L.legL / 2), ys(-L.hoopR) - 8], ['BRACKET ISA 75X75X5 @ ' + fmt(L.bracketPitch)], TXT.label, 1, [S.pno('bracket')]);
+    S.leader([xs(Rl + L.legL / 2), ys(L.rungL / 2 + L.legL - 3)], [xs(rmax) - 2, ys(L.hoopR) + 4], ['STILE ISA 75X75X5'], TXT.label, -1, [S.pno('stile')]);
     S.text([xs(rmax) - 2, y0 - 2], 'CHIMNEY', TXT.label, 'R');
     S.title([x0 + 45, 488], 'LADDER & CAGE - PLAN', 4.5);
 
@@ -881,10 +909,156 @@ function stage3(S, dd, report, opts, elev) {
     S.dim([Xv(-L.rungL / 2), Yv(-100)], [Xv(L.rungL / 2), Yv(-100)], 'h', Yv(-100) - 5, fmt(L.rungL));
     S.dim([Xv(-L.hoopR), Yv(yh + L.flatW)], [Xv(L.hoopR), Yv(yh + L.flatW)], 'h', Yv(yh + L.flatW) + 5, fmt(2 * L.hoopR));
     S.dim([Xv(L.hoopR), Yv(yh)], [Xv(L.hoopR), Yv(yh + L.flatW)], 'v', Xv(L.hoopR) + 6, fmt(L.flatW), { low: true });
-    S.leader([Xv(-L.rungL / 4), Yv(L.rungPitch)], [Xv(-L.hoopR) - 6, Yv(L.rungPitch * 1.6)], ['RUNG 20 NB', fmt(L.rungL) + ' LG.'], TXT.label, -1);
+    S.leader([Xv(-L.rungL / 4), Yv(L.rungPitch)], [Xv(-L.hoopR) - 6, Yv(L.rungPitch * 1.6)], ['RUNG 20 NB', fmt(L.rungL) + ' LG.'], TXT.label, -1, [S.pno('rung')]);
     S.title([cx, 482], "VIEW FROM 'A'", 4.5);
     report.stage3.push('ladder & cage plan and view from A (Veda standard A23 1067)');
   }
+}
+
+// ======================= STAGE 4: bill of materials and balloons =======================
+
+// Weights as Veda's BOM works them (A26 1071 / A27 1019): plates by the stock rectangle (shell plates L x W x T),
+// rings by the annulus, sections by mass per metre, pipes from their OD and wall. Steel 7850 kg/m3.
+const RHO = 7.85e-6;                                    // kg/mm3
+const KGM = { ismc100: 9.56, isa75x5: 5.7 };           // IS 808 masses per metre (Veda BOM: 95.6 kg / 10 m, 41.01 kg / 6 x 1199)
+const pipeKgm = (od, t) => Math.PI * (od - t) * t * RHO * 1000;
+const upTo = (v, step) => Math.ceil(v / step - 1e-9) * step;
+
+function buildBom(dd, opts) {
+  const rows = [], b = dd.base, L = baseLayout(dd), notes = [];
+  const add = (key, desc, size, mat, qty, wEach, rem) => {
+    const id = desc + '|' + size + '|' + mat + '|' + (rem || '');
+    let r = rows.find((q) => q.id === id);
+    if (!r) { r = { id, desc, size, mat, qty: 0, wt: wEach == null ? null : 0, rem: rem || '', keys: [] }; rows.push(r); }
+    r.qty += qty; if (wEach != null) r.wt += wEach * qty;
+    r.keys.push(key);
+  };
+  const grade = (g) => (g ? ' Gr.' + g : '');
+
+  // base and foundation bolts
+  add('base', 'BASE PLATE', 'OD ' + fmt(b.plateOd) + ' x ID ' + fmt(b.plateId) + ' x ' + fmt(b.plateT) + ' THK.', 'IS 2062', 1, Math.PI / 4 * (b.plateOd ** 2 - b.plateId ** 2) * b.plateT * RHO);
+  add('top', 'TOP PLATE', 'OD ' + fmt(b.topOd) + ' x ID ' + fmt(L.topId) + ' x ' + fmt(b.topT) + ' THK.', 'IS 2062', 1, Math.PI / 4 * (b.topOd ** 2 - L.topId ** 2) * b.topT * RHO);
+  const gw = Math.round(Math.max(L.wBottom, L.wTop));
+  add('gusset', 'GUSSET PLATE', fmt(b.gussetH) + ' x ' + fmt(gw) + ' x ' + fmt(b.gussetT) + ' THK', 'IS 2062', b.gussetN, b.gussetH * gw * b.gussetT * RHO);
+  const rodD = b.boltD + 2, rodL = upTo(b.boltL, 50);
+  add('rod', 'ROD', 'Ø' + fmt(rodD) + ' x ' + fmt(rodL) + ' LG.', 'EN8', b.boltN, Math.PI / 4 * rodD * rodD * rodL * RHO);
+  add('nut', 'NUT' + grade(b.boltGrade), 'M' + fmt(b.boltD), 'IS 1364', b.boltN, null);
+  add('locknut', 'LOCK NUT', 'M' + fmt(b.boltD), 'IS 1364', b.boltN, null);
+  add('washer', 'WASHER', 'M' + fmt(b.boltD), 'IS 2016', 2 * b.boltN, null);
+  add('sq', 'SQ PLATE', fmt(b.anchorSide) + ' SQ. x ' + fmt(b.anchorT) + ' THK.', 'IS 2062', b.boltN, b.anchorSide ** 2 * b.anchorT * RHO);
+  notes.push('foundation rod Ø' + rodD + ' (bolt + 2) x ' + rodL + ' (bolt length ' + fmt(b.boltL) + ' rounded up to 50), EN8: as A26 1071 (Ø42 x 950 for M40)');
+
+  // shell plates: cylinders L x mean circumference, cones the developed sector's L2 x L1 (Veda: stock rectangle)
+  for (const z of dd.zones.slice().sort((p, q) => p.elBottom - q.elBottom)) {
+    const Hh = (z.elTop - z.elBottom) * 1000, T = z.t;
+    let a, c, rem = '';
+    if (Math.abs(z.idBottom - z.idTop) < 0.5) { a = Hh; c = Math.PI * (z.idBottom + T); }
+    else {
+      const Am = Math.max(z.idBottom, z.idTop) + T, Bm = Math.min(z.idBottom, z.idTop) + T, s = Math.hypot(Hh, (Am - Bm) / 2);
+      const Rr = s * Am / (Am - Bm), rr = Rr - s, hh = 180 * Am / Rr / 2 * Math.PI / 180;
+      a = 2 * Rr * Math.sin(hh); c = Rr - rr * Math.cos(hh); rem = 'SEE DEVELOPMENT';
+    }
+    add('shell:' + z.index, 'SHELL PLATE', fmt(Math.round(a)) + ' x ' + fmt(Math.round(c)) + ' x ' + fmt(T) + ' THK.', 'IS 2062', 1, Math.round(a) * Math.round(c) * T * RHO, rem);
+  }
+
+  // flanges (2 rings a joint), flange gussets, bolts, ceramic tape
+  const fl = dd.flanges.slice().sort((p, q) => p.el - q.el);
+  let nb = 0, tape = 0;
+  const bolt = fl.length ? fl[0].bolt : 0;
+  for (const f of fl) {
+    add('flange:' + f.el.toFixed(3), 'PLATE', 'OD ' + fmt(f.od) + ' x ID ' + fmt(f.id) + ' x ' + fmt(f.t) + ' THK.', 'IS 2062', 2, Math.PI / 4 * (f.od ** 2 - f.id ** 2) * f.t * RHO);
+    for (const side of [-1, 1]) {
+      const w = Math.round(f.od / 2 - outerRAt(dd.zones, f.el, side) - 3);
+      add('fg:' + w, 'GUSSET PLATE', '150 x ' + fmt(w) + ' x 8 THK', 'IS 2062', f.n, 150 * w * 8 * RHO);
+    }
+    nb += f.n;
+    tape += Math.PI * (f.od + 2 * outerR(dd.zones, f.el)) / 2;
+  }
+  if (fl.length) {
+    const tMax = Math.max(...fl.map((f) => f.t)), bl = upTo(2 * tMax + STD.flangeGap + 1.5 * bolt, 10);
+    const g = dd.design.flangeBoltGrade;
+    add('fbolt', 'BOLT' + grade(g), 'M' + fmt(bolt) + ' x ' + fmt(bl) + ' LG.', 'IS 1363', nb, null);
+    add('fnut', 'NUT' + grade(g), 'M' + fmt(bolt), 'IS 1364', nb, null);
+    add('fwasher', 'WASHER', 'M' + fmt(bolt), 'IS 2016', 2 * nb, null);
+    add('tape', 'CERAMIC TAPE', '75 x 6 THK x ' + fmt(upTo(tape / 1000, 1)) + ' mtr LG.', 'CERAMIC', 1, null, 'CUT TO SUIT');
+    notes.push('flange bolt length = 2 x thickest ring + 3 gap + 1.5 d, rounded up to 10 (rule to confirm; A26 1071 uses M24 x 100)');
+  }
+
+  // platforms (members as the 3D model; knee braces, cleats and deck plate as A26 1071)
+  let ringM = 0, topM = 0, midM = 0, toeM = 0;
+  for (const p of (dd.platforms || []).slice().sort((m, n) => m.el - n.el)) {
+    const Lp = platformLayout(dd, p), e = p.el.toFixed(3);
+    add('chq:' + e, 'CHQ. PLATE', 'OD ' + fmt(Lp.rPlate * 2) + ' x ID ' + fmt(Lp.rHole * 2) + ' x 5 THK', 'IS 2062', 1, Math.PI * (Lp.rPlate ** 2 - Lp.rHole ** 2) * 5 * RHO, 'CUT TO SUIT');
+    add('radial:' + e, 'CHANNEL', 'ISMC 100 x 50 x ' + fmt(Math.round(Lp.radialL)) + ' LG.', 'IS 808', PLT.radials, KGM.ismc100 * Lp.radialL / 1000);
+    const hexSide = Lp.rh - PLT.chB;
+    add('hex:' + e, 'CHANNEL', 'ISMC 100 x 50 x ' + fmt(Math.round(hexSide)) + ' LG.', 'IS 808', 6, KGM.ismc100 * hexSide / 1000);
+    const bl = Lp.braceL + 2 * PLT.brace.end;
+    add('brace:' + e, 'ANGLE', 'ISA 75 x 75 x 5 THK x ' + fmt(bl) + ' LG.', 'IS 808', PLT.radials, KGM.isa75x5 * bl / 1000);
+    add('pad', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', PLT.radials, 120 * 75 * 6 * RHO);
+    add('cleatX', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', PLT.radials, 75 * 75 * 6 * RHO);
+    add('cleatZ', 'PLATE', '75 x 75 x 8 THK', 'IS 2062', PLT.radials, 75 * 75 * 8 * RHO);
+    add('pbolt', 'BOLT', 'M16 x 40 LG.', 'IS 1363', 2 * PLT.radials, null);
+    add('pnut', 'NUT', 'M16', 'IS 1364', 2 * PLT.radials, null);
+    add('pwasher', 'WASHER', 'M16', 'IS 2016', 4 * PLT.radials, null);
+    add('post', 'RAIL POST', '32 NB x (M) x 1000 LG.', 'IS 1239(M)', PLT.radials, pipeKgm(PLT.p32, 3.2));
+    ringM += 2 * Math.PI * (Lp.rout - PLT.chB / 2); topM += 2 * Math.PI * Lp.rpost; midM += 2 * Math.PI * Lp.rpost; toeM += 2 * Math.PI * Lp.rout;
+  }
+  if (dd.platforms && dd.platforms.length) {
+    const m = (v) => upTo(v / 1000, 1);
+    add('ring', 'CHANNEL', 'ISMC 100 x 50 x ' + m(ringM) + ' MTR LG.', 'IS 808', 1, KGM.ismc100 * m(ringM), 'CUT TO SUIT');
+    add('toprail', 'TOP RAIL', '32 NB x (M) x ' + m(topM) + ' MTR.', 'IS 1239(M)', 1, pipeKgm(PLT.p32, 3.2) * m(topM), 'CUT TO SUIT');
+    add('midrail', 'MIDDLE RAIL', '20 NB x (M) x ' + m(midM) + ' MTR.', 'IS 1239(M)', 1, pipeKgm(PLT.p20, 2.6) * m(midM), 'CUT TO SUIT');
+    add('toe', 'TOE FLAT', '100 x 6 THK x ' + m(toeM) + ' MTR.', 'IS 2062', 1, 100 * 6 * RHO * 1000 * m(toeM), 'CUT TO SUIT');
+  }
+
+  // cage ladder (Veda standard A23 1067, as the 3D model)
+  if (dd.ladder) {
+    const S0 = STD.ladder, lb = dd.ladder.bottom * 1000, lt = dd.ladder.top * 1000, { Rl } = ladderRl(dd);
+    const stile = upTo(2 * (lt - lb + PLT.railH), 1000);
+    add('stile', 'ANGLE', 'ISA 75 x 75 x 5 THK x ' + fmt(stile) + ' LG.', 'IS 808', 1, KGM.isa75x5 * stile / 1000, 'CUT TO SUIT');
+    let nr = 0; for (let e = lb + S0.rungPitch; e <= lt - S0.rungPitch / 2 + 1e-6; e += S0.rungPitch) nr++;
+    add('rung', 'PIPE', '20 NB x (M) x ' + fmt(S0.rungL) + ' LG.', 'IS 1239(M)', nr, pipeKgm(PLT.p20, 2.6) * S0.rungL / 1000);
+    let nbk = 0, bmax = 0;
+    for (let e = lb + 150; e <= lt - 150 + 1e-6; e += S0.bracketPitch) { nbk++; bmax = Math.max(bmax, Rl - S0.legL / 2 - outerR(dd.zones, e / 1000)); }
+    bmax = upTo(bmax, 5);
+    add('bracket', 'ANGLE', 'ISA 75 x 75 x 5 THK x ' + fmt(bmax) + ' LG.', 'IS 808', 2 * nbk, KGM.isa75x5 * bmax / 1000, 'CUT TO SUIT');
+    const cageBottom = lb + S0.cageStart;
+    if (cageBottom < lt - 100) {
+      const nh = Math.ceil((lt - cageBottom) / S0.hoopMax) + 1, hoopL = Math.round(2 * S0.hoopLeg + Math.PI * S0.hoopR);
+      add('hoop', 'FLAT', 'ISF 50 x 6 THK x ' + fmt(hoopL) + ' LG.', 'IS 2062', nh, 50 * 6 * hoopL * RHO);
+      const vl = upTo(3 * (lt - cageBottom), 1000);
+      add('vertical', 'FLAT', 'ISF 50 x 6 THK x ' + fmt(vl) + ' LG.', 'IS 2062', 1, 50 * 6 * vl * RHO, 'CUT TO SUIT');
+    }
+  }
+
+  rows.forEach((r, i) => { r.pno = i + 1; });
+  const map = {};
+  for (const r of rows) for (const k of r.keys) map[k] = r.pno;
+  const total = rows.reduce((a, r) => a + (r.wt || 0), 0);
+  return { rows, map, total, notes };
+}
+
+const fmtW = (w) => (w == null ? '--' : w < 10 ? w.toFixed(2) : w < 1000 ? w.toFixed(1) : Math.round(w).toString());
+
+// BOM above the title block (Veda: header at the bottom, P.No. 1 just above it, total weight on top)
+function drawBom(S, bom, x, y0, yMax) {
+  const widths = [11, 40, 86, 24, 13, 20, 37], W = widths.reduce((a, v) => a + v, 0);
+  const n = bom.rows.length + 2, rowH = Math.min(6, (yMax - y0) / n), h = Math.min(2.4, rowH * 0.45);
+  const lines = [['P.NO.', 'DESCRIPTION', 'SIZE', 'MATERIAL', 'QTY.', 'WT.', 'REMARKS']]
+    .concat(bom.rows.map((r) => [String(r.pno), r.desc, r.size, r.mat, String(r.qty), fmtW(r.wt), r.rem]));
+  const top = y0 + lines.length * rowH;
+  S.rect(x, y0, x + W, top, LW.med);
+  lines.forEach((row, i) => {
+    const yb = y0 + i * rowH;
+    if (i > 0) S.line([x, yb], [x + W, yb], i === 1 ? LW.med : LW.thin);
+    let cx = x;
+    row.forEach((t, c) => { if (t) S.text([cx + widths[c] / 2, yb + rowH / 2 - h * 0.4], t, h, 'C'); cx += widths[c]; });
+  });
+  let cx = x;
+  widths.slice(0, -1).forEach((w) => { cx += w; S.line([cx, y0], [cx, top], LW.thin); });
+  S.rect(x, top, x + W, top + rowH + 1, LW.med);
+  S.text([x + W / 2, top + rowH / 2 - h * 0.4 + 0.5], 'TOTAL WEIGHT =  ' + Math.round(bom.total).toLocaleString('en-IN') + ' KGS.', h + 0.4, 'C');
+  return { rowH, W, top };
 }
 
 function compose(dd, options) {
@@ -892,6 +1066,9 @@ function compose(dd, options) {
   opts.angles = Object.assign({}, DEFAULT_OPTS.angles, (options || {}).angles || {});
   const S = new Sheet();
   const report = { assumed: [], scales: {}, notes: [] };
+  const bom = buildBom(dd, opts);
+  S.pno = (k) => bom.map[k];
+  report.bom = { rows: bom.rows.length, total: Math.round(bom.total), rules: bom.notes };
   const H = dd.totalHeight * 1000, zones = dd.zones.slice().sort((a, b) => a.elBottom - b.elBottom);
   const b = dd.base;
   report.assumed.push('Orientation: ladder ' + opts.angles.ladder + '°, lightning arrester ' + opts.angles.lightningArrester + '°, sampling port ' +
@@ -986,6 +1163,8 @@ function compose(dd, options) {
     const ym = Y((z.elBottom + z.elTop) * 500), xc = X(rMax) + 12;
     S.text([xc - 0.6, ym], fmt((z.elTop - z.elBottom) * 1000) + ' X ' + fmt(z.t) + ' THK', TXT.label, 'C', 90);
     S.text([xc + 3.4, ym], 'BOTTOM ID ' + fmt(z.idBottom) + ' x TOP ID ' + fmt(z.idTop), TXT.label, 'C', 90);
+    const eb = z.elBottom + (z.elTop - z.elBottom) * 0.22;
+    S.balloon([X(outerR(zones, eb)), Y(eb * 1000)], [X(rMax) + 4.5, Y(eb * 1000) + 5], S.pno('shell:' + z.index));
   }
   S.dim([X(rTop), Y(0)], [X(rTop), Y(H)], 'v', xAll, fmt(H), { noExt: true });
   S.line([X(rTop) + 1, Y(H)], [xAll + 2, Y(H)], LW.dim);
@@ -1133,6 +1312,10 @@ function compose(dd, options) {
     '* APPLY SUITABLE FACTOR OF SAFETY FOR FOUNDATION DESIGN'
   ]);
   report.notes = notes;
+
+  // ---------------- BILL OF MATERIALS (above the title block) ----------------
+  const bw = 231;
+  drawBom(S, bom, SHEET.w - SHEET.margin - bw, SHEET.margin + 55, 392);
 
   return { sheet: { w: SHEET.w, h: SHEET.h, margin: SHEET.margin, size: 'A0', scale: n }, items: S.items, report };
 }
