@@ -111,8 +111,8 @@ public static class VedaMfg
             {
                 if (!r.StartsWith("D|")) continue;
                 string[] p = r.Split('|');
-                double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]);
-                string text = string.Join("|", p, 9, p.Length - 9);
+                double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]), tp = D(p[8]);
+                string text = string.Join("|", p, 10, p.Length - 10);
                 sm.AddToDB = true;
                 var pa = (SketchPoint)sm.CreatePoint(m(x1), m(y1), 0);
                 var pb = (SketchPoint)sm.CreatePoint(m(x2), m(y2), 0);
@@ -121,8 +121,8 @@ public static class VedaMfg
                 doc.ClearSelection2(true);
                 pa.Select4(false, null); pb.Select4(true, null);
                 DisplayDimension dim = p[1] == "h"
-                    ? (DisplayDimension)doc.AddHorizontalDimension2(m((x1 + x2) / 2), m(at), 0)
-                    : (DisplayDimension)doc.AddVerticalDimension2(m(at), m((y1 + y2) / 2), 0);
+                    ? (DisplayDimension)doc.AddHorizontalDimension2(m(tp), m(at), 0)
+                    : (DisplayDimension)doc.AddVerticalDimension2(m(at), m(tp), 0);
                 doc.ClearSelection2(true);
                 if (dim == null) continue;
                 try { ((Dimension)dim.GetDimension2(0)).DrivenState = (int)swDimensionDrivenState_e.swDimensionDriven; } catch (Exception) { }

@@ -662,7 +662,8 @@ public static class StackToSolidWorks
         BaseChair b = d.Base;
         var L = new BaseLayout();
         double rs0 = OuterR(d.Zones, d.Zones[0].ElBottom), rsH = OuterR(d.Zones, d.Zones[0].ElBottom + b.GussetH / 1000.0);
-        L.TopId = Math.Max(b.TopId, Math.Ceiling(Math.Max(rs0, rsH) * 2000.0 + 2));   // whole mm
+        // the top plate sits at the top of the gussets: it must clear the shell there (shell OD + 2 mm, whole mm)
+        L.TopId = Math.Max(b.TopId, Math.Ceiling(rsH * 2000.0 + 2));
         L.GussetIn0 = rs0; L.GussetInH = rsH;
         L.GussetOut = Math.Min(b.PlateOd, b.TopOd) / 2000.0;
         if (L.GussetOut <= Math.Max(rs0, rsH)) throw new Exception("The base plates do not reach beyond the shell; no room for gussets.");

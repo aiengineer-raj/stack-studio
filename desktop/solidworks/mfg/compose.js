@@ -54,14 +54,14 @@ function expandDim(d) {
     S.line([xa, at], [xb, at], LW.dim);
     if (xb - xa > 8) { S.arrow([xa, at], [-1, 0]); S.arrow([xb, at], [1, 0]); }
     else { S.arrow([xa, at], [1, 0]); S.arrow([xb, at], [-1, 0]); S.line([xa - 4, at], [xb + 4, at], LW.dim); }
-    S.text([(xa + xb) / 2, at + 0.9], d.s, h, 'C');
+    S.text([d.tp != null ? d.tp : (xa + xb) / 2, at + 0.9], d.s, h, 'C');
   } else {
     const [ya, yb] = p1[1] < p2[1] ? [p1[1], p2[1]] : [p2[1], p1[1]];
     if (!d.noExt) for (const p of [p1, p2]) { const sg = at >= p[0] ? 1 : -1; S.line([p[0] + sg * gap, p[1]], [at + sg * over, p[1]], LW.dim); }
     S.line([at, ya], [at, yb], LW.dim);
     if (yb - ya > 8) { S.arrow([at, ya], [0, -1]); S.arrow([at, yb], [0, 1]); }
     else { S.arrow([at, ya], [0, 1]); S.arrow([at, yb], [0, -1]); S.line([at, ya - 4], [at, yb + 4], LW.dim); }
-    S.text([at - 0.9, (ya + yb) / 2], d.s, h, 'C', 90);
+    S.text([at - 0.9, d.tp != null ? d.tp : (ya + yb) / 2], d.s, h, 'C', 90);
   }
   return S.items;
 }
@@ -75,7 +75,7 @@ function toText(doc) {
     else if (e.t === 'P') out.push(['P', e.closed ? 1 : 0, e.w, e.s, e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));
     else if (e.t === 'C') out.push(['C', f(e.c[0]), f(e.c[1]), f(e.r), e.w, e.s].join('|'));
     else if (e.t === 'A') out.push(['A', f(e.c[0]), f(e.c[1]), f(e.r), f(e.a0), f(e.a1), e.w, e.s].join('|'));
-    else if (e.t === 'D') out.push(['D', e.dir, f(e.p1[0]), f(e.p1[1]), f(e.p2[0]), f(e.p2[1]), f(e.at), e.h, e.noExt ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
+    else if (e.t === 'D') out.push(['D', e.dir, f(e.p1[0]), f(e.p1[1]), f(e.p2[0]), f(e.p2[1]), f(e.at), e.h, f(e.tp), e.noExt ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
     else if (e.t === 'T') out.push(['T', f(e.p[0]), f(e.p[1]), e.h, e.a, e.rot || 0, e.u ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
   }
   return out.join('\r\n') + '\r\n';
@@ -107,10 +107,42 @@ class Sheet {
   // (y for 'h', x for 'v'). Kept as one item so SOLIDWORKS can make a real dimension of it; expandDim() turns it
   // into lines, arrow heads and text for the preview and DXF.
   dim(p1, p2, dir, at, text, opt = {}) {
-    this.items.push({ t: 'D', dir, p1, p2, at, s: String(text), h: opt.h || TXT.dim, noExt: !!opt.noExt });
+    const h = opt.h || TXT.dim, i = dir === 'h' ? 0 : 1, a = Math.min(p1[i], p2[i]), b = Math.max(p1[i], p2[i]);
+    const tl = String(text).length * h * 0.62;
+    // text along the dimension line: centred, or past the upper/right end when it does not fit between the arrows
+    const tp = b - a >= tl + 3 ? (a + b) / 2 : opt.low ? a - 4 - tl / 2 : b + 4 + tl / 2;
+    this.items.push({ t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, tp });
   }
 
   title(p, s, h = TXT.title) { this.text(p, s, h, 'C', 0, true); }
+
+  // Leader: an open arrow at the target, a line to the shoulder, then the text lines (Veda style: text on a short
+  // horizontal shoulder). Open arrow heads (two lines) so every back-end draws them the same.
+  leader(target, shoulder, lines, h = TXT.label, side = 1) {
+    const dx = shoulder[0] - target[0], dy = shoulder[1] - target[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    const a = 2.2, w = 0.7;
+    this.line(target, shoulder, LW.thin);
+    this.line(target, [target[0] + ux * a - uy * w, target[1] + uy * a + ux * w], LW.thin);
+    this.line(target, [target[0] + ux * a + uy * w, target[1] + uy * a - ux * w], LW.thin);
+    const width = Math.max(...lines.map((t) => String(t).length)) * h * 0.62;
+    this.line(shoulder, [shoulder[0] + side * width, shoulder[1]], LW.thin);
+    lines.forEach((t, i) => this.text([side > 0 ? shoulder[0] + 0.5 : shoulder[0] - 0.5, shoulder[1] + 0.9 - i * (h + 1.6)], t, h, side > 0 ? 'L' : 'R'));
+  }
+
+  // Table: top-left corner (x, y), column widths, rows of cell texts (first row = header), row height.
+  table(x, y, widths, rows, rowH = 7, h = TXT.label) {
+    const W = widths.reduce((a, b) => a + b, 0), H = rows.length * rowH;
+    this.rect(x, y - H, x + W, y, LW.med);
+    for (let r = 1; r < rows.length; r++) this.line([x, y - r * rowH], [x + W, y - r * rowH], r === 1 ? LW.med : LW.thin);
+    let cx = x;
+    widths.forEach((w, c) => {
+      if (c > 0) this.line([cx, y], [cx, y - H], LW.thin);
+      rows.forEach((row, r) => { if (row[c] != null && row[c] !== '') this.text([cx + w / 2, y - r * rowH - rowH / 2 - h * 0.4], row[c], h, 'C'); });
+      cx += w;
+    });
+    return H;
+  }
+
 }
 
 // Outer radius (mm) of the shell at elevation el (m)
@@ -131,6 +163,193 @@ function pickScale(len, room) {
   return SCALES[SCALES.length - 1];
 }
 
+// ======================= STAGE 2: shell and base details (middle and lower-left cells) =======================
+
+// Base layout exactly as the SOLIDWORKS model builds it (StackToSolidWorks.cs Layout()).
+function baseLayout(dd) {
+  const b = dd.base, z0 = dd.zones.slice().sort((p, q) => p.elBottom - q.elBottom)[0];
+  const rs0 = outerR(dd.zones, z0.elBottom), rsH = outerR(dd.zones, z0.elBottom + b.gussetH / 1000);
+  const topId = Math.max(b.topId, Math.ceil(rsH * 2 + 2));
+  const out = Math.min(b.plateOd, b.topOd) / 2;
+  return { rs0, rsH, topId, out, wBottom: out - rs0, wTop: out - rsH, boltA0: Math.PI / b.boltN };
+}
+
+// Plan of a bolted ring with gussets (base plate and template): OD/ID circles, PCD, holes, gussets, centre lines.
+function ringPlan(S, c, k, od, id, pcd, n, hole, gussetN, gussetT, gussetIn) {
+  S.circle(c, od / 2 * k, LW.med);
+  S.circle(c, id / 2 * k, LW.med);
+  S.circle(c, pcd / 2 * k, LW.thin, 'center');
+  for (let i = 0; i < n; i++) {
+    const a = Math.PI / 2 - (i + 0.5) * 2 * Math.PI / n, p = [c[0] + pcd / 2 * k * Math.cos(a), c[1] + pcd / 2 * k * Math.sin(a)];
+    S.circle(p, Math.max(0.6, hole / 2 * k), LW.thin);
+    S.line([p[0] - 1.6, p[1]], [p[0] + 1.6, p[1]], LW.thin); S.line([p[0], p[1] - 1.6], [p[0], p[1] + 1.6], LW.thin);
+  }
+  for (let i = 0; i < gussetN; i++) {
+    const a = Math.PI / 2 - i * 2 * Math.PI / gussetN, ca = Math.cos(a), sa = Math.sin(a), t = Math.max(0.35, gussetT / 2 * k);
+    const r0 = gussetIn * k, r1 = od / 2 * k;
+    S.poly([[c[0] + r0 * ca - t * sa, c[1] + r0 * sa + t * ca], [c[0] + r1 * ca - t * sa, c[1] + r1 * sa + t * ca],
+      [c[0] + r1 * ca + t * sa, c[1] + r1 * sa - t * ca], [c[0] + r0 * ca + t * sa, c[1] + r0 * sa - t * ca]], true, LW.thin);
+  }
+  const e = od / 2 * k + 4;
+  S.line([c[0] - e, c[1]], [c[0] + e, c[1]], LW.thin, 'center');
+  S.line([c[0], c[1] - e], [c[0], c[1] + e], LW.thin, 'center');
+}
+
+// Section through the chair (base plate + gussets + top plate, or the template with its thin plates).
+function chairSection(S, c, k, dd, L, plateT, topT, label) {
+  const b = dd.base, x = (r) => c[0] + r * k, y = (v) => c[1] + v * k;
+  const yb = 0, yg = plateT, yt = plateT + b.gussetH;
+  S.rect(x(-b.plateOd / 2), y(yb), x(-b.plateId / 2), y(yg), LW.med);
+  S.rect(x(b.plateId / 2), y(yb), x(b.plateOd / 2), y(yg), LW.med);
+  S.rect(x(-b.topOd / 2), y(yt), x(-L.topId / 2), y(yt + topT), LW.med);
+  S.rect(x(L.topId / 2), y(yt), x(b.topOd / 2), y(yt + topT), LW.med);
+  for (const sg of [-1, 1]) {
+    S.poly([[x(sg * L.rs0), y(yg)], [x(sg * L.out), y(yg)], [x(sg * L.out), y(yt)], [x(sg * L.rsH), y(yt)]], true, LW.thin);   // gusset in section
+    S.line([x(sg * L.rs0), y(yg)], [x(sg * L.rsH), y(yt)], LW.thin, 'hidden');      // shell (outside face)
+    const xb = x(sg * b.pcd / 2);
+    S.line([xb, y(yb) - 3], [xb, y(yt + topT) + 3], LW.thin, 'center');
+  }
+  S.line([c[0], y(yb) - 4], [c[0], y(yt + topT) + 6], LW.thin, 'center');
+  // dimensions: top plate ID above; base ID, PCD, OD below; thicknesses and heights on the right
+  const top = y(yt + topT), bot = y(yb);
+  S.dim([x(-L.topId / 2), top], [x(L.topId / 2), top], 'h', top + 6, fmt(L.topId) + ' I.D.');
+  S.dim([x(-b.plateId / 2), bot], [x(b.plateId / 2), bot], 'h', bot - 6, fmt(b.plateId) + ' I.D.');
+  S.dim([x(-b.pcd / 2), bot], [x(b.pcd / 2), bot], 'h', bot - 12, fmt(b.pcd) + ' P.C.D.');
+  S.dim([x(-b.plateOd / 2), bot], [x(b.plateOd / 2), bot], 'h', bot - 18, fmt(b.plateOd) + ' O.D.');
+  const xr = x(b.plateOd / 2) + 7;
+  S.dim([x(b.topOd / 2), y(yt)], [x(b.topOd / 2), y(yt + topT)], 'v', xr, fmt(topT) + ' THK');
+  S.dim([x(b.plateOd / 2), y(yg)], [x(b.plateOd / 2), y(yt)], 'v', xr, fmt(b.gussetH));
+  S.dim([x(b.plateOd / 2), y(yb)], [x(b.plateOd / 2), y(yg)], 'v', xr, fmt(plateT) + ' THK', { low: true });
+  S.dim([x(b.plateOd / 2), y(yb)], [x(b.plateOd / 2), y(yt + topT)], 'v', xr + 7, fmt(plateT + b.gussetH + topT), { noExt: true });
+}
+
+function stage2(S, dd, report) {
+  const b = dd.base, L = baseLayout(dd);
+  const holesNote = (n, hole) => [n + ' NOS. Ø' + fmt(hole) + ' HOLES', 'FOR M' + fmt(b.boltD) + ' X ' + fmt(b.boltL) + ' LG.', 'BOLTS. AT ' + fmt(b.pcd) + ' PCD'];
+  report.stage2 = [];
+
+  // --- DETAILS OF BASE PLATE (cell x 345-475, y 1009-1177): plan above, section below, scale 1:20 ---
+  {
+    const k = 1 / 25, c = [405, 1128];
+    ringPlan(S, c, k, b.plateOd, b.plateId, b.pcd, b.boltN, b.hole, b.gussetN, b.gussetT, L.rs0);
+    S.dim([c[0] - b.plateOd / 2 * k, c[1]], [c[0] + b.plateOd / 2 * k, c[1]], 'h', c[1] - b.plateOd / 2 * k - 5, fmt(b.plateOd) + ' O.D.');
+    const hp = [c[0] + b.pcd / 2 * k * Math.cos(Math.PI / 2 - Math.PI / b.boltN), c[1] + b.pcd / 2 * k * Math.sin(Math.PI / 2 - Math.PI / b.boltN)];
+    S.leader(hp, [c[0] + 28, c[1] + 40], holesNote(b.boltN, b.hole), TXT.label);
+    const gp = [c[0] + b.plateOd / 2 * k * Math.cos(Math.PI / 2 - 3 * 2 * Math.PI / b.gussetN) * 0.92, c[1] + b.plateOd / 2 * k * Math.sin(Math.PI / 2 - 3 * 2 * Math.PI / b.gussetN) * 0.92];
+    S.leader(gp, [c[0] + 40, c[1] + 18], [b.gussetN + ' NOS. EQUISPACED', 'GUSSET PLATES ' + fmt(b.gussetT) + ' THK'], TXT.label);
+    chairSection(S, [405, 1041], k, dd, L, b.plateT, b.topT);
+    S.title([405, 1012], 'DETAILS OF BASE PLATE', 4.5);
+    report.stage2.push('base plate details');
+  }
+
+  // --- DETAILS OF GUSSET (cell x 207-345, y 1009-1081): one base gusset, scale 1:10 ---
+  {
+    const k = 1 / 10, x0 = 262, y0 = 1027, wB = L.wBottom, wT = L.wTop, off = wT - wB, h = b.gussetH;
+    // outer edge vertical (at the plate edge), inner edge along the shell: top wider than bottom on a flared base
+    const pts = [[x0 + Math.max(0, -off) * k, y0], [x0 + (Math.max(0, -off) + wB) * k, y0], [x0 + (Math.max(0, -off) + wB) * k, y0 + h * k], [x0 + (Math.max(0, -off) + wB - wT) * k, y0 + h * k]];
+    S.poly(pts, true, LW.med);
+    S.text([(pts[0][0] + pts[1][0]) / 2, y0 + h * k / 2 - 1], fmt(b.gussetT) + ' THK', TXT.label, 'C');
+    S.dim(pts[3], pts[2], 'h', y0 + h * k + 5, fmt(Math.round(wT)));
+    S.dim(pts[0], pts[1], 'h', y0 - 5, fmt(Math.round(wB)));
+    if (Math.abs(off) >= 1) S.text([pts[0][0] - 2, y0 - 5 + 0.9], fmt(Math.round(Math.abs(off))), TXT.label, 'R');
+    S.dim(pts[1], pts[2], 'v', pts[1][0] + 6, fmt(h));
+    S.text([x0 + 50, y0 + 20], 'QTY :- ' + b.gussetN + ' Nos.', TXT.label, 'L');
+    S.title([276, 1013], 'DETAILS OF GUSSET', 4.5);
+    report.stage2.push('base gusset');
+  }
+
+  // --- FOUNDATION BOLT & SQUARE PLATE ASSBLY. (cell x 207-294, y 114-228), scale 1:10 ---
+  {
+    const k = 1 / 10, cx = 250, yb = 128, d = b.boltD, Lb = b.boltL, thread = 150, plateUp = 100;   // Veda: 150 thread, plate 100 above the bolt end
+    const x1 = cx - d / 2 * k, x2 = cx + d / 2 * k, yt = yb + Lb * k, ybreakA = yb + (Lb * 0.55) * k, ybreakB = ybreakA + 3;
+    S.line([x1, yb], [x1, ybreakA], LW.med); S.line([x2, yb], [x2, ybreakA], LW.med);
+    S.line([x1, ybreakB], [x1, yt], LW.med); S.line([x2, ybreakB], [x2, yt], LW.med);
+    S.line([x1, yb], [x2, yb], LW.med); S.line([x1, yt], [x2, yt], LW.med);
+    S.arc([cx - d / 4 * k, ybreakA], d / 4 * k, 180, 360, LW.thin); S.arc([cx + d / 4 * k, ybreakA], d / 4 * k, 0, 180, LW.thin);
+    S.arc([cx - d / 4 * k, ybreakB], d / 4 * k, 180, 360, LW.thin); S.arc([cx + d / 4 * k, ybreakB], d / 4 * k, 0, 180, LW.thin);
+    S.line([x1, yt - thread * k], [x2, yt - thread * k], LW.thin);
+    S.line([cx, yb - 3], [cx, yt + 3], LW.thin, 'center');
+    const ps = b.anchorSide * k, py = yb + plateUp * k;
+    S.rect(cx - ps / 2, py, cx + ps / 2, py + b.anchorT * k, LW.med);
+    S.dim([x1, yt], [x2, yt], 'h', yt + 5, 'M' + fmt(d));
+    S.dim([x1, yt - thread * k], [x1, yt], 'v', x1 - 6, fmt(thread));
+    S.text([x1 - 2, yt - thread * k / 2], 'THREADING', 2, 'C', 90);
+    S.dim([x1, yb], [x1, yt], 'v', x1 - 14, fmt(Lb));
+    S.dim([cx + ps / 2, py], [cx + ps / 2, py + b.anchorT * k], 'v', cx + ps / 2 + 9, fmt(b.anchorT) + ' THK');
+    S.dim([cx + ps / 2, yb], [cx + ps / 2, py], 'v', cx + ps / 2 + 4, fmt(plateUp));
+    S.dim([cx - ps / 2, py], [cx + ps / 2, py], 'h', yb - 5, 'SQ.' + fmt(b.anchorSide));
+    S.title([250, 112], 'FOUNDATION BOLT &', 4.5);
+    S.title([250, 104], 'SQUARE PLATE ASSBLY.', 4.5);
+    report.stage2.push('foundation bolt assembly (thread 150 and plate 100 above the bolt end: Veda standard)');
+  }
+
+  // --- PLAN FOR TEMPLATE / DETAILS OF TEMPLATE (cell x 294-390, y 21-312), scale 1:20, plates 5 THK ---
+  {
+    const k = 1 / 25, tT = 5, c = [342, 262];
+    ringPlan(S, c, k, b.plateOd, b.plateId, b.pcd, b.boltN, b.hole, b.gussetN, b.gussetT, L.rs0);
+    S.dim([c[0] - b.plateOd / 2 * k, c[1]], [c[0] + b.plateOd / 2 * k, c[1]], 'h', c[1] - b.plateOd / 2 * k - 5, fmt(b.plateOd) + ' O.D.');
+    S.title([c[0], c[1] - b.plateOd / 2 * k - 15], 'PLAN FOR TAMPLATE', 4.5);
+    const dt = Object.assign({}, dd, { base: Object.assign({}, b, { gussetH: b.chair - 2 * tT }) });
+    chairSection(S, [342, 112], k, dt, L, tT, tT);
+    S.title([342, 82], 'DETAILS OF TEMPLATE', 4.5);
+    report.stage2.push('template (plates 5 THK: Veda standard; same height as the chair)');
+  }
+
+  // --- FLANGE DETAILS with schedule (cell x 607-745, y 1009-1177) ---
+  if (dd.flanges.length) {
+    const c = [690, 1128], R = 27, r = 20, n = 16;
+    S.circle(c, R, LW.med); S.circle(c, r, LW.med); S.circle(c, (R + r) / 2, LW.thin, 'center');
+    for (let i = 0; i < n; i++) {
+      const a = Math.PI / 2 - (i + 0.5) * 2 * Math.PI / n;
+      S.circle([c[0] + (R + r) / 2 * Math.cos(a), c[1] + (R + r) / 2 * Math.sin(a)], 0.8, LW.thin);
+    }
+    S.line([c[0] - R - 4, c[1]], [c[0] + R + 4, c[1]], LW.thin, 'center'); S.line([c[0], c[1] - R - 4], [c[0], c[1] + R + 4], LW.thin, 'center');
+    S.dim([c[0] - R, c[1] - R], [c[0] - R, c[1] + R], 'v', c[0] - R - 9, 'FLG. OD.');
+    S.dim([c[0] - r, c[1] - r], [c[0] - r, c[1] + r], 'v', c[0] - R - 3, 'FLG. ID.');
+    const hp = [c[0] + (R + r) / 2 * Math.cos(Math.PI / 2 - Math.PI / n), c[1] + (R + r) / 2 * Math.sin(Math.PI / 2 - Math.PI / n)];
+    S.leader(hp, [c[0] - 22, c[1] + R + 9], ["'N' HOLES Ø'D2' FOR BOLTS", "AT 'D1' PCD."], TXT.label);
+    S.title([c[0], c[1] - R - 9], 'FLANGE DETAILS', 4.5);
+    const rows = [['EL (M)', 'FLG. OD', 'FLG. ID', 'THK', "PCD 'D1'", 'BOLT', "HOLE 'D2'", "'N'", 'QTY.']];
+    dd.flanges.slice().sort((p, q) => p.el - q.el).forEach((f) => rows.push([fmt(f.el, 1), fmt(f.od), fmt(f.id), fmt(f.t), fmt(f.pcd), 'M' + fmt(f.bolt), fmt(f.hole), fmt(f.n), '2']));
+    S.table(611, 1082, [11, 14, 13, 8, 14, 13, 16, 8, 10], rows, 6.5, 2.2);
+    report.stage2.push('flange details and schedule (one row per joint, 2 rings)');
+  }
+
+  // --- DEVELOPMENT OF CONICAL SHELL with tables (cell x 457-682, y 910-1009) ---
+  const cones = dd.zones.filter((z) => Math.abs(z.idBottom - z.idTop) > 0.5).sort((p, q) => p.elBottom - q.elBottom);
+  if (cones.length) {
+    // sketch of a developed sector and of a cone with the table symbols (not to scale, as on Veda drawings)
+    const sx = 500, sy = 965, Ro = 70, Ri = 52, th = 0.5;
+    const ang = (a) => [sx + Ro * Math.sin(a), sy - Ro + Ro * Math.cos(a)];
+    S.arc([sx, sy - Ro], Ro, 90 - th * 57.3, 90 + th * 57.3, LW.med);
+    S.arc([sx, sy - Ro], Ri, 90 - th * 57.3, 90 + th * 57.3, LW.med);
+    for (const sg of [-1, 1]) S.line([sx + sg * Ri * Math.sin(th), sy - Ro + Ri * Math.cos(th)], [sx + sg * Ro * Math.sin(th), sy - Ro + Ro * Math.cos(th)], LW.med);
+    S.text([sx, sy + 3], 'θ', TXT.label, 'C'); S.text([sx - 14, sy - 10], 'R', TXT.label, 'C'); S.text([sx - 10, sy - 26], 'r', TXT.label, 'C');
+    S.text([sx + 40, sy - 12], 'L1, L2, L3, L4: SEE TABLE', TXT.label, 'L');
+    const ccx = 640, cy0 = 935, cy1 = 985;
+    S.poly([[ccx - 16, cy0], [ccx - 10, cy1], [ccx + 10, cy1], [ccx + 16, cy0]], true, LW.med);
+    S.dim([ccx - 10, cy1], [ccx + 10, cy1], 'h', cy1 + 5, 'ØB ( ID )');
+    S.dim([ccx - 16, cy0], [ccx + 16, cy0], 'h', cy0 - 5, 'ØA ( ID )');
+    S.dim([ccx - 16, cy0], [ccx - 16, cy1], 'v', ccx - 22, 'H');
+    S.title([510, 914], 'DEVELOPMENT OF CONICAL SHELL', 4.5);
+    // tables: geometry, then developed sizes from mean diameters (Veda's method: R, r, L1..L4, θ, area)
+    const t1 = [['ZONE', 'ØA', 'ØB', 'H', 'T']], t2 = [['ZONE', 'R', 'r', 'L1', 'L2', 'L3', 'L4', 'θ°', 'AREA(M²)']];
+    for (const z of cones) {
+      const A = z.idBottom, B = z.idTop, Hh = (z.elTop - z.elBottom) * 1000, T = z.t;
+      const Am = Math.max(A, B) + T, Bm = Math.min(A, B) + T, s = Math.hypot(Hh, (Am - Bm) / 2);
+      const Rr = s * Am / (Am - Bm), rr = Rr - s, thd = 180 * Am / Rr, hh = thd / 2 * Math.PI / 180;
+      const L2 = 2 * Rr * Math.sin(hh), L3 = Rr * (1 - Math.cos(hh)), L4 = (L2 - 2 * rr * Math.sin(hh)) / 2, L1 = Rr - rr * Math.cos(hh);
+      const area = thd / 360 * Math.PI * (Rr * Rr - rr * rr) / 1e6;
+      t1.push([String(z.index), fmt(A), fmt(B), fmt(Hh), fmt(T)]);
+      t2.push([String(z.index), fmt(Math.round(Rr)), fmt(Math.round(rr)), fmt(L1, 1), fmt(L2, 1), fmt(L3, 1), fmt(L4, 1), fmt(thd, 2), fmt(area, 1)]);
+    }
+    S.table(462, 905, [10, 13, 13, 13, 8], t1, 6.2, 2.4);
+    S.table(526, 905, [10, 15, 15, 16, 16, 12, 12, 12, 17], t2, 6.2, 2.4);
+    report.stage2.push('cone development: ' + cones.length + ' cone zones (H = zone length, mean diameters)');
+  }
+  report.pendingStage2 = ['flange gusset details (count and width rule to confirm)', 'TYP. DETAIL AT E, welding details, butt ribs (Veda standard graphics)'];
+}
+
 function compose(dd, options) {
   const opts = Object.assign({}, DEFAULT_OPTS, options || {});
   opts.angles = Object.assign({}, DEFAULT_OPTS.angles, (options || {}).angles || {});
@@ -149,12 +368,12 @@ function compose(dd, options) {
   const k = 1 / n;
   report.scales.elevation = n;
   const ax = 118;                                                   // stack axis
-  const y0 = regionBottom + 48 + ped * k;                           // EL 0.000 = underside of base plate = top of pedestal
+  const y0 = regionBottom + 48 + (ped + dd.base.plateT) * k;      // EL 0.000 = shell base = top of base plate
   const Y = (elMm) => y0 + elMm * k;
   const X = (r) => ax + r * k;
 
   // centre line
-  S.line([ax, Y(-ped) - 6], [ax, Y(H) + 8], LW.thin, 'center');
+  S.line([ax, Y(-ped - dd.base.plateT) - 6], [ax, Y(H) + 8], LW.thin, 'center');
 
   // shell: outer surface solid, inner surface hidden, zone joints
   for (const z of zones) {
@@ -185,36 +404,40 @@ function compose(dd, options) {
     S.line([ax - r * k, Y(z.elBottom * 1000)], [ax + r * k, Y(z.elBottom * 1000)], LW.thin);
   }
 
-  // base: pedestal, base plate, gussets, top plate, foundation bolts
+  // base, as modelled (StackToSolidWorks.cs BuildBase): base plate under EL 0 (the shell base), gussets from EL 0 up
+  // to the top plate, top plate on the gussets; chair height = base plate + gussets + top plate. Pedestal under it.
+  const bp = b.plateT, gTop = b.gussetH, tTop = b.gussetH + b.topT, yPed = -bp - ped;
+  const boltTop = tTop + b.boltProj, boltBot = boltTop - b.boltL;
   const pedHalf = b.plateOd / 2 + 150;
-  S.rect(ax - pedHalf * k, Y(-ped), ax + pedHalf * k, Y(0), LW.med);
+  S.rect(ax - pedHalf * k, Y(yPed), ax + pedHalf * k, Y(-bp), LW.med);
   for (let i = 0; i < 9; i++) {                                     // concrete marks
-    const fx = ax + (-pedHalf + (i + 0.5) * 2 * pedHalf / 9) * k, fy = Y(-ped) + ((i * 37) % 10 + 2) / 14 * ped * k;
+    const fx = ax + (-pedHalf + (i + 0.5) * 2 * pedHalf / 9) * k, fy = Y(yPed) + ((i * 37) % 10 + 2) / 14 * ped * k;
     S.poly([[fx, fy], [fx + 0.9, fy], [fx + 0.45, fy + 0.8]], true, LW.thin);
   }
-  S.rect(ax - b.plateOd / 2 * k, Y(0), ax + b.plateOd / 2 * k, Y(b.plateT), LW.thick);
-  S.rect(ax - b.topOd / 2 * k, Y(b.chair - b.topT), ax + b.topOd / 2 * k, Y(b.chair), LW.thick);
+  S.rect(ax - b.plateOd / 2 * k, Y(-bp), ax + b.plateOd / 2 * k, Y(0), LW.thick);
+  S.rect(ax - b.topOd / 2 * k, Y(gTop), ax + b.topOd / 2 * k, Y(tTop), LW.thick);
   for (let i = 0; i < b.gussetN; i++) {                              // gussets in view (front half)
-    const a = (i + 0.5) * 2 * Math.PI / b.gussetN, sx = Math.sin(a);
-    if (Math.cos(a) < 0) continue;
-    const xm = ax + (b.pcd / 2) * sx * k;
-    S.line([xm, Y(b.plateT)], [xm, Y(b.chair - b.topT)], LW.thin);
+    const a = 2 * Math.PI * i / b.gussetN;
+    if (Math.cos(a) < -1e-9) continue;
+    const xm = ax + Math.min(b.plateOd, b.topOd) / 2 * Math.sin(a) * 0.97 * k;
+    S.line([xm, Y(0)], [xm, Y(gTop)], LW.thin);
   }
-  for (const sg of [-1, 1]) {                                        // bolts at the silhouette: hidden below the base plate
-    const xb = ax + sg * b.pcd / 2 * k;
-    S.line([xb, Y(-b.embed)], [xb, Y(b.chair + b.boltProj)], LW.thin, 'hidden');
-    S.rect(xb - 0.85 * b.boltD * k, Y(b.chair), xb + 0.85 * b.boltD * k, Y(b.chair + 0.8 * b.boltD), LW.thin);
+  for (const sg of [-1, 1]) {                                        // bolts at the silhouette (hidden in the concrete)
+    const xb = ax + sg * b.pcd / 2 * Math.cos(Math.PI / b.boltN) * k;
+    S.line([xb, Y(boltBot)], [xb, Y(-bp)], LW.thin, 'hidden');
+    S.line([xb, Y(tTop)], [xb, Y(boltTop)], LW.thin);
+    S.rect(xb - 0.85 * b.boltD * k, Y(tTop), xb + 0.85 * b.boltD * k, Y(tTop + 0.8 * b.boltD), LW.thin);
   }
   // ground line and level
-  S.line([ax - (pedHalf + 900) * k, Y(-ped)], [ax + (pedHalf + 1400) * k, Y(-ped)], LW.thin);
-  S.text([ax + (pedHalf + 250) * k, Y(-ped) + 1], 'FFL+0.000', TXT.label, 'L');
+  S.line([ax - (pedHalf + 900) * k, Y(yPed)], [ax + (pedHalf + 1400) * k, Y(yPed)], LW.thin);
+  S.text([ax + (pedHalf + 250) * k, Y(yPed) + 1], 'FFL+0.000', TXT.label, 'L');
 
-  // base dimensions below: I.D., P.C.D., O.D.
-  S.dim([X(-b.plateId / 2), Y(0)], [X(b.plateId / 2), Y(0)], 'h', Y(-ped) - 8, 'I.D ' + fmt(b.plateId));
-  S.dim([X(-b.pcd / 2), Y(0)], [X(b.pcd / 2), Y(0)], 'h', Y(-ped) - 15, 'P.C.D ' + fmt(b.pcd));
-  S.dim([X(-b.plateOd / 2), Y(0)], [X(b.plateOd / 2), Y(0)], 'h', Y(-ped) - 22, 'O.D ' + fmt(b.plateOd));
-  S.dim([X(b.plateOd / 2), Y(0)], [X(b.plateOd / 2), Y(b.chair)], 'v', X(b.plateOd / 2) + 6, fmt(b.chair));
-  S.dim([X(b.plateOd / 2), Y(-ped)], [X(b.plateOd / 2), Y(0)], 'v', X(b.plateOd / 2) + 6, fmt(ped), { noExt: true });
+  // base dimensions below: I.D., P.C.D., O.D.; chair height and pedestal on the right
+  S.dim([X(-b.plateId / 2), Y(-bp)], [X(b.plateId / 2), Y(-bp)], 'h', Y(yPed) - 8, 'I.D ' + fmt(b.plateId));
+  S.dim([X(-b.pcd / 2), Y(-bp)], [X(b.pcd / 2), Y(-bp)], 'h', Y(yPed) - 15, 'P.C.D ' + fmt(b.pcd));
+  S.dim([X(-b.plateOd / 2), Y(-bp)], [X(b.plateOd / 2), Y(-bp)], 'h', Y(yPed) - 22, 'O.D ' + fmt(b.plateOd));
+  S.dim([X(b.plateOd / 2), Y(-bp)], [X(b.plateOd / 2), Y(tTop)], 'v', X(b.plateOd / 2) + 6, fmt(b.chair));
+  S.dim([X(b.plateOd / 2), Y(yPed)], [X(b.plateOd / 2), Y(-bp)], 'v', X(b.plateOd / 2) + 6, fmt(ped), { noExt: true });
 
   // right-hand dimension chain: zone lengths, then the overall height
   const rMax = Math.max(...zones.map((z) => Math.max(z.idBottom, z.idTop) / 2 + z.t), b.plateOd / 2);
@@ -326,6 +549,8 @@ function compose(dd, options) {
   mark(opts.angles.manhole, 'MANHOLE ' + opts.angles.manhole + '°', 24);
   mark(opts.angles.samplingPort, 'SAMPLING PORT ' + opts.angles.samplingPort + '°', 14);
   S.title([pc[0], pc[1] - rOd - 36], 'PLAN');
+
+  stage2(S, dd, report);
 
   // ---------------- NOTES, DESIGN DATA, DATA FOR FOUNDATION DESIGN (bottom middle) ----------------
   const nx = 397;
