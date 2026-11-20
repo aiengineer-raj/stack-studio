@@ -129,6 +129,46 @@ class Sheet {
     lines.forEach((t, i) => this.text([side > 0 ? shoulder[0] + 0.5 : shoulder[0] - 0.5, shoulder[1] + 0.9 - i * (h + 1.6)], t, h, side > 0 ? 'L' : 'R'));
   }
 
+  // Hatch: parallel lines at `deg` degrees, `gap` apart, clipped to a polygon (even-odd), as plain lines so every
+  // back-end draws them.
+  hatch(poly, deg, gap, w = LW.thin) {
+    const a = deg * Math.PI / 180, u = [Math.cos(a), Math.sin(a)], nrm = [-u[1], u[0]];
+    const ds = poly.map((p) => p[0] * nrm[0] + p[1] * nrm[1]);
+    const lo = Math.min(...ds), hi = Math.max(...ds);
+    for (let d = lo + gap / 2; d < hi; d += gap) {
+      const ts = [];
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i], q = poly[(i + 1) % poly.length], dp = ds[i] - d, dq = ds[(i + 1) % poly.length] - d;
+        if ((dp > 0) === (dq > 0)) continue;
+        const f = dp / (dp - dq), x = p[0] + (q[0] - p[0]) * f, y = p[1] + (q[1] - p[1]) * f;
+        ts.push(x * u[0] + y * u[1]);
+      }
+      ts.sort((m, n) => m - n);
+      for (let j = 0; j + 1 < ts.length; j += 2)
+        this.line([nrm[0] * d + u[0] * ts[j], nrm[1] * d + u[1] * ts[j]], [nrm[0] * d + u[0] * ts[j + 1], nrm[1] * d + u[1] * ts[j + 1]], w);
+    }
+  }
+
+  // Angle mark: an arc of radius r about c from a0 to a1 degrees with open arrows at both ends and a label.
+  angleMark(c, r, a0, a1, label, r0 = 0) {
+    this.arc(c, r, a0, a1, LW.thin);
+    if (r0 > 0) for (const ang of [a0, a1]) { const t = ang * Math.PI / 180; this.line([c[0] + r0 * Math.cos(t), c[1] + r0 * Math.sin(t)], [c[0] + (r + 1.5) * Math.cos(t), c[1] + (r + 1.5) * Math.sin(t)], LW.thin); }
+    for (const [ang, sg] of [[a0, 1], [a1, -1]]) {
+      const t = ang * Math.PI / 180, p = [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)], tg = [-Math.sin(t) * sg, Math.cos(t) * sg];
+      const nn = [Math.cos(t), Math.sin(t)];
+      this.line(p, [p[0] + tg[0] * 2 + nn[0] * 0.6, p[1] + tg[1] * 2 + nn[1] * 0.6], LW.thin);
+      this.line(p, [p[0] + tg[0] * 2 - nn[0] * 0.6, p[1] + tg[1] * 2 - nn[1] * 0.6], LW.thin);
+    }
+    const m = (a0 + a1) / 2 * Math.PI / 180;
+    this.text([c[0] + (r + 2) * Math.cos(m), c[1] + (r + 2) * Math.sin(m)], label, TXT.label, 'C');
+  }
+
+  // Break mark (zig-zag) across a plate edge from p (bottom) to q (top)
+  breakMark(p, q) {
+    const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    this.poly([[p[0], p[1] - 1.5], [mx - 1, my - 0.8], [mx + 1, my + 0.8], [q[0], q[1] + 1.5]], false, LW.thin);
+  }
+
   // Table: top-left corner (x, y), column widths, rows of cell texts (first row = header), row height.
   table(x, y, widths, rows, rowH = 7, h = TXT.label) {
     const W = widths.reduce((a, b) => a + b, 0), H = rows.length * rowH;
@@ -156,6 +196,13 @@ function outerR(zones, el) {
     }
   }
   return best == null ? 0 : best;
+}
+
+// Outer radius of the zone just under (side -1) or over (+1) elevation el (m): the shell a flange ring sits on.
+function outerRAt(zones, el, side) {
+  const z = zones.find((q) => (side < 0 ? Math.abs(q.elTop - el) < 1e-6 : Math.abs(q.elBottom - el) < 1e-6));
+  if (!z) return outerR(zones, el);
+  return (side < 0 ? z.idTop : z.idBottom) / 2 + z.t;
 }
 
 function pickScale(len, room) {
@@ -236,7 +283,8 @@ function stage2(S, dd, report) {
     const hp = [c[0] + b.pcd / 2 * k * Math.cos(Math.PI / 2 - Math.PI / b.boltN), c[1] + b.pcd / 2 * k * Math.sin(Math.PI / 2 - Math.PI / b.boltN)];
     S.leader(hp, [c[0] + 28, c[1] + 40], holesNote(b.boltN, b.hole), TXT.label);
     const gp = [c[0] + b.plateOd / 2 * k * Math.cos(Math.PI / 2 - 3 * 2 * Math.PI / b.gussetN) * 0.92, c[1] + b.plateOd / 2 * k * Math.sin(Math.PI / 2 - 3 * 2 * Math.PI / b.gussetN) * 0.92];
-    S.leader(gp, [c[0] + 40, c[1] + 18], [b.gussetN + ' NOS. EQUISPACED', 'GUSSET PLATES ' + fmt(b.gussetT) + ' THK'], TXT.label);
+    const gl = [c[0] - b.plateOd / 2 * k * Math.sin(3 * 2 * Math.PI / b.gussetN) * 0.92, c[1] + b.plateOd / 2 * k * Math.cos(3 * 2 * Math.PI / b.gussetN) * 0.92];
+    S.leader(gl, [c[0] - 42, c[1] + 22], [b.gussetN + ' NOS. EQUISPACED', 'GUSSET PLATES ' + fmt(b.gussetT) + ' THK'], TXT.label, -1);
     chairSection(S, [405, 1041], k, dd, L, b.plateT, b.topT);
     S.title([405, 1012], 'DETAILS OF BASE PLATE', 4.5);
     report.stage2.push('base plate details');
@@ -347,7 +395,135 @@ function stage2(S, dd, report) {
     S.table(526, 905, [10, 15, 15, 16, 16, 12, 12, 12, 17], t2, 6.2, 2.4);
     report.stage2.push('cone development: ' + cones.length + ' cone zones (H = zone length, mean diameters)');
   }
-  report.pendingStage2 = ['flange gusset details (count and width rule to confirm)', 'TYP. DETAIL AT E, welding details, butt ribs (Veda standard graphics)'];
+
+  // --- flange gussets (Veda practice read from A26 1071: one gusset between each pair of bolts on every ring,
+  //     150 high x 8 THK, 20 flat at the top, 10x45 chamfer at the root, 3 clear of the ring edge) ---
+  const GH = 150, GT = 8, GTOP = 20, GCH = 10, GCLR = 3;
+  const variants = new Map();
+  for (const f of dd.flanges) {
+    for (const side of [-1, 1]) {                                   // ring under (-1) and over (+1) the joint
+      const r = outerRAt(dd.zones, f.el, side), w = Math.round(f.od / 2 - r - GCLR);
+      const key = String(w);
+      const v = variants.get(key) || { w, qty: 0 };
+      v.qty += f.n; variants.set(key, v);
+    }
+  }
+  report.flangeGussets = [...variants.values()];
+  {
+    const k = 1 / 4;
+    const slots = [[556, 1108], [492, 1032], [556, 1032]];          // cells right of detail E and below
+    [...variants.values()].slice(0, 3).forEach((v, i) => {
+      const [x0, y0] = slots[i], w = v.w * k, h = GH * k, tw = GTOP * k, ch = GCH * k, cl = GCLR * k;
+      // ring face on the right is the shell side? (Veda sketch: shell on the right, sloping edge outwards)
+      const pts = [[x0, y0 + ch], [x0 + ch, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0 + w - tw, y0 + h]];
+      S.poly([[x0 + w, y0], [x0 + w, y0 + h], [x0 + w - tw, y0 + h], [x0, y0 + ch + 0], [x0, y0]], true, LW.med);
+      S.line([x0, y0 + ch], [x0 + ch, y0], LW.med);
+      S.text([x0 + w * 0.55, y0 + h * 0.35], fmt(GT) + ' THK', TXT.label, 'C');
+      S.dim([x0, y0], [x0 + w, y0], 'h', y0 - 5, fmt(v.w));
+      S.dim([x0 + w, y0], [x0 + w, y0 + h], 'v', x0 + w + 6, fmt(GH));
+      S.dim([x0 + w - tw, y0 + h], [x0 + w, y0 + h], 'h', y0 + h + 4, fmt(GTOP));
+      S.leader([x0 + ch / 2, y0 + ch / 2], [x0 - 4, y0 + ch + 10], [fmt(GCH) + 'x45°', 'CHAM.'], TXT.label, -1);
+      S.text([x0 + w / 2, y0 - 11], 'QTY :- ' + v.qty + ' Nos.', TXT.label, 'C');
+      S.title([x0 + w / 2, y0 - 17], 'DETAILS OF GUSSET', 3.5);
+      S.title([x0 + w / 2, y0 - 22], 'FOR FLANGE', 3.5);
+    });
+    if (variants.size > 3) report.stage2.push('more than 3 flange gusset sizes: only 3 drawn');
+    report.stage2.push('flange gussets: ' + [...variants.values()].map((v) => v.qty + ' x ' + v.w).join(', '));
+  }
+
+  // --- TYP. DETAIL AT 'E' (flange joint), cell x 475-541, y 1093-1177 ---
+  {
+    const x = 500, y = 1135, t = 4, gap = 1;
+    S.line([x - 1.2, y - 32], [x - 1.2, y + 32], LW.med); S.line([x + 1.2, y - 32], [x + 1.2, y + 32], LW.med);   // shell
+    for (const sg of [1, -1]) {
+      const yr = y + sg * gap / 2, yr2 = yr + sg * t;
+      S.rect(x + 1.2, Math.min(yr, yr2), x + 16, Math.max(yr, yr2), LW.med);                         // ring
+      S.poly([[x + 1.2, yr2], [x + 1.2, y + sg * 26], [x + 7, yr2]], false, LW.thin);               // gusset
+      S.line([x + 10, Math.min(yr, yr2) - 0.8], [x + 10, Math.max(yr, yr2) + 0.8], LW.thin, 'center'); // bolt
+    }
+    S.dim([x + 16, y + gap / 2], [x + 16, y + gap / 2 + t], 'v', x + 22, 'T/2', {});
+    S.dim([x + 16, y - gap / 2 - t], [x + 16, y + gap / 2 + t], 'v', x + 28, 'T THK', {});
+    S.leader([x + 1.5, y], [x - 6, y + 22], ['CERAMIC', 'TAPE'], TXT.label, -1);
+    S.text([x - 3, y - 26], 'CHIMNEY', TXT.label, 'R'); S.text([x - 3, y - 29.5], 'INSIDE', TXT.label, 'R');
+    S.title([508, 1097], "TYP.DETAIL AT 'E'", 4);
+    report.stage2.push("typical detail at 'E'");
+  }
+
+  // --- welding details (Veda standard), cells: 10 mm and above (x 745-832, y 1009-1177), 10 mm less (x 12-141,
+  //     y 21-99), unequal thickness (x 499-595, y 408-474) ---
+  const plate = (x0, y0, wdt, th, root) => {          // two plates with a V groove, hatched, bead hatched dense
+    const L = [[x0, y0], [x0 + wdt / 2 - root / 2, y0], [x0 + wdt / 2 - root / 2, y0 + 1.5], [x0 + wdt / 2 - th * 0.55, y0 + th], [x0, y0 + th]];
+    const R = L.map((p) => [2 * x0 + wdt - p[0], p[1]]);
+    S.poly(L, true, LW.med); S.poly(R, true, LW.med);
+    S.hatch(L, 45, 2.2); S.hatch(R, 135, 2.2);
+    const bead = [[x0 + wdt / 2 - root / 2, y0], [x0 + wdt / 2 + root / 2, y0], [x0 + wdt / 2 + root / 2, y0 + 1.5], [x0 + wdt / 2 + th * 0.55, y0 + th],
+      [x0 + wdt / 2 + th * 0.35, y0 + th + 1.6], [x0 + wdt / 2, y0 + th + 2], [x0 + wdt / 2 - th * 0.35, y0 + th + 1.6], [x0 + wdt / 2 - th * 0.55, y0 + th], [x0 + wdt / 2 - root / 2, y0 + 1.5]];
+    S.poly(bead, true, LW.thin); S.hatch(bead, 60, 0.45);
+    S.breakMark([x0, y0], [x0, y0 + th]); S.breakMark([x0 + wdt, y0], [x0 + wdt, y0 + th]);
+    return x0 + wdt / 2;
+  };
+  {
+    const cx = plate(45, 55, 60, 10, 2);
+    S.angleMark([cx, 56.5], 18, 58, 122, '60-70°', 9);
+    S.dim([cx - 1, 55], [cx + 1, 55], 'h', 50, '2');
+    S.dim([cx + 20, 55], [cx + 20, 56.5], 'v', cx + 26, '2', { low: true });
+    S.title([cx, 36], 'WELDING DETAIL OF 10mm LESS', 4); S.title([cx, 29], 'THICK PLATES', 4);
+  }
+  {
+    // 10 mm and above: double V, root face 3 in the middle
+    const x0 = 755, y0 = 1090, wdt = 68, th = 12, cx = x0 + wdt / 2;
+    const L = [[x0, y0], [cx - th * 0.4, y0], [cx - 1, y0 + th / 2 - 1.5], [cx - 1, y0 + th / 2 + 1.5], [cx - th * 0.4, y0 + th], [x0, y0 + th]];
+    const R = L.map((p) => [2 * cx - p[0], p[1]]);
+    S.poly(L, true, LW.med); S.poly(R, true, LW.med); S.hatch(L, 45, 2.2); S.hatch(R, 135, 2.2);
+    for (const sg of [1, -1]) {
+      const yb = sg > 0 ? y0 + th / 2 + 1.5 : y0 + th / 2 - 1.5, ye = sg > 0 ? y0 + th : y0, ycap = ye + sg * 1.6;
+      const bead = [[cx - 1, yb], [cx + 1, yb], [cx + th * 0.4, ye], [cx, ycap], [cx - th * 0.4, ye]];
+      S.poly(bead, true, LW.thin); S.hatch(bead, 60, 0.45);
+    }
+    S.rect(cx - 1, y0 + th / 2 - 1.5, cx + 1, y0 + th / 2 + 1.5, LW.thin);
+    S.breakMark([x0, y0], [x0, y0 + th]); S.breakMark([x0 + wdt, y0], [x0 + wdt, y0 + th]);
+    S.angleMark([cx, y0 + th / 2 + 1.5], 18, 58, 122, '60-70°', 7);
+    S.dim([cx - 1, y0], [cx + 1, y0], 'h', y0 - 5, '2');
+    S.dim([cx + 22, y0 + th / 2 - 1.5], [cx + 22, y0 + th / 2 + 1.5], 'v', cx + 28, '3', { low: true });
+    S.title([cx, y0 - 16], 'WELDING DETAIL OF 10mm ABOVE', 3.6); S.title([cx, y0 - 22], 'THICK PLATES', 3.6);
+  }
+  {
+    // unequal thickness: thicker plate tapered 1:4 to the thinner one, single V 60°
+    const x0 = 505, y0 = 432, wdt = 80, t1 = 8, t2 = 12, cx = x0 + wdt / 2;
+    const L = [[x0, y0], [cx - 1, y0], [cx - 1, y0 + 1.5], [cx - t1 * 0.55, y0 + t1], [x0, y0 + t1]];
+    const R = [[cx + 1, y0], [x0 + wdt, y0], [x0 + wdt, y0 + t2], [cx + t1 * 0.55 + (t2 - t1) * 4, y0 + t2], [cx + t1 * 0.55, y0 + t1], [cx + 1, y0 + 1.5]];
+    S.poly(L, true, LW.med); S.poly(R, true, LW.med); S.hatch(L, 45, 2.2); S.hatch(R, 135, 2.2);
+    const bead = [[cx - 1, y0], [cx + 1, y0], [cx + 1, y0 + 1.5], [cx + t1 * 0.55, y0 + t1], [cx, y0 + t1 + 2], [cx - t1 * 0.55, y0 + t1], [cx - 1, y0 + 1.5]];
+    S.poly(bead, true, LW.thin); S.hatch(bead, 60, 0.45);
+    S.breakMark([x0, y0], [x0, y0 + t1]); S.breakMark([x0 + wdt, y0], [x0 + wdt, y0 + t2]);
+    S.angleMark([cx, y0 + 1.5], 16, 60, 120, '60°', 8);
+    S.dim([cx - 1, y0], [cx + 1, y0], 'h', y0 - 5, '2');
+    S.text([cx + t1 * 0.55 + (t2 - t1) * 2, y0 + t2 + 2.5], '1:4 TAPER', TXT.label, 'C');
+    S.leader([x0 + 8, y0], [x0 - 2, y0 - 10], ['SHELL INSIDE'], TXT.label, -1);
+    S.title([cx, y0 - 17], 'WELDING DETAIL OF UNEQUAL THK.', 4); S.title([cx, y0 - 24], 'SHELL TO SHELL', 4);
+  }
+  report.stage2.push('welding details: 10 mm less, 10 mm and above, unequal thickness');
+
+  // --- BUTT RIBS WELDING DETAIL (cell x 682-832, y 910-1009): 75 x 250 x 6 ribs at 450 typ. ---
+  {
+    const x0 = 700, y0 = 960, h = 22, k = 1 / 6;
+    S.line([x0, y0 - h / 2 - 4], [x0 + 110, y0 - h / 2 - 4], LW.thin, 'hidden');
+    S.line([x0, y0 + h / 2 + 4], [x0 + 110, y0 + h / 2 + 4], LW.thin, 'hidden');
+    S.line([x0 - 2, y0], [x0 + 112, y0], LW.thin);                                 // the circumferential joint
+    const xs = [x0 + 4, x0 + 12, x0 + 32, x0 + 66, x0 + 86, x0 + 104];
+    xs.forEach((xi, i) => S.rect(xi, y0 - h / 2, xi + (i === 0 || i === xs.length - 1 ? 1.2 : 75 * k), y0 + h / 2, LW.med));
+    S.poly([[x0 + 52, y0 + h / 2 + 6], [x0 + 55, y0 + 2], [x0 + 53, y0 - 2], [x0 + 56, y0 - h / 2 - 6]], false, LW.thin);   // break
+    S.dim([xs[1], y0 + h / 2], [xs[1] + 75 * k, y0 + h / 2], 'h', y0 + h / 2 + 9, '75');
+    S.dim([xs[3], y0 + h / 2], [xs[4], y0 + h / 2], 'h', y0 + h / 2 + 9, '450 TYP.');
+    S.dim([xs[0], y0 + h / 2], [xs[0] + 1.2, y0 + h / 2], 'h', y0 + h / 2 + 15, '6 THK.');
+    S.dim([x0 + 112, y0 - h / 2], [x0 + 112, y0 + h / 2], 'v', x0 + 118, '250');
+    S.title([757, 930], 'BUTT RIBS WELDING DETAIL', 4);
+    const nt = ['BUTTRIB TO BE WELDED TO CIRCUMFERENTIAL JOINT OF SHELL,', 'AFTER GRINDING OF THE WELD JOINT., (BUTTRIB MAY BE TACK',
+      'WELDED TO SHELL JOINT & FINAL WELD MAY BE DONE AT', 'CHIMNEY ERECTION, THIS DEPENDS ON THE ERECTION SUITABILITY'];
+    nt.forEach((t, i) => S.text([686, 923 - i * 3.6], t, 2.2, 'L', 0, true));
+    report.stage2.push('butt ribs welding detail');
+  }
+  report.pendingStage2 = ['flange gussets in the 3D model and BOM (stage 4)', 'weld symbols on the base plate section'];
 }
 
 function compose(dd, options) {
