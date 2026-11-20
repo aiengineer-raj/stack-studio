@@ -64,7 +64,9 @@
         "to": "solidworks",
         "filter": [
           "*.ps1",
-          "*.cs"
+          "*.cs",
+          "titleblock/veda-titleblock.txt",
+          "titleblock/veda-logo.jpg"
         ]
       }
     ]

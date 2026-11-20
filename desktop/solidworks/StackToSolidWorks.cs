@@ -209,7 +209,7 @@ public static class StackToSolidWorks
     // Uses the SOLIDWORKS the user has open. If none is open, starts SOLIDWORKS normally (as from the Start menu, so it
     // is on screen and stays open for the user) and waits for it to register; only if that fails is it started
     // through COM. The runner passes the program path in STACK_SW_EXE.
-    static ISldWorks Connect()
+    internal static ISldWorks Connect()
     {
         object app = null;
         try { app = Marshal.GetActiveObject("SldWorks.Application"); } catch (COMException) { }

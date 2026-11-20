@@ -305,14 +305,15 @@ function expectedSteel(cad) {
   return { shell, rings, holes, total: shell + rings };
 }
 
-function runSolidWorksScript(dataFile) {
+function runSolidWorksScript(dataFile, extraArgs) {
   return new Promise((resolve) => {
     const { execFile } = require('child_process');
+    const args = extraArgs || ['-DataFile', dataFile];
     execFile('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), '-DataFile', dataFile],
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), ...args],
       { windowsHide: true, timeout: 20 * 60 * 1000, maxBuffer: 1 << 20 },
       (err, stdout, stderr) => {
-        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM)\|/.test(l));
+        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE)\|/.test(l));
         if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
         else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 20 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
       });
@@ -323,6 +324,39 @@ function runSolidWorksScript(dataFile) {
 function sectionCount(cad) {
   const top = Math.max(...cad.zones.map((z) => z.elTop)), bottom = Math.min(...cad.zones.map((z) => z.elBottom));
   return 1 + (cad.flanges || []).filter((f) => f.el > bottom + 1e-6 && f.el < top - 1e-6).length;
+}
+
+/* Veda drawing templates: the Veda title block (solidworks/titleblock, the approved layout) with the logo, as A3 and
+ * A1 sheet formats and drawing templates in Documents\Stack Studio\SOLIDWORKS templates\Veda. That folder is added
+ * to SOLIDWORKS' template and sheet-format locations, so "Veda A3" / "Veda A1" show in File > New. */
+function vedaTemplatesDir() {
+  return path.join(app.getPath('documents'), 'Stack Studio', 'SOLIDWORKS templates', 'Veda');
+}
+
+async function installVedaTemplates() {
+  if (swBusy) return;
+  if (process.platform !== 'win32') { showError('The SOLIDWORKS link works on Windows only.'); return; }
+  const dir = vedaTemplatesDir();
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { showError('Could not make the folder ' + dir + '.', err); return; }
+  swBusy = true;
+  buildMenu();
+  sendPage('busy-note', 'Making the Veda drawing templates in SOLIDWORKS... (SOLIDWORKS opens and draws two sheets; about a minute)');
+  let lines;
+  try { lines = await runSolidWorksScript('', ['-Templates', dir]); } finally {
+    swBusy = false;
+    buildMenu();
+    sendPage('busy-note', '');
+  }
+  const err = lines.find((l) => l.startsWith('ERROR|'));
+  if (err) { showError('SOLIDWORKS could not make the Veda templates.', err.slice(6)); return; }
+  const files = lines.filter((l) => l.startsWith('FILE|')).map((l) => path.basename(l.slice(5)));
+  await dialog.showMessageBox(win, {
+    type: 'info',
+    title: 'Veda drawing templates',
+    message: 'The Veda drawing templates are ready in SOLIDWORKS.',
+    detail: files.join('\n') + '\n\nFolder: ' + dir + '\n\nIn SOLIDWORKS: File > New > Advanced > "Veda" tab. ' +
+      'The title block fields are the drawing\'s properties (File > Properties > Custom); the scale is the sheet scale.'
+  });
 }
 
 async function buildSolidWorksModel() {
@@ -577,7 +611,8 @@ function buildMenu() {
     {
       label: 'Solid&Works',
       submenu: [
-        { id: 'sw-model', label: 'Build chimney model in SOLIDWORKS...', enabled: !swBusy, click: buildSolidWorksModel }
+        { id: 'sw-model', label: 'Build chimney model in SOLIDWORKS...', enabled: !swBusy, click: buildSolidWorksModel },
+        { id: 'sw-templates', label: 'Install Veda drawing templates in SOLIDWORKS...', enabled: !swBusy, click: installVedaTemplates }
       ]
     },
     {
@@ -730,4 +765,4 @@ if (!app.requestSingleInstanceLock()) {
 // Read by the automated test only (desktop/test-desktop.js).
 global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
   readUtf16: (f) => { const b = fs.readFileSync(f); return { bom: b[0] === 0xff && b[1] === 0xfe, text: b.slice(2).toString('utf16le') }; },
-  solidWorksFilesPresent: () => fs.existsSync(solidWorksScript()) && fs.existsSync(path.join(path.dirname(solidWorksScript()), 'StackToSolidWorks.cs')), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };
+  solidWorksFilesPresent: () => [solidWorksScript(), 'StackToSolidWorks.cs', 'VedaTitleBlock.cs', 'titleblock/veda-titleblock.txt', 'titleblock/veda-logo.jpg'].every((f) => fs.existsSync(path.resolve(path.dirname(solidWorksScript()), f))), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };

@@ -1,7 +1,9 @@
 # Stack Studio -> SOLIDWORKS (trial). Run by Stack Studio; not meant to be run by hand.
 # Compiles StackToSolidWorks.cs (next to this file) against the SOLIDWORKS interop assemblies installed with
 # SOLIDWORKS, then builds the chimney sections and assembly. Prints PART/ASM lines and OK|revision, or ERROR|message.
-param([Parameter(Mandatory=$true)][string]$DataFile)
+# With -Templates <folder> it instead makes the Veda drawing templates (VedaTitleBlock.cs) in that folder and prints
+# FILE lines and OK|folder.
+param([string]$DataFile = '', [string]$Templates = '')
 $ErrorActionPreference = 'Stop'
 try {
     $redist = $null
@@ -25,9 +27,15 @@ try {
     foreach ($d in $dlls) { [void][System.Reflection.Assembly]::LoadFrom($d) }
     $only = Join-Path $PSScriptRoot 'only.txt'
     if (Test-Path $only) { $env:STACK_SW_ONLY = [System.IO.File]::ReadAllText($only) } else { $env:STACK_SW_ONLY = '' }
-    $src = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StackToSolidWorks.cs'))
-    Add-Type -TypeDefinition $src -ReferencedAssemblies $dlls -Language CSharp
-    $result = [StackToSolidWorks]::Build($DataFile)
+    $srcs = @((Join-Path $PSScriptRoot 'StackToSolidWorks.cs'), (Join-Path $PSScriptRoot 'VedaTitleBlock.cs'))
+    Add-Type -Path $srcs -ReferencedAssemblies $dlls
+    if ($Templates -ne '') {
+        $tb = Join-Path $PSScriptRoot 'titleblock'
+        $result = [VedaTitleBlock]::Build($Templates, (Join-Path $tb 'veda-titleblock.txt'), (Join-Path $tb 'veda-logo.jpg'))
+    } else {
+        if ($DataFile -eq '') { throw 'No design data file was given.' }
+        $result = [StackToSolidWorks]::Build($DataFile)
+    }
     Write-Output $result
     exit 0
 } catch {

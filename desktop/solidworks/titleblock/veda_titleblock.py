@@ -73,4 +73,12 @@ spec = {'width': R, 'height': H, 'lines': lines, 'texts': texts, 'logo': logo, '
 if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else 'titleblock.json'
     json.dump(spec, open(out, 'w'), indent=1)
+    # plain-text copy read by the SOLIDWORKS builder (VedaTitleBlock.cs); mm, origin = block's bottom-left corner
+    f = lambda v: ('%.3f' % v).rstrip('0').rstrip('.')
+    rows = ['W|%s|%s' % (f(R), f(H))]
+    rows += ['L|' + '|'.join(f(v) for v in l) for l in lines + symbol['lines']]
+    rows += ['C|' + '|'.join(f(v) for v in c) for c in symbol['circles']]
+    rows += ['T|%s|%s|%s|%s|%s|%s' % (f(t['x']), f(t['y']), f(t['h']), t['a'], t['p'] or '', t['t']) for t in texts]
+    rows.append('G|' + '|'.join(f(v) for v in logo))
+    open(out.rsplit('.', 1)[0] + '.txt', 'w', newline='\r\n').write('\n'.join(rows) + '\n')
     print(out, len(lines), 'lines', len(texts), 'texts')

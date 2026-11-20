@@ -259,6 +259,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   //     expected masses are right (expected shell + rings + holes must equal the engine's own bill of materials)
   const swMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-model'); return m ? m.label : ''; });
   check('SolidWorks menu has "Build chimney model"', /Build chimney model/.test(swMenu), swMenu);
+  const tplMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-templates'); return m ? m.label : ''; });
+  check('SolidWorks menu has "Install Veda drawing templates"', /Veda drawing templates/.test(tplMenu), tplMenu);
   const sw = await app.evaluate(async () => {
     const t = global.__stackDesktopTest;
     const cad = await t.askPage('shell-for-cad');
