@@ -5587,9 +5587,10 @@ var Engine = (() => {
   var MKS = units("MKS");
 
   // src/engine/version.ts
-  var ENGINE_VERSION = "4.19.0";
+  var ENGINE_VERSION = "4.20.0";
   var ENGINE_DATE = "2026-11-10";
   var ENGINE_CHANGELOG = [
+    { version: "4.20.0", change: "SOLIDWORKS link: cage ladder (Veda standard A23 1067 members: ISA 75 stiles, 20 NB rungs at 300, ISA 75 brackets to the shell at 1500, ISF 50 x 6 hoops and verticals) over the ladder run of the design. Gussets, platform brackets and hexagon now drawn in planes through the stack axis (no pattern features). No calculation change." },
     { version: "4.19.0", change: "SOLIDWORKS link: platforms. One part per platform to Veda standard A23 1067: chequered plate deck, rolled ISMC 100 outer ring, 6 radial ISMC 100 brackets, ISMC 100 hexagon round the shell, handrail (32 NB posts and top rail, 20 NB mid rail) and 100 x 6 toe flat; deck size from the design. Mass checked against the exact model geometry. No calculation change." },
     { version: "4.18.0", change: "SOLIDWORKS link: the base. A base part is added to the chimney model: base plate under the shell, chair gussets from the shell to the plate edge following the shell, top plate clearing the shell, foundation bolts on the PCD midway between gussets with the design projection and embedment, and anchor plates. Flange and base bolt holes are set out from one shared direction so the holes at each joint line up. Mass checked against the exact model geometry; differences from the bill of materials (holes, gusset width, top plate ID) are listed. No calculation change." },
     { version: "4.17.1", change: "SOLIDWORKS link fixes from the first run on SOLIDWORKS 2025 SP5 (Veda Z-up part template): flange rings are checked along whichever axis the template uses as up; the material library is written in the layout of the installed SOLIDWORKS libraries and found through SOLIDWORKS material folders; SOLIDWORKS stays open for the user after the build. Kandla design: 6 sections, every part mass equal to the design to 0.0000 %, shell + rings + holes = bill of materials (9,177 kg). No calculation change." },

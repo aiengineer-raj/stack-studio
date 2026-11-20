@@ -38,8 +38,10 @@ public static class StackToSolidWorks
         public int GussetN, BoltN;
     }
     public class Platform { public int No; public double El, Id, Od, Sweep; }
+    public class Ladder { public double Bottom, Top; }
     public class Data
     {
+        public Ladder Ladder;
         public BaseChair Base;
         public List<Platform> Platforms = new List<Platform>();
         public string Name = "Stack", MaterialDb = "", Material = "", Asm = "";
@@ -68,6 +70,12 @@ public static class StackToSolidWorks
             else if (key == "material") d.Material = val;
             else if (key == "density") d.Density = Num(val);
             else if (key == "asm") d.Asm = val;
+            else if (key == "ladder")
+            {
+                if (f.Length != 2) throw new Exception("Bad ladder line: " + line);
+                d.Ladder = new Ladder { Bottom = Math.Min(Num(f[0]), Num(f[1])), Top = Math.Max(Num(f[0]), Num(f[1])) };
+                if (!(d.Ladder.Top - d.Ladder.Bottom > 0.5)) d.Ladder = null;
+            }
             else if (key == "platform")
             {
                 if (f.Length != 4) throw new Exception("Bad platform line: " + line);
@@ -198,10 +206,23 @@ public static class StackToSolidWorks
     }
     static double Sq(double x) { return x * x; }
 
+    // Uses the SOLIDWORKS the user has open. If none is open, starts SOLIDWORKS normally (as from the Start menu, so it
+    // is on screen and stays open for the user) and waits for it to register; only if that fails is it started
+    // through COM. The runner passes the program path in STACK_SW_EXE.
     static ISldWorks Connect()
     {
         object app = null;
         try { app = Marshal.GetActiveObject("SldWorks.Application"); } catch (COMException) { }
+        string exe = System.Environment.GetEnvironmentVariable("STACK_SW_EXE") ?? "";
+        if (app == null && exe != "" && File.Exists(exe))
+        {
+            System.Diagnostics.Process.Start(exe);
+            for (int i = 0; i < 360 && app == null; i++)   // up to 6 minutes
+            {
+                System.Threading.Thread.Sleep(1000);
+                try { app = Marshal.GetActiveObject("SldWorks.Application"); } catch (COMException) { }
+            }
+        }
         if (app == null)
         {
             Type t = Type.GetTypeFromProgID("SldWorks.Application");
@@ -212,7 +233,7 @@ public static class StackToSolidWorks
         for (int i = 0; i < 600 && !sw.StartupProcessCompleted; i++) System.Threading.Thread.Sleep(500);
         sw.Visible = true;
         sw.UserControl = true;   // SOLIDWORKS stays open and on screen for the user after the link finishes
-        try { if (sw.FrameState == (int)swWindowState_e.swWindowMinimized) sw.FrameState = (int)swWindowState_e.swWindowMaximized; } catch (Exception) { }
+        try { sw.FrameState = (int)swWindowState_e.swWindowMaximized; } catch (Exception) { }
         return sw;
     }
 
@@ -653,6 +674,101 @@ public static class StackToSolidWorks
         return (double[])p.ArrayData;
     }
 
+
+    // ---- Drawing in model coordinates on planes through the stack axis (no patterns needed) ----
+    // The frame is read from a sketch on the Front plane: O (origin), Ex (the sketch's x, used as the 0 deg radial
+    // direction everywhere), Up (the sketch's y = elevation, as the shell profile), En = Ex x Up (the 90 deg radial).
+    public class Frame { public double[] O, Ex, Up, En; }
+    static double[] Sub(double[] a, double[] b) { return new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
+    static double[] Cross(double[] a, double[] b) { return new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] }; }
+    static Frame ReadFrame(SketchManager sk)
+    {
+        var f = new Frame();
+        f.O = SketchToModel(sk, 0, 0);
+        f.Ex = Sub(SketchToModel(sk, 1, 0), f.O);
+        f.Up = Sub(SketchToModel(sk, 0, 1), f.O);
+        f.En = Cross(f.Ex, f.Up);
+        return f;
+    }
+    // Model point at radius r in direction theta (radians from Ex towards En), elevation y.
+    static double[] At(Frame f, double r, double theta, double y)
+    {
+        double c = Math.Cos(theta), s = Math.Sin(theta);
+        return new[] { f.O[0] + r * (c * f.Ex[0] + s * f.En[0]) + y * f.Up[0], f.O[1] + r * (c * f.Ex[1] + s * f.En[1]) + y * f.Up[1], f.O[2] + r * (c * f.Ex[2] + s * f.En[2]) + y * f.Up[2] };
+    }
+    static double[] ToSketch(SketchManager sk, double[] m)
+    {
+        var p = (MathPoint)mathUtil.CreatePoint(m);
+        p = (MathPoint)p.MultiplyTransform(sk.ActiveSketch.ModelToSketchTransform);
+        return (double[])p.ArrayData;
+    }
+    // Closed polygon through model points, drawn in the open sketch.
+    static void PolyModel(SketchManager sk, double[][] m)
+    {
+        var q = new double[m.Length][];
+        for (int i = 0; i < m.Length; i++) q[i] = ToSketch(sk, m[i]);
+        for (int i = 0; i < q.Length; i++) sk.CreateLine(q[i][0], q[i][1], 0, q[(i + 1) % q.Length][0], q[(i + 1) % q.Length][1], 0);
+    }
+    // Opens a sketch on a plane through the stack axis at angle theta (theta and theta + 180 deg lie in the same
+    // plane). theta = 0 is the Front plane itself. Other planes are made at an angle to the Front plane through the
+    // axis; each candidate is checked by projecting the point at 1 m in direction theta into the sketch (it must lie on
+    // the plane), and dropped if not. Returns the plane; the sketch is left open for drawing.
+    static Feature OpenAxialSketch(ModelDoc2 doc, Feature front, Feature axis, Frame f, double theta, string name)
+    {
+        SketchManager sk = doc.SketchManager;
+        double t = theta % Math.PI; if (t < 0) t += Math.PI;
+        if (t < 1e-9 || Math.PI - t < 1e-9)
+        {
+            doc.ClearSelection2(true);
+            front.Select2(false, 0);
+            sk.InsertSketch(true);
+            return front;
+        }
+        double[] probe = At(f, 1.0, theta, 0);
+        foreach (double ang in new[] { t, Math.PI - t })
+            foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+            {
+                doc.ClearSelection2(true);
+                if (!doc.Extension.SelectByID2(axis.Name, "AXIS", 0, 0, 0, false, 0, null, 0)) axis.Select2(false, 0);
+                if (!doc.Extension.SelectByID2(front.Name, "PLANE", 0, 0, 0, true, 1, null, 0)) front.Select2(true, 1);
+                doc.FeatureManager.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Coincident, 0,
+                    (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Angle | flip, ang, 0, 0);
+                Feature plane = Last(doc);
+                if (plane == null || plane.GetTypeName2() != "RefPlane") continue;
+                plane.Name = name + " plane";
+                doc.ClearSelection2(true);
+                SelectPlane(doc, plane);
+                sk.InsertSketch(true);
+                if (sk.ActiveSketch != null && Math.Abs(ToSketch(sk, probe)[2]) < 1e-6) return plane;
+                // wrong plane: leave the (empty) sketch, delete it and the plane
+                if (sk.ActiveSketch != null)
+                {
+                    sk.InsertSketch(true);
+                    Feature sk0 = Last(doc);
+                    if (sk0 != null && sk0.GetTypeName2() == "ProfileFeature") Delete(doc, sk0);
+                }
+                Delete(doc, plane);
+            }
+        throw new Exception("Could not make a plane through the stack axis at " + F(theta * 180 / Math.PI, 1) + " deg for " + name + ".");
+    }
+    static Feature CloseSketch(ModelDoc2 doc, string name)
+    {
+        doc.SketchManager.InsertSketch(true);
+        Feature sk = Last(doc);
+        sk.Name = name + " sketch";
+        return sk;
+    }
+    static Feature ExtrudeMid(ModelDoc2 doc, Feature sketch, double depth, string name)
+    {
+        doc.ClearSelection2(true);
+        sketch.Select2(false, 0);
+        Feature e = doc.FeatureManager.FeatureExtrusion3(true, false, false, (int)swEndConditions_e.swEndCondMidPlane, 0, depth, 0,
+            false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
+        if (e == null) throw new Exception("SOLIDWORKS could not extrude " + name + ".");
+        e.Name = name;
+        return e;
+    }
+
     static ModelDoc2 BuildBase(ISldWorks sw, string template, Data d, string file, out double mass, out double volume)
     {
         BaseChair b = d.Base; BaseLayout L = Layout(d);
@@ -667,47 +783,43 @@ public static class StackToSolidWorks
         Feature axis = Last(doc);
         axis.Name = "Stack axis";
 
-        // Seed gusset: its outline in the vertical Front plane (x = radius, y = elevation, as the shell), mid-plane thickness.
-        doc.ClearSelection2(true);
-        planes[0].Select2(false, 0);
-        SketchManager sk = doc.SketchManager;
-        sk.InsertSketch(true);
-        sk.AddToDB = true;
-        double[][] g = { new[] { L.GussetIn0, 0.0 }, new[] { L.GussetOut, 0.0 }, new[] { L.GussetOut, L.ElTopPlate }, new[] { L.GussetInH, L.ElTopPlate } };
-        for (int i = 0; i < 4; i++) sk.CreateLine(g[i][0], g[i][1], 0, g[(i + 1) % 4][0], g[(i + 1) % 4][1], 0);
-        sk.AddToDB = false;
-        sk.InsertSketch(true);
-        Feature gs = Last(doc);
-        gs.Name = "Gusset outline";
-        doc.ClearSelection2(true);
-        gs.Select2(false, 0);
-        Feature gusset = fm.FeatureExtrusion3(true, false, false, (int)swEndConditions_e.swEndCondMidPlane, 0, b.GussetT / 1000.0, 0,
-            false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
-        if (gusset == null) throw new Exception("SOLIDWORKS could not make the gusset.");
-        gusset.Name = "Gusset";
-        Body2 gb = BodyOf(gusset);
-        var gbox = (double[])gb.GetBodyBox();
+        // Gussets: drawn in planes through the stack axis, two per plane (theta and theta + 180 deg), outline in model
+        // coordinates (inner edge following the shell), thickness both sides of the plane. Gusset 1 at the 0 deg line.
+        Frame fr = null;
         int up = -1;
-        for (int k = 0; k < 3; k++) if (Math.Abs(gbox[k] - 0) < 5e-4 && Math.Abs(gbox[k + 3] - L.ElTopPlate) < 5e-4) up = k;
-        if (up < 0) throw new Exception("The gusset is not between EL 0 and the top plate.");
-        double[] gc = { (gbox[0] + gbox[3]) / 2, (gbox[1] + gbox[4]) / 2, (gbox[2] + gbox[5]) / 2 };
-        gc[up] = 0;
-
-        // The other gussets: circular pattern about the stack axis
-        if (b.GussetN > 1)
+        for (int k = 0; k < b.GussetN; k++)
         {
-            doc.ClearSelection2(true);
-            axis.Select2(false, 1);
-            gusset.Select2(true, 4);
-            Feature pat = fm.FeatureCircularPattern5(b.GussetN, 2 * Math.PI, false, "", false, true, false, false, false, false, 1, 0, "", false);
-            if (pat == null) throw new Exception("SOLIDWORKS could not pattern the gussets.");
-            pat.Name = "Gussets";
+            double th = 2 * Math.PI * k / b.GussetN;
+            bool paired = b.GussetN % 2 == 0;
+            if (paired && k >= b.GussetN / 2) break;
+            if (fr == null)
+            {
+                doc.ClearSelection2(true);
+                planes[0].Select2(false, 0);
+                doc.SketchManager.InsertSketch(true);
+                fr = ReadFrame(doc.SketchManager);
+            }
+            else OpenAxialSketch(doc, planes[0], axis, fr, th, "Gusset " + (k + 1));
+            SketchManager sg = doc.SketchManager;
+            sg.AddToDB = true;
+            foreach (double tt in paired ? new[] { th, th + Math.PI } : new[] { th })
+                PolyModel(sg, new[] { At(fr, L.GussetIn0, tt, 0), At(fr, L.GussetOut, tt, 0), At(fr, L.GussetOut, tt, L.ElTopPlate), At(fr, L.GussetInH, tt, L.ElTopPlate) });
+            sg.AddToDB = false;
+            Feature gsk = CloseSketch(doc, "Gusset " + (k + 1));
+            Feature ge = ExtrudeMid(doc, gsk, b.GussetT / 1000.0, "Gusset " + (k + 1));
+            if (up < 0)
+            {
+                var gbox = (double[])BodyOf(ge).GetBodyBox();
+                for (int q = 0; q < 3; q++) if (Math.Abs(gbox[q] - 0) < 5e-4 && Math.Abs(gbox[q + 3] - L.ElTopPlate) < 5e-4) up = q;
+                if (up < 0) throw new Exception("The gusset is not between EL 0 and the top plate.");
+            }
         }
         // name every gusset body "Gusset#n" (identical bodies make one cut-list item)
         int gn = 0;
         foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
             ((Body2)o).Name = "Gusset#" + (++gn);
         if (gn != b.GussetN) throw new Exception("Expected " + b.GussetN + " gussets, SOLIDWORKS made " + gn + ".");
+        double[] gc = At(fr, 1.0, 0, 0);   // the 0 deg line (gusset 1), at the stack base
 
         Feature top = planes[1];
         // Bolts midway between gussets. The seed gusset's direction is read in each level sketch's own axes.
@@ -856,13 +968,26 @@ public static class StackToSolidWorks
         sk.CreateCircleByRadius(r, y, 0, od / 2);
         sk.CreateCircleByRadius(r, y, 0, od / 2 - t);
     }
+    // Circular pattern of a feature about the stack axis, n instances equally round 360 deg. Selection as the
+    // SOLIDWORKS examples: the feature (mark 4) first, then the axis (mark 1); a second form is tried if the first fails.
     static Feature Pattern(ModelDoc2 doc, Feature axis, Feature seed, int n, string name)
     {
-        doc.ClearSelection2(true);
-        axis.Select2(false, 1);
-        seed.Select2(true, 4);
-        Feature pat = doc.FeatureManager.FeatureCircularPattern5(n, 2 * Math.PI, false, "", false, true, false, false, false, false, 1, 0, "", false);
-        if (pat == null) throw new Exception("SOLIDWORKS could not pattern " + name + ".");
+        FeatureManager fm = doc.FeatureManager;
+        Feature pat = null;
+        for (int attempt = 0; attempt < 4 && pat == null; attempt++)
+        {
+            doc.ClearSelection2(true);
+            bool okSel;
+            if (attempt % 2 == 0)
+                okSel = doc.Extension.SelectByID2(seed.Name, "BODYFEATURE", 0, 0, 0, false, 4, null, 0)
+                     && doc.Extension.SelectByID2(axis.Name, "AXIS", 0, 0, 0, true, 1, null, 0);
+            else
+                okSel = seed.Select2(false, 4) && axis.Select2(true, 1);
+            if (!okSel) continue;
+            if (attempt < 2) pat = fm.FeatureCircularPattern5(n, 2 * Math.PI, false, "NULL", false, true, false, false, false, false, 0, 0, "NULL", false);
+            else pat = fm.FeatureCircularPattern4(n, 2 * Math.PI / n, false, "NULL", false, false, false);
+        }
+        if (pat == null) throw new Exception("SOLIDWORKS could not pattern " + name + " (" + seed.Name + " about " + axis.Name + ").");
         pat.Name = name;
         return pat;
     }
@@ -907,47 +1032,76 @@ public static class StackToSolidWorks
         Revolve(doc, front, axis, "Top rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + RailH - P32 / 2, P32, T32); });
         Revolve(doc, front, axis, "Mid rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + MidH, P20, T20); });
 
-        // Hexagon side: its section in the Front plane at the apothem, extruded both ways (mid-plane), then patterned
-        var before = BodyNames(doc);
+        // Frame from a sketch on the Front plane (0 deg line = the Front plane's x)
         doc.ClearSelection2(true);
         front.Select2(false, 0);
-        SketchManager s1 = doc.SketchManager;
-        s1.InsertSketch(true);
-        s1.AddToDB = true;
-        Poly(s1, Channel(L.Apothem, L.Ycb, -1));
-        s1.AddToDB = false;
-        s1.InsertSketch(true);
-        Feature hs = Last(doc); hs.Name = "Hexagon member section";
-        doc.ClearSelection2(true); hs.Select2(false, 0);
-        Feature hex = fm.FeatureExtrusion3(true, false, false, (int)swEndConditions_e.swEndCondMidPlane, 0, L.HexSide, 0,
-            false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
-        if (hex == null) throw new Exception("SOLIDWORKS could not make the hexagon member.");
-        hex.Name = "Hexagon member";
-        Pattern(doc, axis, hex, 6, "Hexagon");
-        NameNew(doc, before, "Hexagon member");
+        doc.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(doc.SketchManager);
+        doc.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0); }
 
-        // Radial bracket: section in the Front plane on the stack centre line, extruded square to the plane from the
-        // shell to the ring (start offset); either side is a radial of the 6-fold pattern. Corners of the hexagon lie
-        // on the radials (hexagon sides are centred between them).
-        before = BodyNames(doc);
-        doc.ClearSelection2(true);
-        front.Select2(false, 0);
-        SketchManager s2 = doc.SketchManager;
-        s2.InsertSketch(true);
-        s2.AddToDB = true;
-        Poly(s2, Channel(-ChTw / 2, L.Ycb, 1));
-        s2.AddToDB = false;
-        s2.InsertSketch(true);
-        Feature rs = Last(doc); rs.Name = "Radial bracket section";
-        doc.ClearSelection2(true); rs.Select2(false, 0);
-        Feature rad = fm.FeatureExtrusion3(true, false, false, (int)swEndConditions_e.swEndCondBlind, 0, L.RadialL, 0,
-            false, false, false, false, 0, 0, false, false, false, false, false, true, true, (int)swStartConditions_e.swStartOffset, L.Rs, false);
-        if (rad == null) throw new Exception("SOLIDWORKS could not make the radial bracket.");
-        rad.Name = "Radial bracket";
-        var rb = (double[])BodyOf(rad).GetBodyBox();
-        double[] rc = { (rb[0] + rb[3]) / 2, (rb[1] + rb[4]) / 2, (rb[2] + rb[5]) / 2 };
-        Pattern(doc, axis, rad, Radials, "Radial brackets");
-        NameNew(doc, before, "Radial bracket");
+        int hexN = 0;
+        // Hexagon sides centred at 0, 60, ... deg (two per plane through the axis), section at the apothem,
+        // flanges towards the shell, extruded both sides of the plane.
+        for (int k = 0; k < 3; k++)
+        {
+            double phi = Math.PI / 3 * k;
+            OpenAxialSketch(doc, front, axis, fr, phi, "Hexagon " + (k + 1));
+            SketchManager sh = doc.SketchManager;
+            sh.AddToDB = true;
+            foreach (double tt in new[] { phi, phi + Math.PI })
+            {
+                double[][] c2 = Channel(L.Apothem, L.Ycb, -1);
+                var m = new double[c2.Length][];
+                for (int i = 0; i < c2.Length; i++) m[i] = At(fr, c2[i][0], tt, c2[i][1]);
+                PolyModel(sh, m);
+            }
+            sh.AddToDB = false;
+            Feature hsk = CloseSketch(doc, "Hexagon " + (k + 1));
+            Feature he = ExtrudeMid(doc, hsk, L.HexSide, "Hexagon " + (k + 1));
+            foreach (Body2 hb in BodiesOf(he)) hb.Name = "Hexagon member#" + (++hexN);
+        }
+
+        // Radial brackets at 30, 90, ... deg (on the hexagon corners). The channel section lies in the plane through
+        // the axis square to the bracket; it is extruded from the shell to the ring, and the direction is checked.
+        for (int k = 0; k < Radials; k++)
+        {
+            double th = Math.PI / 6 + 2 * Math.PI * k / Radials;
+            Feature made = null;
+            OpenAxialSketch(doc, front, axis, fr, th + Math.PI / 2, "Radial " + (k + 1));
+            SketchManager sr = doc.SketchManager;
+            sr.AddToDB = true;
+            double[][] c3 = Channel(-ChTw / 2, L.Ycb, 1);
+            var m3 = new double[c3.Length][];
+            for (int i = 0; i < c3.Length; i++) m3[i] = At(fr, c3[i][0], th + Math.PI / 2, c3[i][1]);
+            PolyModel(sr, m3);
+            sr.AddToDB = false;
+            Feature rsk = CloseSketch(doc, "Radial " + (k + 1));
+            double[] want = At(fr, L.Rs + L.RadialL / 2, th, 0);
+            string tried = "";
+            foreach (int combo in new[] { 0, 3, 1, 2 })
+            {
+                bool dir = (combo & 1) != 0, flipOff = (combo & 2) != 0;   // extrude direction and start-offset side
+                doc.ClearSelection2(true);
+                rsk.Select2(false, 0);
+                Feature e = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, L.RadialL, 0,
+                    false, false, false, false, 0, 0, false, false, false, false, false, true, true, (int)swStartConditions_e.swStartOffset, L.Rs, flipOff);
+                if (e == null) continue;
+                var bx = (double[])BodyOf(e).GetBodyBox();
+                double[] c = { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 };
+                double[] dv = Sub(c, want);
+                double off = 0; for (int q = 0; q < 3; q++) off += dv[q] * dv[q] - 0;
+                // compare horizontally only (the section's vertical centre is not the deck level)
+                double vUp = 0, upLen = 0; for (int q = 0; q < 3; q++) { vUp += dv[q] * fr.Up[q]; upLen += fr.Up[q] * fr.Up[q]; }
+                double horiz = Math.Sqrt(Math.Max(off - vUp * vUp / upLen, 0));
+                if (horiz < 0.03) { e.Name = "Radial bracket " + (k + 1); made = e; break; }
+                tried += " " + F(horiz, 3);
+                Delete(doc, e);
+            }
+            if (made == null) throw new Exception("Could not place radial bracket " + (k + 1) + " of platform " + p.No + " (off by" + tried + " m).");
+            foreach (Body2 rb2 in BodiesOf(made)) rb2.Name = "Radial bracket#" + (k + 1);
+        }
+        if (hexN != 6) throw new Exception("Expected 6 hexagon members, SOLIDWORKS made " + hexN + ".");
 
         // Up axis from the deck (spans the deck thickness just under the platform EL)
         int up = -1;
@@ -959,9 +1113,7 @@ public static class StackToSolidWorks
             for (int k = 0; k < 3; k++) if (Math.Abs(bx[k] - L.Ych) < 5e-4 && Math.Abs(bx[k + 3] - p.El) < 5e-4) up = k;
         }
         if (up < 0) throw new Exception("The deck of platform " + p.No + " is not at its elevation.");
-        double rlen = 0; for (int k = 0; k < 3; k++) if (k != up) rlen += rc[k] * rc[k];
-        if (Math.Abs(Math.Sqrt(rlen) - (L.Rs + L.RadialL / 2)) > 0.01) throw new Exception("The radial bracket of platform " + p.No + " is not where expected.");
-        rc[up] = 0;
+        double[] rc = At(fr, 1.0, Math.PI / 6, 0);   // first radial direction, for the posts
 
         // Handrail posts on the radials, on the deck
         ExtrudeAt(doc, planes[1], p.El, L.PostH, true, "Rail post",
@@ -1009,6 +1161,241 @@ public static class StackToSolidWorks
         return doc;
     }
 
+
+    // ---------------- Cage ladder ----------------
+    // Veda standard A23 1067: stiles ISA 75 x 75 x 5; rungs 20 NB(M) x 450 LG at 300; brackets ISA 75 x 75 x 5 x 300 LG
+    // to the shell at 1500 (each stile); cage hoops ISF 50 x 6 x 1950 LG, cage verticals ISF 50 x 6 (3 nos).
+    // Layout rules used here (the drawing gives the members, not every set-out, so these are stated for Veda to
+    // confirm): ladder on the 0 deg line (between two platform brackets); rung centre line 300 mm (bracket length)
+    // outside the largest shell radius on the ladder run; stiles' radial legs on the rung ends (450 apart); hoops
+    // = two 425 legs + a half circle of 350 radius (1950 developed length, the A23 1067 hoop), first hoop 2400 above
+    // the ladder bottom, then at most 900 apart up to the top; verticals at the hoop front and +/- 60 deg.
+    // EL from Stack Studio (ladder bottom and top). Not modelled: openings in the platform decks for the ladder.
+    const double LegL = 0.075, LegT = 0.005, RungL = 0.450, RungPitch = 0.300, BrPitch = 1.5, StandOff = 0.300;
+    const double HoopLeg = 0.425, HoopR = 0.350, FlatW = 0.050, FlatT = 0.006, CageStart = 2.4, HoopMax = 0.9;
+    public class LadderLayout { public double Rl, H; public List<double> Rungs = new List<double>(), Brackets = new List<double>(), Hoops = new List<double>(); public double CageBottom; }
+    public static LadderLayout LLayout(Data d)
+    {
+        var L = new LadderLayout();
+        Ladder l = d.Ladder;
+        double rmax = 0;
+        for (double y = l.Bottom; y <= l.Top + 1e-9; y += 0.1) rmax = Math.Max(rmax, OuterR(d.Zones, Math.Min(y, d.Zones[d.Zones.Count - 1].ElTop)));
+        L.Rl = rmax + StandOff;
+        L.H = l.Top - l.Bottom;
+        for (double y = l.Bottom + RungPitch; y <= l.Top - RungPitch / 2 + 1e-9; y += RungPitch) L.Rungs.Add(y);
+        for (double y = l.Bottom + 0.15; y <= l.Top - 0.15 + 1e-9; y += BrPitch) L.Brackets.Add(y);
+        L.CageBottom = l.Bottom + CageStart;
+        if (L.CageBottom < l.Top - 0.1)
+        {
+            int n = (int)Math.Ceiling((l.Top - L.CageBottom) / HoopMax);
+            for (int i = 0; i <= n; i++) L.Hoops.Add(L.CageBottom + (l.Top - FlatW - L.CageBottom) * i / n);
+        }
+        return L;
+    }
+    static double LArea() { return (2 * LegL - LegT) * LegT; }
+    // Stile section in (radial, tangential) for the stile on side sgn (+1 / -1).
+    static double[][] StileRT(double rl, int sgn)
+    {
+        double r1 = rl - LegL / 2, r2 = rl + LegL / 2, t0 = sgn * RungL / 2, t1 = sgn * (RungL / 2 + LegT), t2 = sgn * (RungL / 2 + LegL);
+        return new[] { new[] { r1, t0 }, new[] { r2, t0 }, new[] { r2, t2 }, new[] { r2 - LegT, t2 }, new[] { r2 - LegT, t1 }, new[] { r1, t1 } };
+    }
+    // Hoop strip (plan) as (radial, tangential) polygon: outer path then inner path back.
+    static double[][] HoopRT(double rl)
+    {
+        var outer = new List<double[]>(); var inner = new List<double[]>();
+        double rc = rl + HoopLeg;
+        outer.Add(new[] { rl, -HoopR }); inner.Add(new[] { rl, -(HoopR - FlatT) });
+        int n = 24;
+        for (int i = 0; i <= n; i++)
+        {
+            double a = -Math.PI / 2 + Math.PI * i / n;
+            outer.Add(new[] { rc + HoopR * Math.Cos(a), HoopR * Math.Sin(a) });
+            inner.Add(new[] { rc + (HoopR - FlatT) * Math.Cos(a), (HoopR - FlatT) * Math.Sin(a) });
+        }
+        outer.Add(new[] { rl, HoopR }); inner.Add(new[] { rl, HoopR - FlatT });
+        var poly = new List<double[]>(outer);
+        for (int i = inner.Count - 1; i >= 0; i--) poly.Add(inner[i]);
+        return poly.ToArray();
+    }
+    static double PolyArea(double[][] p)
+    {
+        double a = 0;
+        for (int i = 0; i < p.Length; i++) { double[] u = p[i], w = p[(i + 1) % p.Length]; a += u[0] * w[1] - w[0] * u[1]; }
+        return Math.Abs(a) / 2;
+    }
+    static double[][] VerticalRT(double rl, double ang)   // cage vertical flat inside the hoop at angle ang from the front
+    {
+        double rc = rl + HoopLeg, r = HoopR - FlatT;
+        double c = Math.Cos(ang), s = Math.Sin(ang);
+        // flat FlatW wide (tangential to the hoop) x FlatT thick (towards the ladder), inside the hoop
+        double[] cp = { rc + r * c, r * s }, nrm = { -c, -s }, tan = { -s, c };
+        return new[] {
+            new[] { cp[0] + tan[0] * FlatW / 2, cp[1] + tan[1] * FlatW / 2 },
+            new[] { cp[0] - tan[0] * FlatW / 2, cp[1] - tan[1] * FlatW / 2 },
+            new[] { cp[0] - tan[0] * FlatW / 2 + nrm[0] * FlatT, cp[1] - tan[1] * FlatW / 2 + nrm[1] * FlatT },
+            new[] { cp[0] + tan[0] * FlatW / 2 + nrm[0] * FlatT, cp[1] + tan[1] * FlatW / 2 + nrm[1] * FlatT } };
+    }
+    static readonly double[] CageVerticalAngles = { -Math.PI / 3, 0, Math.PI / 3 };
+    public static double[] LadderVolumes(Data d)   // stiles, rungs, brackets, hoops, verticals (m3)
+    {
+        LadderLayout L = LLayout(d);
+        double st = 2 * LArea() * L.H;
+        double ru = L.Rungs.Count * PipeA(P20, T20) * RungL;
+        double br = 0;
+        foreach (double y in L.Brackets) br += 2 * LArea() * ((L.Rl - LegL / 2) - OuterR(d.Zones, y));
+        double ho = L.Hoops.Count * PolyArea(HoopRT(L.Rl)) * FlatW;
+        double ve = L.Hoops.Count > 0 ? CageVerticalAngles.Length * FlatW * FlatT * (L.Hoops[L.Hoops.Count - 1] + FlatW - L.Hoops[0]) : 0;
+        return new[] { st, ru, br, ho, ve };
+    }
+    static double[] AtRT(Frame f, double r, double t, double y) { return At(f, Math.Sqrt(r * r + t * t), Math.Atan2(t, r), y); }
+    static double[][] ToModel(Frame f, double[][] rt, double y)
+    {
+        var m = new double[rt.Length][];
+        for (int i = 0; i < rt.Length; i++) m[i] = AtRT(f, rt[i][0], rt[i][1], y);
+        return m;
+    }
+
+    static ModelDoc2 BuildLadder(ISldWorks sw, string template, Data d, string file, out double mass, out double volume)
+    {
+        Ladder l = d.Ladder; LadderLayout L = LLayout(d);
+        var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        FeatureManager fm = doc.FeatureManager;
+        List<Feature> planes = Planes(doc);
+        fm.InsertWeldmentFeature();
+        doc.ClearSelection2(true);
+        if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        Feature axis = Last(doc); axis.Name = "Stack axis";
+        Feature front = planes[0];
+
+        // Rungs: circles in the Front plane (the ladder's own plane), extruded both sides by the rung length
+        doc.ClearSelection2(true);
+        front.Select2(false, 0);
+        doc.SketchManager.InsertSketch(true);
+        SketchManager sk = doc.SketchManager;
+        Frame fr = ReadFrame(sk);
+        sk.AddToDB = true;
+        foreach (double y in L.Rungs)
+        {
+            double[] c = ToSketch(sk, At(fr, L.Rl, 0, y));
+            sk.CreateCircleByRadius(c[0], c[1], 0, P20 / 2);
+            sk.CreateCircleByRadius(c[0], c[1], 0, P20 / 2 - T20);
+        }
+        sk.AddToDB = false;
+        Feature rsk = CloseSketch(doc, "Rungs");
+        Feature rungs = ExtrudeMid(doc, rsk, RungL, "Rungs");
+        int i0 = 0; foreach (Body2 b in BodiesOf(rungs)) b.Name = "Rung#" + (++i0);
+        var rbx = (double[])BodyOf(rungs).GetBodyBox();
+        int up = -1;
+        double[] upv = fr.Up;
+        for (int k = 0; k < 3; k++) if (Math.Abs(upv[k]) > 0.9) up = k;
+        if (up < 0) throw new Exception("Could not tell which axis is up.");
+
+        // Stiles: plan sections on a level plane at the ladder bottom, extruded up the full height
+        ExtrudeAt(doc, planes[1], l.Bottom, L.H, true, "Stile",
+            delegate (SketchManager s2) { PolyModel(s2, ToModel(fr, StileRT(L.Rl, 1), l.Bottom)); PolyModel(s2, ToModel(fr, StileRT(L.Rl, -1), l.Bottom)); }, up);
+
+        // Cage hoops (plan strips, 50 high) and verticals
+        int hn = 0;
+        foreach (double y in L.Hoops)
+        {
+            ExtrudeAt(doc, planes[1], y, FlatW, true, "Cage hoop " + (++hn),
+                delegate (SketchManager s2) { PolyModel(s2, ToModel(fr, HoopRT(L.Rl), y)); }, up);
+        }
+        foreach (Body2 b in BodyList(doc)) if (b.Name.StartsWith("Cage hoop ")) b.Name = "Cage hoop#" + b.Name.Substring(10);
+        if (L.Hoops.Count > 0)
+        {
+            double y0 = L.Hoops[0], y1 = L.Hoops[L.Hoops.Count - 1] + FlatW;
+            ExtrudeAt(doc, planes[1], y0, y1 - y0, true, "Cage vertical",
+                delegate (SketchManager s2) { foreach (double a in CageVerticalAngles) PolyModel(s2, ToModel(fr, VerticalRT(L.Rl, a), y0)); }, up);
+        }
+
+        // Brackets: angle sections in the plane through the axis square to the ladder (90 deg), one level at a time,
+        // extruded from the shell out to the stiles' heels; direction and position checked on the body.
+        int bn = 0;
+        foreach (double y in L.Brackets)
+        {
+            double rs = OuterR(d.Zones, y), len = (L.Rl - LegL / 2) - rs;
+            OpenAxialSketch(doc, front, axis, fr, Math.PI / 2, "Bracket EL " + F(y, 2));
+            SketchManager s3 = doc.SketchManager;
+            s3.AddToDB = true;
+            foreach (int sgn in new[] { 1, -1 })
+            {
+                // section in (tangential, elevation): horizontal leg on top, vertical leg on the stile side
+                double t0 = sgn * RungL / 2, tl = t0 - sgn * LegL, yt = y + LegL / 2, yb = y - LegL / 2;
+                var sec = new[] { new[] { t0, yt }, new[] { tl, yt }, new[] { tl, yt - LegT }, new[] { t0 - sgn * LegT, yt - LegT }, new[] { t0 - sgn * LegT, yb }, new[] { t0, yb } };
+                var m = new double[sec.Length][];
+                for (int i = 0; i < sec.Length; i++) m[i] = At(fr, sec[i][0], Math.PI / 2, sec[i][1]);
+                PolyModel(s3, m);
+            }
+            s3.AddToDB = false;
+            Feature bsk = CloseSketch(doc, "Bracket EL " + F(y, 2));
+            double[] want = At(fr, rs + len / 2, 0, y);
+            Feature made = null; string tried = "";
+            foreach (int combo in new[] { 0, 3, 1, 2 })
+            {
+                bool dir = (combo & 1) != 0, flipOff = (combo & 2) != 0;
+                doc.ClearSelection2(true);
+                bsk.Select2(false, 0);
+                Feature e = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, len, 0,
+                    false, false, false, false, 0, 0, false, false, false, false, false, true, true, (int)swStartConditions_e.swStartOffset, rs, flipOff);
+                if (e == null) continue;
+                double off = 0;
+                foreach (Body2 b in BodiesOf(e))
+                {
+                    var bx = (double[])b.GetBodyBox();
+                    double[] c = { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 };
+                    double[] dv = Sub(c, want);
+                    double vUp = 0; for (int q = 0; q < 3; q++) vUp += dv[q] * fr.Up[q];
+                    double hz = 0; for (int q = 0; q < 3; q++) { double h = dv[q] - vUp * fr.Up[q]; hz += h * h; }
+                    // the two brackets sit +/- (rung half length) either side of the ladder line
+                    off = Math.Max(off, Math.Abs(Math.Sqrt(hz) - Math.Sqrt(Math.Pow(RungL / 2 - LegL / 2, 2))) );
+                }
+                if (off < 0.05) { e.Name = "Bracket EL " + F(y, 2); made = e; break; }
+                tried += " " + F(off, 3);
+                Delete(doc, e);
+            }
+            if (made == null) throw new Exception("Could not place the ladder brackets at EL " + F(y, 2) + " (off by" + tried + " m).");
+            foreach (Body2 b in BodiesOf(made)) b.Name = "Ladder bracket#" + (++bn);
+        }
+
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        var info = new Dictionary<string, string[]>();
+        info["Stile"] = new[] { "Ladder stile", "ISA 75 x 75 x 5 x " + Mm(L.H * 1000) + " LG" };
+        info["Rung"] = new[] { "Rung", "20 NB (M) pipe x 450 LG (IS 1239)" };
+        info["Ladder bracket"] = new[] { "Ladder bracket to shell", "ISA 75 x 75 x 5, " + Mm(StandOff * 1000) + " stand-off (length varies with the shell)" };
+        info["Cage hoop"] = new[] { "Cage hoop", "ISF 50 x 6, 2 x " + Mm(HoopLeg * 1000) + " legs + half circle R " + Mm(HoopR * 1000) };
+        info["Cage vertical"] = new[] { "Cage vertical", "ISF 50 x 6" };
+        DescribeCutList(doc, info, d.Density);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Cage ladder EL " + F(l.Bottom, 3) + " to " + F(l.Top, 3) + " m, to Veda standard A23 1067");
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        doc.ViewZoomtofit2();
+        var mp = (MassProperty)doc.Extension.CreateMassProperty();
+        mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
+    static List<Body2> BodyList(ModelDoc2 doc)
+    {
+        var l = new List<Body2>();
+        var arr = (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false);
+        if (arr != null) foreach (object o in arr) l.Add((Body2)o);
+        return l;
+    }
+
     public static string Build(string dataFile)
     {
         Data d = Read(dataFile);
@@ -1024,10 +1411,15 @@ public static class StackToSolidWorks
             throw new Exception("SOLIDWORKS has no default part or assembly template (Tools > Options > System Options > Default Templates).");
 
         var output = new StringBuilder();
+        // Test aid: a file "only.txt" next to this source (passed in by the runner as STACK_SW_ONLY) limits the build to
+        // the parts it lists, e.g. "base platforms". Absent in normal use.
+        string only = System.Environment.GetEnvironmentVariable("STACK_SW_ONLY") ?? "";
+        Func<string, bool> want = delegate (string what) { return only.Trim() == "" || only.IndexOf(what, StringComparison.OrdinalIgnoreCase) >= 0; };
         var files = new List<string>();
         var docs = new List<ModelDoc2>();
         foreach (Section s in sections)
         {
+            if (!want("sections")) continue;
             string file = Path.Combine(dir, stem + " - S" + s.No + ".SLDPRT");
             double mass, volume;
             docs.Add(BuildSection(sw, partTpl, d, s, file, out mass, out volume));
@@ -1035,7 +1427,7 @@ public static class StackToSolidWorks
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ExpectedVolume(s).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
         }
 
-        if (d.Base != null)
+        if (d.Base != null && want("base"))
         {
             string file = Path.Combine(dir, stem + " - Base.SLDPRT");
             double mass, volume;
@@ -1047,12 +1439,23 @@ public static class StackToSolidWorks
 
         foreach (Platform pl in d.Platforms)
         {
+            if (!want("platforms")) continue;
             string file = Path.Combine(dir, stem + " - P" + pl.No + ".SLDPRT");
             double mass, volume;
             docs.Add(BuildPlatform(sw, partTpl, d, pl, file, out mass, out volume));
             files.Add(file);
             double ev = 0; foreach (double v in PlatformVolumes(d, pl)) ev += v;
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|P" + pl.No + "|" + F(pl.El - DeckT - ChD, 3) + "|" + F(pl.El + RailH, 3));
+        }
+
+        if (d.Ladder != null && want("ladder"))
+        {
+            string file = Path.Combine(dir, stem + " - Ladder.SLDPRT");
+            double mass, volume;
+            docs.Add(BuildLadder(sw, partTpl, d, file, out mass, out volume));
+            files.Add(file);
+            double ev = 0; foreach (double v in LadderVolumes(d)) ev += v;
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Ladder|" + F(d.Ladder.Bottom, 3) + "|" + F(d.Ladder.Top, 3));
         }
 
         // Assembly: every section at the assembly origin (parts are modelled at their real elevations), all fixed.

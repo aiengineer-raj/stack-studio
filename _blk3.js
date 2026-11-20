@@ -6396,6 +6396,10 @@
           };
         }),
         platformUnitWeight: result.input.allowances.platformUnitWeight,
+        ladder: (function (g) {
+          var a = Number(g.ladderFromEl) || 0, b = Number(g.ladderToEl) || 0;
+          return Math.abs(a - b) > 0.5 && !(result.tower) ? { bottom: Math.min(a, b), top: Math.max(a, b) } : null;
+        })(result.input.geometry),
         platforms: ((result.geometryInfo && result.geometryInfo.platformDims) || []).filter(function (p) { return p.el > 0; })
           .map(function (p) { return { el: p.el, id: p.id * 1000, od: p.od * 1000, sweep: p.sweep }; }),
         base: (function (b, rb) {
@@ -6410,7 +6414,7 @@
             hole: d + (d <= 14 ? 1 : d <= 24 ? 2 : 3)   // IS 800:2007 Table 19 standard clearance hole
           };
         })(result.base && result.base.geometry, result.base),
-        bom: Engine.billOfMaterials(result).filter(function (x) { return /^(Shell zone|Flange|Base plate|Top plate|Gusset|Foundation bolt|Anchor plate|Platform)/.test(x.item); })
+        bom: Engine.billOfMaterials(result).filter(function (x) { return /^(Shell zone|Flange|Base plate|Top plate|Gusset|Foundation bolt|Anchor plate|Platform|Cat ladder)/.test(x.item); })
           .map(function (x) { return { item: x.item, totalMass: x.totalMass }; })
       };
     },

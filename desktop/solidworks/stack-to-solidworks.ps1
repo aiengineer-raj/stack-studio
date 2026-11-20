@@ -19,8 +19,12 @@ try {
         }
     }
     if (-not $redist) { throw 'SOLIDWORKS is not installed on this computer (its API files were not found).' }
+    $exe = Join-Path (Split-Path (Split-Path $redist -Parent) -Parent) 'SLDWORKS.exe'
+    if (Test-Path $exe) { $env:STACK_SW_EXE = $exe } else { $env:STACK_SW_EXE = '' }
     $dlls = @((Join-Path $redist 'SolidWorks.Interop.sldworks.dll'), (Join-Path $redist 'SolidWorks.Interop.swconst.dll'))
     foreach ($d in $dlls) { [void][System.Reflection.Assembly]::LoadFrom($d) }
+    $only = Join-Path $PSScriptRoot 'only.txt'
+    if (Test-Path $only) { $env:STACK_SW_ONLY = [System.IO.File]::ReadAllText($only) } else { $env:STACK_SW_ONLY = '' }
     $src = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StackToSolidWorks.cs'))
     Add-Type -TypeDefinition $src -ReferencedAssemblies $dlls -Language CSharp
     $result = [StackToSolidWorks]::Build($DataFile)
