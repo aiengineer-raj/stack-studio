@@ -2,6 +2,10 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.16.0
+
+SOLIDWORKS link (desktop program, trial). New menu **SolidWorks > Build 3D shell in SOLIDWORKS (trial)**. It takes the shell zones of the analysed design (elevations, inside diameters top and bottom, thickness), opens SOLIDWORKS (or uses the one already open), creates a new part from the default part template, draws the wall profile on the Front plane, revolves it 360 degrees about a vertical axis and saves the part where you choose (default: next to the design, "<design> - shell.SLDPRT"). It then reads the part's volume back from SOLIDWORKS and compares it with the exact steel volume of the zones; the two must agree to 0.01 %. It refuses when the results on screen are out of date, failed or still running, so the model always matches the calculation. Works through the SOLIDWORKS API installed with SOLIDWORKS (no add-in to install). The wall is modelled as in the calculation: outside diameter = inside diameter + 2 x thickness. No calculation change.
+
 ## 4.15.0
 
 Background calculation with a progress bar. Run analysis (tower and guyed designs) now runs in a separate worker built from the page's own engine, so the screen stays usable while it runs: scroll, change tabs, read or edit inputs. A panel at the bottom right shows the run number, the stage (tower model and frequency, tower analysis, seismic, base and anchor bolts, tower plates and raft, flanges, fatigue), a bar and the elapsed time, with Cancel (or Esc). Editing during a run keeps the results marked out of date when the run ends; Word, print, STAAD and GA wait until it has finished. If a worker cannot be started the analysis runs on the screen thread as before. The engine only gained a progress report (stage names); no calculation changed: the background result is identical, value by value, to the same calculation on the screen thread, and so is the STAAD file. Regression, STAAD comparisons and the 44 verification checks unchanged.

@@ -80,7 +80,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Bundled fonts loaded (Archivo, IBM Plex Mono)', boot.archivo && boot.plex);
   check('Sign out button hidden', boot.signoutHidden);
   check('Page menu row folded away (only the Windows menu shows)', boot.pageMenuHidden && boot.toolbarTop < 20, 'toolbar at ' + boot.toolbarTop + ' px');
-  check('Engine version 4.15.0', boot.engine === '4.15.0', boot.engine);
+  check('Engine version matches the program', boot.engine === require('./package.json').version, boot.engine);
   await page.screenshot({ path: path.join(outDir, '1-start.png') });
 
   // 1b. Start screen and New design window
@@ -197,7 +197,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await clickMenu('save-as');
   await waitFor(async () => fs.existsSync(saved) && !(await state()).dirty, 10000, 'save');
   const savedJson = JSON.parse(fs.readFileSync(saved, 'utf8'));
-  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === '4.15.0');
+  check('Save as writes a .stack file in the web export format', savedJson.format === 'stack-studio-design' && savedJson.engineVersion === require('./package.json').version, savedJson.engineVersion);
   check('Saved design data equals the original', JSON.stringify(savedJson.input) === JSON.stringify(original.input));
   check('Saved name is the edited name', savedJson.name === 'Chakan desktop test', savedJson.name);
   check('Title no longer marked unsaved after saving', !/\*/.test(await title()), await title());
@@ -254,6 +254,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Report "Prepared by" is not filled from the Windows login', prepared === '', JSON.stringify(prepared));
   check('Export Word report writes a .docx', head === 'PK', Math.round(fs.statSync(docx).size / 1024) + ' kB');
   await page.screenshot({ path: path.join(outDir, '3-report.png') });
+
+  // 6b. SOLIDWORKS link (trial): the page hands over the analysed shell; the data file and the volume check are right
+  const swMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-shell'); return m ? m.label : ''; });
+  check('SolidWorks menu has "Build 3D shell"', /Build 3D shell/.test(swMenu), swMenu);
+  const sw = await app.evaluate(async () => {
+    const t = global.__stackDesktopTest;
+    const cad = await t.askPage('shell-for-cad');
+    if (!cad.ok) return { ok: false, error: cad.error };
+    return { ok: true, n: cad.zones.length, text: t.solidWorksData(cad), vol: t.zonesVolume(cad.zones), rho: cad.steelDensity, w: cad.shellWeight,
+      script: t.solidWorksFilesPresent() };
+  });
+  const pageZones = await page.evaluate(() => window.StackStudioHost.currentResult().zones.length);
+  check('Shell zones handed to the SOLIDWORKS link', sw.ok && sw.n === pageZones && sw.n > 0, sw.ok ? sw.n + ' zones' : sw.error);
+  check('SOLIDWORKS data file has the name and one line per zone', sw.ok && /^name=/.test(sw.text) && (sw.text.match(/^zone=/mg) || []).length === sw.n);
+  check('Zone steel volume agrees with the calculation shell weight (within 1 %)', sw.ok && Math.abs(sw.vol * sw.rho * 1000 - sw.w) / sw.w < 0.01,
+    sw.ok ? (sw.vol * sw.rho * 1000).toFixed(0) + ' kg vs ' + sw.w.toFixed(0) + ' kg' : '');
+  check('SOLIDWORKS link files are present', sw.ok && sw.script);
 
   // 7. Close with unsaved changes: Cancel keeps it open
   await page.fill('#design-name', 'unsaved edit');

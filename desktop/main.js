@@ -228,6 +228,105 @@ async function saveDesign(forceAsk) {
   }
 }
 
+/* ---------- SOLIDWORKS link (trial) ----------
+ * Sends the analysed shell zones to solidworks/stack-to-solidworks.ps1, which drives SOLIDWORKS through its
+ * own API (installed with SOLIDWORKS) and builds the shell as one revolved part. Nothing in the calculation
+ * changes. The page refuses when its results are out of date, so the model always matches the calculation.
+ */
+let swBusy = false;
+function solidWorksScript() {
+  const dir = app.isPackaged ? path.join(process.resourcesPath, 'solidworks') : path.join(__dirname, 'solidworks');
+  return path.join(dir, 'stack-to-solidworks.ps1');
+}
+
+/* Exact steel volume of the zones (m3): each zone is a frustum ring, inside diameter ID, wall t. */
+function zonesVolume(zones) {
+  const frustum = (h, a, b) => Math.PI * h / 3 * (a * a + a * b + b * b);
+  return zones.reduce((v, z) => {
+    const h = z.elTop - z.elBottom, rb = z.idBottom / 2000, rt = z.idTop / 2000, t = z.t / 1000;
+    return v + frustum(h, rb + t, rt + t) - frustum(h, rb, rt);
+  }, 0);
+}
+
+function solidWorksData(cad) {
+  const lines = ['name=' + String(cad.name).replace(/[\r\n]+/g, ' ')];
+  for (const z of cad.zones) lines.push('zone=' + [z.elBottom, z.elTop, z.idBottom, z.idTop, z.t].map((n) => String(Number(n))).join(';'));
+  return lines.join('\r\n') + '\r\n';
+}
+
+function runSolidWorksScript(dataFile, outFile) {
+  return new Promise((resolve) => {
+    const { execFile } = require('child_process');
+    execFile('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), '-DataFile', dataFile, '-OutFile', outFile],
+      { windowsHide: true, timeout: 10 * 60 * 1000, maxBuffer: 1 << 20 },
+      (err, stdout, stderr) => {
+        const line = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR)\|/.test(l)).pop();
+        if (line) resolve(line);
+        else resolve('ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 10 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600)));
+      });
+  });
+}
+
+async function buildSolidWorksShell() {
+  if (swBusy) return;
+  if (process.platform !== 'win32') { showError('The SOLIDWORKS link works on Windows only.'); return; }
+  let cad;
+  try { cad = await askPage('shell-for-cad'); } catch (err) { showError('Could not read the design.', err); return; }
+  if (!cad.ok) { showError('Cannot build the SOLIDWORKS model yet.', cad.error); return; }
+  if (!cad.zones || !cad.zones.length) { showError('The design has no shell zones.'); return; }
+  const stem = currentPath ? path.basename(currentPath).replace(/\.(stack|json)$/i, '') : safeFileStem(cad.name);
+  const pick = await dialog.showSaveDialog(win, {
+    title: 'Save the SOLIDWORKS shell part',
+    defaultPath: path.join(workDir(), stem + ' - shell.SLDPRT'),
+    filters: [{ name: 'SOLIDWORKS part', extensions: ['SLDPRT'] }]
+  });
+  if (pick.canceled || !pick.filePath) return;
+  const outFile = /\.sldprt$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.SLDPRT';
+  const dataFile = path.join(app.getPath('temp'), `stack-studio-shell-${process.pid}-${Date.now()}.txt`);
+  swBusy = true;
+  buildMenu();
+  if (win) win.setProgressBar(2);   // Windows taskbar: busy
+  sendPage('busy-note', 'Building the shell in SOLIDWORKS... (SOLIDWORKS opens if it is not running; this can take a minute)');
+  let answer;
+  try {
+    fs.writeFileSync(dataFile, solidWorksData(cad), 'utf8');
+    answer = await runSolidWorksScript(dataFile, outFile);
+  } catch (err) {
+    answer = 'ERROR|' + ((err && err.message) || err);
+  } finally {
+    try { fs.unlinkSync(dataFile); } catch { /* already gone */ }
+    swBusy = false;
+    buildMenu();
+    if (win) win.setProgressBar(-1);
+    sendPage('busy-note', '');
+  }
+  const parts = answer.split('|');
+  if (parts[0] !== 'OK') { showError('SOLIDWORKS could not build the shell.', parts.slice(1).join('|')); return; }
+  const swVolume = Number(parts[2]);
+  const expected = zonesVolume(cad.zones);
+  const rho = cad.steelDensity * 1000;
+  const diff = expected > 0 ? (swVolume - expected) / expected * 100 : NaN;
+  const ok = Math.abs(diff) < 0.01;
+  const kg = (v) => Math.round(v).toLocaleString('en-IN');
+  dialog.showMessageBox(win, {
+    type: ok ? 'info' : 'warning',
+    title: 'Stack Studio',
+    message: ok ? 'The shell is built in SOLIDWORKS and matches the design.' : 'The shell is built in SOLIDWORKS but its volume does not match the design. Check the model.',
+    detail: [
+      `Saved: ${parts[1]}`,
+      `SOLIDWORKS: ${parts[3] || ''}`,
+      '',
+      `Shell zones: ${cad.zones.length}`,
+      `Steel volume in SOLIDWORKS: ${swVolume.toFixed(4)} m3  (${kg(swVolume * rho)} kg at ${cad.steelDensity} g/cc)`,
+      `Steel volume of the zones in Stack Studio: ${expected.toFixed(4)} m3  (${kg(expected * rho)} kg)`,
+      `Difference: ${isFinite(diff) ? diff.toFixed(4) + ' %' : '-'}`,
+      '',
+      `Shell weight used in the calculation (1 m segments): ${kg(cad.shellWeight)} kg`
+    ].join('\n')
+  });
+}
+
 async function about() {
   let engine = '';
   try { engine = (await askPage('engine-version')).version; } catch { /* page not ready */ }
@@ -371,6 +470,12 @@ function buildMenu() {
       submenu: [
         // F5 itself is handled by the page (so it also works in the browser version)
         { id: 'run', label: 'Run analysis\tF5', click: () => sendPage('run') }
+      ]
+    },
+    {
+      label: 'Solid&Works',
+      submenu: [
+        { id: 'sw-shell', label: 'Build 3D shell in SOLIDWORKS (trial)...', enabled: !swBusy, click: buildSolidWorksShell }
       ]
     },
     {
@@ -521,4 +626,5 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // Read by the automated test only (desktop/test-desktop.js).
-global.__stackDesktopTest = { blockedRequests, state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };
+global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, zonesVolume,
+  solidWorksFilesPresent: () => fs.existsSync(solidWorksScript()) && fs.existsSync(path.join(path.dirname(solidWorksScript()), 'StackToSolidWorks.cs')), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };

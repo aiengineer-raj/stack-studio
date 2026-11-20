@@ -60,6 +60,21 @@
       } else if (cmd === 'word') {
         var b = document.getElementById('f-word');
         if (b) b.click();
+      } else if (cmd === 'busy-note') {
+        var note = document.getElementById('ss-busy-note');
+        if (!note) {
+          note = document.createElement('div');
+          note.id = 'ss-busy-note';
+          note.setAttribute('role', 'status');
+          note.style.cssText = 'position:fixed;left:50%;bottom:34px;transform:translateX(-50%);z-index:99999;' +
+            'background:#1d3557;color:#fff;padding:9px 16px;border-radius:6px;font:13px Archivo,sans-serif;' +
+            'box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:90vw';
+          document.body.appendChild(note);
+        }
+        note.textContent = arg || '';
+        note.style.display = arg ? 'block' : 'none';
+      } else if (cmd === 'shell-for-cad') {
+        bridge.reply(arg, host.shellForCad());
       } else if (cmd === 'engine-version') {
         bridge.reply(arg, { ok: true, version: (window.Engine && window.Engine.ENGINE_VERSION) || '' });
       }

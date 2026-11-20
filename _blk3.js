@@ -6374,6 +6374,22 @@
     // for the automated tests: the result now on screen, and whether an analysis is running
     currentResult: function () { return result; },
     isCalculating: function () { return CALC.busy; },
+    // The shell zones of the analysed design, for the SOLIDWORKS link. Refuses when the results on screen
+    // are not the current design's (out of date, failed or still running), so the model always matches the calc.
+    shellForCad: function () {
+      if (CALC.busy) return { ok: false, error: 'The analysis is still running. Wait for it to finish.' };
+      if (STATE.calcError) return { ok: false, error: 'The last analysis failed: ' + STATE.calcError.message };
+      if (STATE.stale || !result) return { ok: false, error: 'The results are out of date. Run the analysis (F5) first.' };
+      return {
+        ok: true,
+        name: STATE.designName || 'Untitled design',
+        steelDensity: result.input.materials.steelDensity,
+        shellWeight: result.loads.reduce(function (s, l) { return s + l.shellUncorroded; }, 0),
+        zones: result.zones.map(function (z) {
+          return { elBottom: z.elBottom, elTop: z.elTop, idBottom: z.bottomId, idTop: z.topId, t: z.thickness };
+        })
+      };
+    },
     calcMode: function () { return CALC.noWorker ? 'screen' : (CALC.worker ? 'worker' : 'not started'); },
     signature: function () { return (STATE.designName || '') + '\n' + JSON.stringify(STATE.input); },
     fileText: function () {
