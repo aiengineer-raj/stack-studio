@@ -311,11 +311,11 @@ function runSolidWorksScript(dataFile, extraArgs) {
     const args = extraArgs || ['-DataFile', dataFile];
     execFile('powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), ...args],
-      { windowsHide: true, timeout: 20 * 60 * 1000, maxBuffer: 1 << 20 },
+      { windowsHide: true, timeout: 60 * 60 * 1000, maxBuffer: 1 << 20 },
       (err, stdout, stderr) => {
         const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE)\|/.test(l));
         if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
-        else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 20 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
+        else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 60 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
       });
   });
 }
@@ -393,7 +393,7 @@ async function buildSolidWorksModel() {
   swBusy = true;
   buildMenu();
   if (win) win.setProgressBar(2);   // Windows taskbar: busy
-  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''}${cad.ladder ? ', the ladder' : ''} and the assembly... (SOLIDWORKS opens if it is not running; this takes a few minutes)`);
+  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''}${cad.ladder ? ', the ladder' : ''} and the assembly... (SOLIDWORKS opens if it is not running; a full chimney takes 10-20 minutes)`);
   let lines;
   try {
     const db = solidWorksMaterialDb(cad.steelDensity);

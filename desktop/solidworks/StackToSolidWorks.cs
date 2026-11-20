@@ -252,6 +252,14 @@ public static class StackToSolidWorks
         return planes;
     }
 
+    // Speed: no screen redraws and no FeatureManager tree updates while a part is being built (switched back on
+    // before the part is shown and saved). Geometry checks use body boxes, not the screen, so nothing else changes.
+    static void Quiet(ModelDoc2 doc, bool on)
+    {
+        try { var mv = (ModelView)doc.ActiveView; if (mv != null) mv.EnableGraphicsUpdate = !on; } catch (Exception) { }
+        try { doc.FeatureManager.EnableFeatureTree = !on; doc.FeatureManager.EnableFeatureTreeWindow = !on; } catch (Exception) { }
+    }
+
     static Feature Last(ModelDoc2 doc) { return (Feature)doc.FeatureByPositionReverse(0); }
 
     // A plane parallel to Top at elevation y (metres). flip = 0 or the flip option; the caller checks the result.
@@ -509,6 +517,7 @@ public static class StackToSolidWorks
     {
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
         if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
         FeatureManager fm = doc.FeatureManager;
         List<Feature> planes = Planes(doc);   // [0] Front (XY), [1] Top (XZ), [2] Right (YZ)
         fm.InsertWeldmentFeature();
@@ -592,6 +601,7 @@ public static class StackToSolidWorks
         doc.ForceRebuild3(false);
         doc.ClearSelection2(true);
         doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
         doc.ViewZoomtofit2();
 
         var mp = (MassProperty)doc.Extension.CreateMassProperty();
@@ -774,6 +784,7 @@ public static class StackToSolidWorks
         BaseChair b = d.Base; BaseLayout L = Layout(d);
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
         if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
         FeatureManager fm = doc.FeatureManager;
         List<Feature> planes = Planes(doc);
         fm.InsertWeldmentFeature();
@@ -868,6 +879,7 @@ public static class StackToSolidWorks
         doc.ForceRebuild3(false);
         doc.ClearSelection2(true);
         doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
         doc.ViewZoomtofit2();
         var mp = (MassProperty)doc.Extension.CreateMassProperty();
         mass = mp == null ? 0 : mp.Mass;
@@ -1015,6 +1027,7 @@ public static class StackToSolidWorks
         PlatformLayout L = PLayout(d, p);
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
         if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
         FeatureManager fm = doc.FeatureManager;
         List<Feature> planes = Planes(doc);
         fm.InsertWeldmentFeature();
@@ -1149,6 +1162,7 @@ public static class StackToSolidWorks
         doc.ForceRebuild3(false);
         doc.ClearSelection2(true);
         doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
         doc.ViewZoomtofit2();
         var mp = (MassProperty)doc.Extension.CreateMassProperty();
         mass = mp == null ? 0 : mp.Mass;
@@ -1260,6 +1274,7 @@ public static class StackToSolidWorks
         Ladder l = d.Ladder; LadderLayout L = LLayout(d);
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
         if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
         FeatureManager fm = doc.FeatureManager;
         List<Feature> planes = Planes(doc);
         fm.InsertWeldmentFeature();
@@ -1313,7 +1328,7 @@ public static class StackToSolidWorks
 
         // Brackets: angle sections in the plane through the axis square to the ladder (90 deg), one level at a time,
         // extruded from the shell out to the stiles' heels; direction and position checked on the body.
-        int bn = 0;
+        int bn = 0, lastCombo = -1;
         foreach (double y in L.Brackets)
         {
             double rs = OuterR(d.Zones, y), len = (L.Rl - LegL / 2) - rs;
@@ -1333,7 +1348,9 @@ public static class StackToSolidWorks
             Feature bsk = CloseSketch(doc, "Bracket EL " + F(y, 2));
             double[] want = At(fr, rs + len / 2, 0, y);
             Feature made = null; string tried = "";
-            foreach (int combo in new[] { 0, 3, 1, 2 })
+            var order = new List<int> { 0, 3, 1, 2 };
+            if (lastCombo >= 0) { order.Remove(lastCombo); order.Insert(0, lastCombo); }   // the way that worked last time first
+            foreach (int combo in order)
             {
                 bool dir = (combo & 1) != 0, flipOff = (combo & 2) != 0;
                 doc.ClearSelection2(true);
@@ -1352,7 +1369,7 @@ public static class StackToSolidWorks
                     // the two brackets sit +/- (rung half length) either side of the ladder line
                     off = Math.Max(off, Math.Abs(Math.Sqrt(hz) - Math.Sqrt(Math.Pow(RungL / 2 - LegL / 2, 2))) );
                 }
-                if (off < 0.05) { e.Name = "Bracket EL " + F(y, 2); made = e; break; }
+                if (off < 0.05) { e.Name = "Bracket EL " + F(y, 2); made = e; lastCombo = combo; break; }
                 tried += " " + F(off, 3);
                 Delete(doc, e);
             }
@@ -1377,6 +1394,7 @@ public static class StackToSolidWorks
         doc.ForceRebuild3(false);
         doc.ClearSelection2(true);
         doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
         doc.ViewZoomtofit2();
         var mp = (MassProperty)doc.Extension.CreateMassProperty();
         mass = mp == null ? 0 : mp.Mass;
@@ -1410,6 +1428,13 @@ public static class StackToSolidWorks
         if (string.IsNullOrEmpty(partTpl) || !File.Exists(partTpl) || string.IsNullOrEmpty(asmTpl) || !File.Exists(asmTpl))
             throw new Exception("SOLIDWORKS has no default part or assembly template (Tools > Options > System Options > Default Templates).");
 
+        sw.CommandInProgress = true;   // SOLIDWORKS skips its interactive bookkeeping while the link works (much faster)
+        try { return BuildAll(sw, d, sections, partTpl, asmTpl, dir, stem); }
+        finally { sw.CommandInProgress = false; }
+    }
+
+    static string BuildAll(ISldWorks sw, Data d, List<Section> sections, string partTpl, string asmTpl, string dir, string stem)
+    {
         var output = new StringBuilder();
         // Test aid: a file "only.txt" next to this source (passed in by the runner as STACK_SW_ONLY) limits the build to
         // the parts it lists, e.g. "base platforms". Absent in normal use.
