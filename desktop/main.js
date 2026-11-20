@@ -288,6 +288,7 @@ function solidWorksData(cad, asmFile, materialDb) {
   ];
   for (const z of cad.zones) lines.push('zone=' + [z.elBottom, z.elTop, z.idBottom, z.idTop, z.t].map(n).join(';'));
   for (const f of cad.flanges || []) lines.push('flange=' + [f.el, f.od, f.id, f.t, f.pcd, f.n, f.hole, f.bolt].map(n).join(';'));
+  for (const p of cad.platforms || []) lines.push('platform=' + [p.el, p.id, p.od, p.sweep].map(n).join(';'));
   const b = cad.base;
   if (b) lines.push('base=' + [b.plateOd, b.plateId, b.plateT, b.topOd, b.topId, b.topT, b.gussetH, b.gussetT, b.gussetN,
     b.boltD, b.boltN, b.pcd, b.boltL, b.boltProj, b.anchorSide, b.anchorT, b.hole].map(n).join(';'));
@@ -343,6 +344,7 @@ async function buildSolidWorksModel() {
   const existing = [];
   for (let i = 1; i <= nSec; i++) if (fs.existsSync(`${asmStem} - S${i}.SLDPRT`)) existing.push(path.basename(`${asmStem} - S${i}.SLDPRT`));
   if (cad.base && fs.existsSync(`${asmStem} - Base.SLDPRT`)) existing.push(path.basename(`${asmStem} - Base.SLDPRT`));
+  (cad.platforms || []).forEach((p, i) => { if (fs.existsSync(`${asmStem} - P${i + 1}.SLDPRT`)) existing.push(path.basename(`${asmStem} - P${i + 1}.SLDPRT`)); });
   if (existing.length) {
     const r = await dialog.showMessageBox(win, {
       type: 'warning', title: 'Stack Studio', buttons: ['Replace', 'Cancel'], defaultId: 1, cancelId: 1,
@@ -355,7 +357,7 @@ async function buildSolidWorksModel() {
   swBusy = true;
   buildMenu();
   if (win) win.setProgressBar(2);   // Windows taskbar: busy
-  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''} and the assembly... (SOLIDWORKS opens if it is not running; this takes a few minutes)`);
+  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''} and the assembly... (SOLIDWORKS opens if it is not running; this takes a few minutes)`);
   let lines;
   try {
     const db = solidWorksMaterialDb(cad.steelDensity);
@@ -383,24 +385,27 @@ async function buildSolidWorksModel() {
   const worst = Math.max(...parts.map((p) => Math.abs(pct(p.volume, p.expected))));
   const exp = expectedSteel(cad);
   const shellBom = (cad.bom || []).filter((x) => /^(Shell zone|Flange)/.test(x.item));
-  const baseBom = (cad.bom || []).filter((x) => !/^(Shell zone|Flange)/.test(x.item));
+  const baseBom = (cad.bom || []).filter((x) => /^(Base plate|Top plate|Gusset|Foundation bolt|Anchor plate)/.test(x.item));
+  const platBom = (cad.bom || []).filter((x) => /^Platform/.test(x.item));
+  const platParts = parts.filter((p) => /^P\d/.test(p.no));
+  const platExpKg = platParts.reduce((s, p) => s + p.expected * rho, 0);
   const bomKg = shellBom.reduce((s, x) => s + x.totalMass, 0);
   const baseBomKg = baseBom.reduce((s, x) => s + x.totalMass, 0);
   const basePart = parts.find((p) => p.no === 'Base');
   const baseExpKg = basePart ? basePart.expected * rho : 0;
   const asmKg = Number(asmLine[2]);
-  const ok = worst < 0.01 && Math.abs(pct(asmKg, exp.total + baseExpKg)) < 0.01;
+  const ok = worst < 0.01 && Math.abs(pct(asmKg, exp.total + baseExpKg + platExpKg)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',
-    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => p.no !== 'Base').length} sections${basePart ? ' and the base' : ''}) and every part matches the design.`
+    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}) and every part matches the design.`
       : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
       `Assembly: ${asmLine[1]}`,
       `SOLIDWORKS: ${last[1] || ''}`,
       '',
       'Section   EL (m)            SOLIDWORKS kg   Expected kg   Difference',
-      ...parts.map((p) => `${p.no === 'Base' ? 'Base' : 'S' + p.no}        ${p.elB} - ${p.elT}    ${kg(p.mass)}    ${kg(p.expected * rho)}    ${pct(p.volume, p.expected).toFixed(4)} %`),
+      ...parts.map((p) => `${/^\d/.test(p.no) ? 'S' + p.no : p.no}        ${p.elB} - ${p.elT}    ${kg(p.mass)}    ${kg(p.expected * rho)}    ${pct(p.volume, p.expected).toFixed(4)} %`),
       '',
       `Assembly mass in SOLIDWORKS: ${kg(asmKg)} kg (${SW_MATERIAL}, ${cad.steelDensity} g/cc)`,
       `Shell ${kg(exp.shell)} kg + flange rings ${kg(exp.rings)} kg (after ${kg(exp.holes)} kg of bolt holes) = ${kg(exp.total)} kg`,
@@ -408,6 +413,9 @@ async function buildSolidWorksModel() {
       ...(basePart ? [
         `Base ${kg(basePart.mass)} kg against ${kg(baseBomKg)} kg in the Stack Studio bill of materials. The model differs on purpose:`,
         `  plates have their bolt holes; gussets run from the shell to the plate edge; the top plate clears the shell (ID shell OD + 2 mm where the design ID ${cad.base.topId} mm would cut into it).`
+      ] : []),
+      ...(platParts.length ? [
+        `Platforms ${kg(platParts.reduce((s, p) => s + p.mass, 0))} kg in the model (Veda standard A23 1067 members) against ${kg(platBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation (${(cad.platformUnitWeight || 160)} kg/m2). Knee braces, pad plates and the ladder opening are not modelled yet.`
       ] : [])
     ].join('\n')
   });
