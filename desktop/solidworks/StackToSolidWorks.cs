@@ -184,10 +184,13 @@ public static class StackToSolidWorks
         var sw = (ISldWorks)app;
         for (int i = 0; i < 600 && !sw.StartupProcessCompleted; i++) System.Threading.Thread.Sleep(500);
         sw.Visible = true;
+        sw.UserControl = true;   // SOLIDWORKS stays open and on screen for the user after the link finishes
+        try { if (sw.FrameState == (int)swWindowState_e.swWindowMinimized) sw.FrameState = (int)swWindowState_e.swWindowMaximized; } catch (Exception) { }
         return sw;
     }
 
     // The three standard planes are the first RefPlane features of a new part (Front, Top, Right), whatever the language.
+    // Front and Right meet in the stack axis; the third plane is square to it (Y-up and Z-up templates alike).
     static List<Feature> Planes(ModelDoc2 doc)
     {
         var planes = new List<Feature>();
@@ -203,31 +206,32 @@ public static class StackToSolidWorks
 
     static Feature Last(ModelDoc2 doc) { return (Feature)doc.FeatureByPositionReverse(0); }
 
-    static double PlaneY(Feature plane)
-    {
-        var rp = (RefPlane)plane.GetSpecificFeature2();
-        var xf = (double[])rp.Transform.ArrayData;   // rotation 0..8, translation 9..11 (metres)
-        return xf[10];
-    }
-
-    // A plane parallel to Top at elevation y (metres). Checks where SOLIDWORKS put it and flips it if needed.
-    static Feature LevelPlane(ModelDoc2 doc, Feature top, double y, string name)
+    // A plane parallel to Top at elevation y (metres). flip = 0 or the flip option; the caller checks the result.
+    static Feature LevelPlane(ModelDoc2 doc, Feature top, double y, int flip, string name)
     {
         if (Math.Abs(y) < 1e-9) return top;
-        FeatureManager fm = doc.FeatureManager;
-        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
-        {
-            doc.ClearSelection2(true);
-            top.Select2(false, 0);
-            fm.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Distance | flip, Math.Abs(y), 0, 0, 0, 0);
-            Feature p = Last(doc);
-            if (p == null || p.GetTypeName2() != "RefPlane") throw new Exception("Could not create the plane at EL " + F(y, 3) + ".");
-            if (Math.Abs(PlaneY(p) - y) < 1e-7) { p.Name = name; return p; }
-            doc.ClearSelection2(true);
-            p.Select2(false, 0);
-            doc.Extension.DeleteSelection2(0);
-        }
-        throw new Exception("Could not place the plane at EL " + F(y, 3) + ".");
+        doc.ClearSelection2(true);
+        if (!SelectPlane(doc, top)) throw new Exception("Could not select the Top plane.");
+        doc.FeatureManager.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Distance | flip, Math.Abs(y), 0, 0, 0, 0);
+        Feature p = Last(doc);
+        if (p == null || p.GetTypeName2() != "RefPlane") throw new Exception("Could not create the plane at EL " + F(y, 3) + ".");
+        p.Name = name;
+        return p;
+    }
+
+    // Select a plane by name (as the SOLIDWORKS examples do); falls back to the feature's own Select2.
+    static bool SelectPlane(ModelDoc2 doc, Feature plane)
+    {
+        if (doc.Extension.SelectByID2(plane.Name, "PLANE", 0, 0, 0, false, 0, null, 0)) return true;
+        return plane.Select2(false, 0);
+    }
+
+    static void Delete(ModelDoc2 doc, Feature f)
+    {
+        if (f == null) return;
+        doc.ClearSelection2(true);
+        f.Select2(false, 0);
+        doc.Extension.DeleteSelection2(0);
     }
 
     static Body2 BodyOf(Feature f)
@@ -237,51 +241,61 @@ public static class StackToSolidWorks
         return (Body2)((Face2)faces[0]).GetBody();
     }
 
-    // Flange ring with bolt holes, extruded from the plane at the joint into the section (up from a bottom
-    // flange, down from a top flange). Checks the body's height range and extrudes the other way if needed.
-    static Feature FlangeRing(ModelDoc2 doc, Feature top, Flange fl, bool goesUp, string name)
+    // Flange ring with bolt holes, extruded from a plane at the joint into the section (up from a bottom flange,
+    // down from a top flange). Which way SOLIDWORKS offsets the plane and extrudes is checked on the finished body
+    // (its height range must be exactly the ring's); the other plane side or direction is tried if not.
+    static Feature FlangeRing(ModelDoc2 doc, Feature top, Flange fl, bool goesUp, string name, int up)
     {
         double y = fl.El, t = fl.T / 1000.0;
-        Feature plane = LevelPlane(doc, top, y, name + " plane");
-        doc.ClearSelection2(true);
-        plane.Select2(false, 0);
-        SketchManager sk = doc.SketchManager;
-        sk.InsertSketch(true);
-        sk.AddToDB = true;
-        sk.CreateCircleByRadius(0, 0, 0, fl.Od / 2000.0);
-        sk.CreateCircleByRadius(0, 0, 0, fl.Id / 2000.0);
-        for (int i = 0; i < fl.N; i++)
-        {
-            // holes straddle the centre lines (first hole half a pitch off the 0 degree line)
-            double a = 2 * Math.PI * (i + 0.5) / fl.N;
-            sk.CreateCircleByRadius(fl.Pcd / 2000.0 * Math.Cos(a), fl.Pcd / 2000.0 * Math.Sin(a), 0, fl.Hole / 2000.0);
-        }
-        sk.AddToDB = false;
-        sk.InsertSketch(true);
-        Feature sketch = Last(doc);
-        sketch.Name = name + " sketch";
         double lo = goesUp ? y : y - t, hi = goesUp ? y + t : y;
         FeatureManager fm = doc.FeatureManager;
-        foreach (bool dir in new[] { false, true })
+        string found = "";
+        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
         {
+            Feature plane = LevelPlane(doc, top, y, flip, name + " plane");
             doc.ClearSelection2(true);
-            sketch.Select2(false, 0);
-            Feature ext = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, t, 0,
-                false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
-            if (ext == null) throw new Exception("SOLIDWORKS could not extrude " + name + ".");
-            Body2 b = BodyOf(ext);
-            var box = b == null ? null : (double[])b.GetBodyBox();
-            if (box != null && Math.Abs(box[1] - lo) < 1e-6 && Math.Abs(box[4] - hi) < 1e-6)
+            if (!SelectPlane(doc, plane)) throw new Exception("Could not select the plane for " + name + ".");
+            SketchManager sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            if (sk.ActiveSketch == null) throw new Exception("Could not open a sketch for " + name + ".");
+            sk.AddToDB = true;
+            sk.CreateCircleByRadius(0, 0, 0, fl.Od / 2000.0);
+            sk.CreateCircleByRadius(0, 0, 0, fl.Id / 2000.0);
+            for (int i = 0; i < fl.N; i++)
             {
-                ext.Name = name;
-                b.Name = name;
-                return ext;
+                // holes straddle the centre lines (first hole half a pitch off the 0 degree line)
+                double a = 2 * Math.PI * (i + 0.5) / fl.N;
+                sk.CreateCircleByRadius(fl.Pcd / 2000.0 * Math.Cos(a), fl.Pcd / 2000.0 * Math.Sin(a), 0, fl.Hole / 2000.0);
             }
-            doc.ClearSelection2(true);
-            ext.Select2(false, 0);
-            doc.Extension.DeleteSelection2(0);   // keeps the sketch
+            sk.AddToDB = false;
+            sk.InsertSketch(true);
+            Feature sketch = Last(doc);
+            sketch.Name = name + " sketch";
+            foreach (bool dir in new[] { false, true })
+            {
+                doc.ClearSelection2(true);
+                sketch.Select2(false, 0);
+                Feature ext = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, t, 0,
+                    false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
+                if (ext == null) continue;
+                Body2 b = BodyOf(ext);
+                var box = b == null ? null : (double[])b.GetBodyBox();
+                if (box != null)
+                {
+                    if (Math.Abs(box[up] - lo) < 5e-4 && Math.Abs(box[up + 3] - hi) < 5e-4)   // body boxes need not be tight; exact size is proven by the mass check
+                    {
+                        ext.Name = name;
+                        b.Name = name;
+                        return ext;
+                    }
+                    found += " [up " + up + "; x " + F(box[0], 3) + " to " + F(box[3], 3) + ", y " + F(box[1], 6) + " to " + F(box[4], 6) + ", z " + F(box[2], 6) + " to " + F(box[5], 6) + "]";
+                }
+                Delete(doc, ext);   // keeps the sketch
+            }
+            Delete(doc, sketch);
+            if (plane != top) Delete(doc, plane);
         }
-        throw new Exception("Could not place " + name + " at EL " + F(y, 3) + ".");
+        throw new Exception("Could not place " + name + ": wanted EL " + F(lo, 4) + " to " + F(hi, 4) + " m, SOLIDWORKS gave" + (found == "" ? " no body" : found) + ".");
     }
 
     static string FlangeName(Flange fl) { return "Flange EL " + F(fl.El, 3); }
@@ -333,6 +347,72 @@ public static class StackToSolidWorks
         }
     }
 
+    static string materialDbUsed = null;
+
+    // The library file, laid out like the libraries installed with SOLIDWORKS (solidworks materials.sldmat):
+    // UTF-16, one Steel classification, one material. Density from the design; E and Poisson's ratio
+    // IS 800:2007 cl 2.2.4.1; tensile and yield strength IS 2062:2011 Table 2, grade E250 (t < 20 mm).
+    static void WriteMaterialDb(Data d)
+    {
+        string x =
+"<?xml version=\"1.0\" encoding=\"UTF-16\" standalone=\"no\"?>\r\n" +
+"<mstns:materials xmlns:mstns=\"http://www.solidworks.com/sldmaterials\" xmlns:msdata=\"urn:schemas-microsoft-com:xml-msdata\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:sldcolorswatch=\"http://www.solidworks.com/sldcolorswatch\" version=\"2008.03\">\r\n" +
+"  <curves id=\"curve0\">\r\n    <point x=\"1.0\" y=\"1.0\" />\r\n    <point x=\"2.0\" y=\"1.0\" />\r\n    <point x=\"3.0\" y=\"1.0\" />\r\n  </curves>\r\n" +
+"  <classification name=\"Steel\">\r\n" +
+"    <material name=\"" + d.Material + "\" matid=\"9001\" envdata=\"0\">\r\n" +
+"      <shaders>\r\n        <pwshader2 name=\"carbon steel\" isNewShader=\"1\" path=\"\\metal\\steel\\carbon steel.p2m\" />\r\n        <cgshader2 name=\"SteelPlainCarbon\" />\r\n      </shaders>\r\n" +
+"      <swatchcolor RGB=\"c0c0c0\">\r\n        <sldcolorswatch:Optical Ambient=\"1.000000\" Transparency=\"0.000000\" Diffuse=\"0.790000\" Specularity=\"0.880000\" Shininess=\"0.210000\" Emission=\"0.210000\" />\r\n      </swatchcolor>\r\n" +
+"      <xhatch name=\"ANSI32 (Steel)\" angle=\"0.0\" scale=\"1.0\" />\r\n" +
+"      <physicalproperties>\r\n" +
+"        <EX displayname=\"Elastic Modulus\" value=\"2.0E+11\" />\r\n" +
+"        <NUXY displayname=\"Poisson's Ratio\" value=\"0.3\" />\r\n" +
+"        <DENS displayname=\"Density\" value=\"" + d.Density.ToString("R", IC) + "\" />\r\n" +
+"        <SIGXT displayname=\"Tensile Strength\" value=\"4.10E+8\" />\r\n" +
+"        <SIGYLD displayname=\"Yield Strength\" value=\"2.50E+8\" />\r\n" +
+"      </physicalproperties>\r\n    </material>\r\n  </classification>\r\n</mstns:materials>\r\n";
+        File.WriteAllText(d.MaterialDb, x, new UnicodeEncoding(false, true));
+    }
+
+    // Material from Stack Studio's own library. SOLIDWORKS looks for libraries in the folders listed under
+    // Tools > Options > File Locations > Material Databases; the library is used by full path first, then copied
+    // into the first of those folders that can be written to, and as a last resort that list gets Stack Studio's
+    // folder added. Each way is checked by reading the material back.
+    static void SetMaterial(ISldWorks sw, PartDoc part, string cfg, Data d)
+    {
+        string db;
+        if (materialDbUsed != null)
+        {
+            part.SetMaterialPropertyName2(cfg, materialDbUsed, d.Material);
+            if (part.GetMaterialPropertyName2(cfg, out db) == d.Material) return;
+        }
+        var tries = new List<string> { d.MaterialDb };
+        string fileName = Path.GetFileName(d.MaterialDb);
+        string list = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swFileLocationsMaterialDatabases) ?? "";
+        foreach (string folder in list.Split(';'))
+        {
+            string f = folder.Trim();
+            if (f == "" || !Directory.Exists(f)) continue;
+            try { File.Copy(d.MaterialDb, Path.Combine(f, fileName), true); tries.Add(Path.GetFileNameWithoutExtension(fileName)); tries.Add(fileName); break; }
+            catch (Exception) { }
+        }
+        foreach (string t in tries)
+        {
+            part.SetMaterialPropertyName2(cfg, t, d.Material);
+            if (part.GetMaterialPropertyName2(cfg, out db) == d.Material) { materialDbUsed = t; return; }
+        }
+        string mine = Path.GetDirectoryName(d.MaterialDb);
+        if (list.IndexOf(mine, StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            sw.SetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swFileLocationsMaterialDatabases, list.TrimEnd(';') + ";" + mine);
+            foreach (string t in new[] { Path.GetFileNameWithoutExtension(fileName), fileName, d.MaterialDb })
+            {
+                part.SetMaterialPropertyName2(cfg, t, d.Material);
+                if (part.GetMaterialPropertyName2(cfg, out db) == d.Material) { materialDbUsed = t; return; }
+            }
+        }
+        throw new Exception("SOLIDWORKS did not accept the material " + d.Material + " from " + d.MaterialDb + " (material folders: " + list + ").");
+    }
+
     static ModelDoc2 BuildSection(ISldWorks sw, string template, Data d, Section s, string file, out double mass, out double volume)
     {
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
@@ -372,7 +452,15 @@ public static class StackToSolidWorks
         if (shell == null) throw new Exception("SOLIDWORKS could not revolve the shell of section " + s.No + ".");
         shell.Name = "Shell";
         Body2 sb = BodyOf(shell);
-        if (sb != null) sb.Name = "Shell";
+        if (sb == null) throw new Exception("SOLIDWORKS made no shell body for section " + s.No + ".");
+        sb.Name = "Shell";
+        // Which model axis is "up" depends on the part template (Y-up or Z-up). The shell spans exactly its section's
+        // elevations along the up axis; find it there and use it to check the flange rings.
+        var sbox = (double[])sb.GetBodyBox();
+        int up = -1;
+        for (int k = 0; k < 3; k++)
+            if (Math.Abs(sbox[k] - s.ElBottom) < 5e-4 && Math.Abs(sbox[k + 3] - s.ElTop) < 5e-4) up = k;
+        if (up < 0) throw new Exception("The shell of section " + s.No + " is not at its elevations (box " + F(sbox[0], 3) + ", " + F(sbox[1], 3) + ", " + F(sbox[2], 3) + " to " + F(sbox[3], 3) + ", " + F(sbox[4], 3) + ", " + F(sbox[5], 3) + ").");
 
         var info = new Dictionary<string, string[]>();
         var size = new StringBuilder();
@@ -386,22 +474,19 @@ public static class StackToSolidWorks
         if (s.Bottom != null)
         {
             string n = FlangeName(s.Bottom) + " (bottom)";
-            FlangeRing(doc, planes[1], s.Bottom, true, n);
+            FlangeRing(doc, planes[1], s.Bottom, true, n, up);
             info[n] = new[] { "Flange ring, bottom of section " + s.No, FlangeSize(s.Bottom) };
         }
         if (s.Top != null)
         {
             string n = FlangeName(s.Top) + " (top)";
-            FlangeRing(doc, planes[1], s.Top, false, n);
+            FlangeRing(doc, planes[1], s.Top, false, n, up);
             info[n] = new[] { "Flange ring, top of section " + s.No, FlangeSize(s.Top) };
         }
 
         // Material: written by Stack Studio as its own library, with the design's density.
         string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
-        var part = (PartDoc)doc;
-        part.SetMaterialPropertyName2(cfg, d.MaterialDb, d.Material);
-        string db = "";
-        if (part.GetMaterialPropertyName2(cfg, out db) != d.Material) throw new Exception("SOLIDWORKS did not accept the material " + d.Material + " from " + d.MaterialDb);
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
 
         DescribeCutList(doc, info, d.Density);
 
@@ -432,7 +517,7 @@ public static class StackToSolidWorks
     {
         Data d = Read(dataFile);
         List<Section> sections = Sections(d);
-        if (!File.Exists(d.MaterialDb)) throw new Exception("The material library " + d.MaterialDb + " is missing.");
+        WriteMaterialDb(d);
         string dir = Path.GetDirectoryName(d.Asm), stem = Path.GetFileNameWithoutExtension(d.Asm);
 
         ISldWorks sw = Connect();

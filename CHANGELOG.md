@@ -2,6 +2,16 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.17.1
+
+SOLIDWORKS link: fixes from the first real run (SOLIDWORKS 2025 SP5 on Veda's computer, whose part template is Z-up).
+
+- Flange rings are checked along the template's own up axis (found from the shell body), with a 0.5 mm allowance because SOLIDWORKS body boxes need not be tight; the exact size is proven by the mass check.
+- The material library is written by the link in the same layout as the libraries installed with SOLIDWORKS, used by full path, else copied into a SOLIDWORKS material folder, else that folder list gets Stack Studio's folder added. The material is read back each time.
+- Planes are selected by name, the sketch is checked to be open, and SOLIDWORKS stays open and visible for the user after the build.
+
+First real run, Kandla design (30 m, 6 zones, 5 flange joints): 6 section parts and the assembly built and saved; every part's mass in SOLIDWORKS equal to the design to 0.0000 %; assembly 9,158 kg = shell 8,761 + rings 397 (after 19 kg of bolt holes); with the holes, 9,177 kg = the Stack Studio bill of materials. No calculation change.
+
 ## 4.17.0
 
 SOLIDWORKS link: the chimney as transport sections. **SolidWorks > Build chimney model in SOLIDWORKS** replaces the shell trial. Following Veda's own chimney models (A26 1011 "CHIMNEY BODY" parts), it builds:
