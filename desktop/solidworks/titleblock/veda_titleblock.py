@@ -30,13 +30,13 @@ for i in range(4):
     y = H - 12.3 - 6.3 * (i + 1)
     L(0, y, X0, y, 0.18)
     for x, key in ((5.85, 'AltNo%d' % (i + 1)), (58.5, 'AltText%d' % (i + 1)), (112.65, 'AltDate%d' % (i + 1)), (125.85, 'AltBy%d' % (i + 1)), (137.35, 'AltChk%d' % (i + 1))):
-        T(x, y + 2.0, 2.2, '', 'C', key)
+        T(x, y + 2.0, 1.9, '', 'C', key)
 # left part of title block
 rows = [H, H - 5.5, H - 11.2, H - 16.9, H - 22.4]
 for y in rows[1:]: L(X0, y, VAL_END, y)
 L(LBL, H - 22.4, LBL, H)
 for (lab, key), y in zip((('PROJECT NO.', 'ProjectNo'), ('CLIENT', 'Client'), ('CONSULTANT', 'Consultant'), ('UNIT', 'Unit')), rows[:4]):
-    T(X0 + 1.0, y - 4.0, 2.0, lab); T(LBL + 2.0, y - 4.3, 3.0, '', 'L', key)
+    T(X0 + 1.0, y - 4.0, 1.8, lab); T(LBL + 2.0, y - 4.3, 3.0, '', 'L', key)
 L(X0, H - 34.2, VAL_END, H - 34.2)
 T(X0 + 2.5, H - 29.5, 2.0, 'TITLE'); T(X0 + 12.0, H - 27.3, 3.5, '', 'L', 'Title'); T(X0 + 12.0, H - 32.0, 3.5, '', 'L', 'Title2')
 # company block with logo (logo placed by the SOLIDWORKS builder in the box below)
@@ -52,7 +52,7 @@ L(c3, H, c3, H - 11.2)
 L(VAL_END, H - 16.9, R, H - 16.9); L(VAL_END, H - 22.4, R, H - 22.4); L(VAL_END, H - 28.0, R, H - 28.0)
 L(VAL_END, H - 34.2, R, H - 34.2)
 L(c1, H - 11.2, c1, H - 34.2); L(c2, H - 11.2, c2, H - 34.2); L(c3, H - 11.2, c3, H - 34.2)
-T((c3 + R) / 2, H - 3.8, 1.8, 'Wt. IN kg (APPROX)', 'C'); T((c3 + R) / 2, H - 9.0, 2.5, '', 'C', 'Weight')
+T((c3 + R) / 2, H - 3.8, 1.5, 'Wt. IN kg (APPROX)', 'C'); T((c3 + R) / 2, H - 9.0, 2.5, '', 'C', 'Weight')
 # projection symbol (as drawn on Veda drawings)
 cx, cy = VAL_END + 7.5, H - 5.6
 symbol = {'circles': [[cx, cy, 2.8], [cx, cy, 1.6]], 'lines': [[cx - 4.2, cy, cx + 4.2, cy, 0.18], [cx, cy - 4.2, cx, cy + 4.2, 0.18],
@@ -63,7 +63,7 @@ for c in symbol['circles']: pass
 T(VAL_END + 7.3, H - 15.2, 2.0, 'SCALE', 'C'); T(VAL_END + 7.3, H - 21.0, 2.5, '', 'C', 'Scale')
 for (lab, by, dt), y in zip((('DRAWN', 'DrawnBy', 'DrawnDate'), ('CHECKED', 'CheckedBy', 'CheckedDate'), ('APPROVED', 'ApprovedBy', 'ApprovedDate')), (H - 11.2, H - 16.9, H - 22.4)):
     T(c1 + 1.5, y - 4.0, 2.0, lab); T(c2 + 1.5, y - 4.0, 2.0, '', 'L', by); T(c3 + 1.5, y - 4.0, 2.0, '', 'L', dt)
-T(VAL_END + 7.3, H - 26.5, 2.0, 'SHEET SIZE', 'C'); T(VAL_END + 7.3, H - 32.6, 3.0, '', 'C', 'SheetSize')
+T(VAL_END + 7.3, H - 26.5, 1.6, 'SHEET SIZE', 'C'); T(VAL_END + 7.3, H - 32.6, 3.0, '', 'C', 'SheetSize')
 T(VAL_END + 1.0, H - 38.2, 2.0, 'DRG. No.'); T((VAL_END + c3) / 2, H - 47.0, 3.5, '', 'C', 'DrawingNo')
 L(c3, 0, c3, H - 34.2); L(c3, H - 40.5, R, H - 40.5)
 T((c3 + R) / 2, H - 38.2, 2.0, 'ALT. No.', 'C'); T((c3 + R) / 2, H - 48.5, 4.5, '', 'C', 'AltNo')

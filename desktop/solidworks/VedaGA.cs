@@ -56,7 +56,6 @@ public static class VedaGA
         // Elevation on the left over the full frame height; plan and isometric in the middle column.
         int nElev = ScaleFor(height * 1000, 520);
         var sheet = (Sheet)dd.GetCurrentSheet();
-        sheet.SetScale(1, nElev, false, false);   // the title block's SCALE is the sheet scale = the elevation's scale
 
         View elev = PlaceAxial(dd, doc, mu, asmFile, pBot, pTop, true, 0.110, 0.300);
         if (elev == null) throw new Exception("Could not place the elevation view of the chimney.");
@@ -66,7 +65,7 @@ public static class VedaGA
         if (st[1] < sb[1]) flip = true;
         if (flip) { elev.Angle = Math.PI; doc.EditRebuild3(); }
         // keep the elevation's base on the bottom of the frame + 25 mm, its axis at x = 110 mm
-        Move(elev, mu, pBot, 0.110, 0.035);
+        Move(elev, mu, pBot, 0.110, 0.055);
 
         int nPlan = ScaleFor(width * 1000, 150);
         View plan = PlaceAxial(dd, doc, mu, asmFile, pBot, pTop, false, 0.300, 0.420);
@@ -82,6 +81,11 @@ public static class VedaGA
         {
             SetScale(doc, iso, nIso);
         }
+
+        // The title block's SCALE is the sheet scale: set it to the elevation's scale now that every view has its
+        // own fixed scale (SOLIDWORKS resets the sheet scale when the first view goes in).
+        sheet.SetScale(1, nElev, false, false);
+        doc.EditRebuild3();
 
         // Labels under the views
         Label(doc, elev, "ELEVATION");
@@ -99,10 +103,16 @@ public static class VedaGA
         if (bomAnn != null)
         {
             var tbl = (TableAnnotation)bomAnn;
+            // the part number column only repeats the file names; the description says what each part is
+            for (int c = tbl.ColumnCount - 1; c >= 0; c--)
+                if (string.Equals((tbl.get_Text(0, c) ?? "").Trim(), "PART NUMBER", StringComparison.OrdinalIgnoreCase)) tbl.DeleteColumn2(c, false);
             int cols = tbl.ColumnCount;
             if (tbl.InsertColumn2((int)swTableItemInsertPosition_e.swTableItemInsertPosition_Last, 0, "WEIGHT",
                 (int)swInsertTableColumnWidthStyle_e.swInsertColumn_DefaultWidth))
                 bomAnn.SetColumnCustomProperty(cols, "Weight");
+            // widths (m): item no., description, qty, weight
+            double[] wd = { 0.014, 0.085, 0.012, 0.024 };
+            for (int c = 0; c < tbl.ColumnCount && c < wd.Length; c++) tbl.SetColumnWidth(c, wd[c], 0);
             tbl.Title = "BILL OF MATERIALS";
             tbl.TitleVisible = true;
         }
