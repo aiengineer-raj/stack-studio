@@ -6387,7 +6387,16 @@
         shellWeight: result.loads.reduce(function (s, l) { return s + l.shellUncorroded; }, 0),
         zones: result.zones.map(function (z) {
           return { elBottom: z.elBottom, elTop: z.elTop, idBottom: z.bottomId, idTop: z.topId, t: z.thickness };
-        })
+        }),
+        flanges: (result.flanges || []).map(function (f) {
+          var d = f.boltSize;
+          return {
+            el: f.el, od: f.outerDia, id: f.innerDia, t: f.thickness, pcd: f.pcd, n: f.boltCount, bolt: d,
+            hole: d + (d <= 14 ? 1 : d <= 24 ? 2 : 3)   // IS 800:2007 Table 19 standard clearance hole (as the tower joints)
+          };
+        }),
+        bom: Engine.billOfMaterials(result).filter(function (x) { return /^(Shell zone|Flange)/.test(x.item); })
+          .map(function (x) { return { item: x.item, totalMass: x.totalMass }; })
       };
     },
     calcMode: function () { return CALC.noWorker ? 'screen' : (CALC.worker ? 'worker' : 'not started'); },

@@ -2,6 +2,17 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.17.0
+
+SOLIDWORKS link: the chimney as transport sections. **SolidWorks > Build chimney model in SOLIDWORKS** replaces the shell trial. Following Veda's own chimney models (A26 1011 "CHIMNEY BODY" parts), it builds:
+
+- one weldment part per shell section, split at the flange joints, modelled at its real elevation: the shell (all zones in the section, revolved; plate thickness square to the plate, so cone courses weigh what the plates weigh) and a flange ring at each flanged end with its bolt holes on the PCD (clearance holes IS 800:2007 Table 19, as for the tower joints; holes straddle the centre lines);
+- the material on every part: "IS 2062 E250 (Stack Studio)" from a small SOLIDWORKS material library Stack Studio writes, with the design's density (E and Poisson's ratio IS 800 cl 2.2.4.1, strengths IS 2062 Table 2), so SOLIDWORKS gives real weights;
+- a described cut list (DESCRIPTION, SIZE, WEIGHT) and part properties (Description, Design, Material, Weight);
+- an assembly "<design> - chimney.SLDASM" with all sections fixed in place; the parts are saved next to it as "<assembly> - S1.SLDPRT" (S1 at the bottom).
+
+Every part's mass from SOLIDWORKS is checked against the exact design geometry (to 0.01 %), and the result window lists them with the totals. Shell + rings + bolt holes equal the Stack Studio bill of materials (default design: 9,177.0 kg both ways). Flange ribs are not added: the flange design in Stack Studio does not call for them. No calculation change.
+
 ## 4.16.0
 
 SOLIDWORKS link (desktop program, trial). New menu **SolidWorks > Build 3D shell in SOLIDWORKS (trial)**. It takes the shell zones of the analysed design (elevations, inside diameters top and bottom, thickness), opens SOLIDWORKS (or uses the one already open), creates a new part from the default part template, draws the wall profile on the Front plane, revolves it 360 degrees about a vertical axis and saves the part where you choose (default: next to the design, "<design> - shell.SLDPRT"). It then reads the part's volume back from SOLIDWORKS and compares it with the exact steel volume of the zones; the two must agree to 0.01 %. It refuses when the results on screen are out of date, failed or still running, so the model always matches the calculation. Works through the SOLIDWORKS API installed with SOLIDWORKS (no add-in to install). The wall is modelled as in the calculation: outside diameter = inside diameter + 2 x thickness. No calculation change.

@@ -228,10 +228,11 @@ async function saveDesign(forceAsk) {
   }
 }
 
-/* ---------- SOLIDWORKS link (trial) ----------
- * Sends the analysed shell zones to solidworks/stack-to-solidworks.ps1, which drives SOLIDWORKS through its
- * own API (installed with SOLIDWORKS) and builds the shell as one revolved part. Nothing in the calculation
- * changes. The page refuses when its results are out of date, so the model always matches the calculation.
+/* ---------- SOLIDWORKS link ----------
+ * Sends the analysed shell (zones and flange joints) to solidworks/stack-to-solidworks.ps1, which drives SOLIDWORKS
+ * through its own API (installed with SOLIDWORKS) and builds one weldment part per shell section with its flange
+ * rings and bolt holes, plus an assembly. Nothing in the calculation changes. The page refuses when its results
+ * are out of date, so the model always matches the calculation.
  */
 let swBusy = false;
 function solidWorksScript() {
@@ -239,36 +240,87 @@ function solidWorksScript() {
   return path.join(dir, 'stack-to-solidworks.ps1');
 }
 
-/* Exact steel volume of the zones (m3): each zone is a frustum ring, inside diameter ID, wall t. */
+/* Exact steel volume of the zones (m3) with the plate thickness square to the plate: the same rule the SOLIDWORKS
+ * model uses (a cone course of thickness t is t / cos(alpha) thick horizontally). */
 function zonesVolume(zones) {
   const frustum = (h, a, b) => Math.PI * h / 3 * (a * a + a * b + b * b);
   return zones.reduce((v, z) => {
-    const h = z.elTop - z.elBottom, rb = z.idBottom / 2000, rt = z.idTop / 2000, t = z.t / 1000;
+    const h = z.elTop - z.elBottom, rb = z.idBottom / 2000, rt = z.idTop / 2000;
+    const t = z.t / 1000 * Math.sqrt(1 + ((rb - rt) / h) ** 2);
     return v + frustum(h, rb + t, rt + t) - frustum(h, rb, rt);
   }, 0);
 }
 
-function solidWorksData(cad) {
-  const lines = ['name=' + String(cad.name).replace(/[\r\n]+/g, ' ')];
-  for (const z of cad.zones) lines.push('zone=' + [z.elBottom, z.elTop, z.idBottom, z.idTop, z.t].map((n) => String(Number(n))).join(';'));
+const SW_MATERIAL = 'IS 2062 E250 (Stack Studio)';
+/* SOLIDWORKS material library with one material: the design's steel. Density from the design; E and Poisson's
+ * ratio IS 800:2007 cl 2.2.4.1; yield / tensile IS 2062:2011 Table 2, grade E250 (t <= 20 mm). */
+function solidWorksMaterialDb(densityGcc) {
+  const file = path.join(app.getPath('userData'), 'Stack Studio materials.sldmat');
+  const rho = (densityGcc * 1000).toFixed(6);
+  const xml = '<?xml version="1.0" encoding="UTF-16"?>\r\n' +
+    '<mstns:materials xmlns:mstns="http://www.solidworks.com/sldmaterials" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata" ' +
+    'xmlns:sldcolorswatch="http://www.solidworks.com/sldcolorswatch" version="2008.03">\r\n' +
+    '  <curves id="curve0">\r\n    <point x="1.0" y="1.0" />\r\n    <point x="2.0" y="1.0" />\r\n    <point x="3.0" y="1.0" />\r\n  </curves>\r\n' +
+    '  <classification name="Steel">\r\n' +
+    `    <material name="${SW_MATERIAL}" matid="1" description="Structural steel IS 2062 grade E250, density as in the Stack Studio design">\r\n` +
+    '      <shaders>\r\n        <pwshader2 name="carbon steel" isNewShader="1" path="\\metal\\steel\\carbon steel.p2m" />\r\n      </shaders>\r\n' +
+    '      <swatchcolor RGB="c0c0c0" />\r\n' +
+    '      <xhatch name="ANSI32 (Steel)" angle="0.0" scale="1.0" />\r\n' +
+    '      <physicalproperties>\r\n' +
+    '        <EX displayname="Elastic Modulus" value="2.0E+11" />\r\n' +
+    '        <NUXY displayname="Poisson\'s Ratio" value="0.3" />\r\n' +
+    `        <DENS displayname="Density" value="${rho}" />\r\n` +
+    '        <SIGXT displayname="Tensile Strength" value="4.10E+8" />\r\n' +
+    '        <SIGYLD displayname="Yield Strength" value="2.50E+8" />\r\n' +
+    '      </physicalproperties>\r\n    </material>\r\n  </classification>\r\n</mstns:materials>\r\n';
+  fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, 'utf16le')]));
+  return file;
+}
+
+function solidWorksData(cad, asmFile, materialDb) {
+  const n = (x) => String(Number(x));
+  const lines = [
+    'name=' + String(cad.name).replace(/[\r\n]+/g, ' '),
+    'materialdb=' + materialDb,
+    'material=' + SW_MATERIAL,
+    'density=' + n(cad.steelDensity * 1000),
+    'asm=' + asmFile
+  ];
+  for (const z of cad.zones) lines.push('zone=' + [z.elBottom, z.elTop, z.idBottom, z.idTop, z.t].map(n).join(';'));
+  for (const f of cad.flanges || []) lines.push('flange=' + [f.el, f.od, f.id, f.t, f.pcd, f.n, f.hole, f.bolt].map(n).join(';'));
   return lines.join('\r\n') + '\r\n';
 }
 
-function runSolidWorksScript(dataFile, outFile) {
+/* What the model must weigh: shell zones + flange rings (two per joint) less the bolt holes. */
+function expectedSteel(cad) {
+  const rho = cad.steelDensity * 1000;
+  const shell = zonesVolume(cad.zones) * rho;
+  const rings = (cad.flanges || []).reduce((s, f) => s + 2 * Math.PI / 4 * (f.od ** 2 - f.id ** 2 - f.n * f.hole ** 2) * f.t / 1e9 * rho, 0);
+  const holes = (cad.flanges || []).reduce((s, f) => s + 2 * Math.PI / 4 * f.n * f.hole ** 2 * f.t / 1e9 * rho, 0);
+  return { shell, rings, holes, total: shell + rings };
+}
+
+function runSolidWorksScript(dataFile) {
   return new Promise((resolve) => {
     const { execFile } = require('child_process');
     execFile('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), '-DataFile', dataFile, '-OutFile', outFile],
-      { windowsHide: true, timeout: 10 * 60 * 1000, maxBuffer: 1 << 20 },
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), '-DataFile', dataFile],
+      { windowsHide: true, timeout: 20 * 60 * 1000, maxBuffer: 1 << 20 },
       (err, stdout, stderr) => {
-        const line = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR)\|/.test(l)).pop();
-        if (line) resolve(line);
-        else resolve('ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 10 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600)));
+        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM)\|/.test(l));
+        if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
+        else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 20 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
       });
   });
 }
 
-async function buildSolidWorksShell() {
+/* Section part files the link will write next to the assembly: <assembly name> - S1.SLDPRT, S2, ... */
+function sectionCount(cad) {
+  const top = Math.max(...cad.zones.map((z) => z.elTop)), bottom = Math.min(...cad.zones.map((z) => z.elBottom));
+  return 1 + (cad.flanges || []).filter((f) => f.el > bottom + 1e-6 && f.el < top - 1e-6).length;
+}
+
+async function buildSolidWorksModel() {
   if (swBusy) return;
   if (process.platform !== 'win32') { showError('The SOLIDWORKS link works on Windows only.'); return; }
   let cad;
@@ -277,23 +329,36 @@ async function buildSolidWorksShell() {
   if (!cad.zones || !cad.zones.length) { showError('The design has no shell zones.'); return; }
   const stem = currentPath ? path.basename(currentPath).replace(/\.(stack|json)$/i, '') : safeFileStem(cad.name);
   const pick = await dialog.showSaveDialog(win, {
-    title: 'Save the SOLIDWORKS shell part',
-    defaultPath: path.join(workDir(), stem + ' - shell.SLDPRT'),
-    filters: [{ name: 'SOLIDWORKS part', extensions: ['SLDPRT'] }]
+    title: 'Save the SOLIDWORKS chimney assembly (the section parts are saved next to it)',
+    defaultPath: path.join(workDir(), stem + ' - chimney.SLDASM'),
+    filters: [{ name: 'SOLIDWORKS assembly', extensions: ['SLDASM'] }]
   });
   if (pick.canceled || !pick.filePath) return;
-  const outFile = /\.sldprt$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.SLDPRT';
-  const dataFile = path.join(app.getPath('temp'), `stack-studio-shell-${process.pid}-${Date.now()}.txt`);
+  const asmFile = /\.sldasm$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.SLDASM';
+  const asmStem = path.join(path.dirname(asmFile), path.basename(asmFile).replace(/\.sldasm$/i, ''));
+  const nSec = sectionCount(cad);
+  const existing = [];
+  for (let i = 1; i <= nSec; i++) if (fs.existsSync(`${asmStem} - S${i}.SLDPRT`)) existing.push(path.basename(`${asmStem} - S${i}.SLDPRT`));
+  if (existing.length) {
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', title: 'Stack Studio', buttons: ['Replace', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: 'Section parts with these names already exist in that folder. Replace them?',
+      detail: existing.join('\n') + '\n\nClose them in SOLIDWORKS first if they are open.'
+    });
+    if (r.response !== 0) return;
+  }
+  const dataFile = path.join(app.getPath('temp'), `stack-studio-sw-${process.pid}-${Date.now()}.txt`);
   swBusy = true;
   buildMenu();
   if (win) win.setProgressBar(2);   // Windows taskbar: busy
-  sendPage('busy-note', 'Building the shell in SOLIDWORKS... (SOLIDWORKS opens if it is not running; this can take a minute)');
-  let answer;
+  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts and the assembly... (SOLIDWORKS opens if it is not running; this takes a few minutes)`);
+  let lines;
   try {
-    fs.writeFileSync(dataFile, solidWorksData(cad), 'utf8');
-    answer = await runSolidWorksScript(dataFile, outFile);
+    const db = solidWorksMaterialDb(cad.steelDensity);
+    fs.writeFileSync(dataFile, solidWorksData(cad, asmFile, db), 'utf8');
+    lines = await runSolidWorksScript(dataFile);
   } catch (err) {
-    answer = 'ERROR|' + ((err && err.message) || err);
+    lines = ['ERROR|' + ((err && err.message) || err)];
   } finally {
     try { fs.unlinkSync(dataFile); } catch { /* already gone */ }
     swBusy = false;
@@ -301,28 +366,36 @@ async function buildSolidWorksShell() {
     if (win) win.setProgressBar(-1);
     sendPage('busy-note', '');
   }
-  const parts = answer.split('|');
-  if (parts[0] !== 'OK') { showError('SOLIDWORKS could not build the shell.', parts.slice(1).join('|')); return; }
-  const swVolume = Number(parts[2]);
-  const expected = zonesVolume(cad.zones);
+  const last = lines[lines.length - 1].split('|');
+  if (last[0] !== 'OK') { showError('SOLIDWORKS could not build the chimney.', last.slice(1).join('|')); return; }
+  const parts = lines.filter((l) => l.startsWith('PART|')).map((l) => {
+    const p = l.split('|');
+    return { file: p[1], mass: Number(p[2]), volume: Number(p[3]), expected: Number(p[4]), no: p[5], elB: p[6], elT: p[7] };
+  });
+  const asmLine = (lines.find((l) => l.startsWith('ASM|')) || 'ASM||0').split('|');
   const rho = cad.steelDensity * 1000;
-  const diff = expected > 0 ? (swVolume - expected) / expected * 100 : NaN;
-  const ok = Math.abs(diff) < 0.01;
   const kg = (v) => Math.round(v).toLocaleString('en-IN');
+  const pct = (a, b) => (b > 0 ? (a - b) / b * 100 : NaN);
+  const worst = Math.max(...parts.map((p) => Math.abs(pct(p.volume, p.expected))));
+  const exp = expectedSteel(cad);
+  const bomKg = (cad.bom || []).reduce((s, x) => s + x.totalMass, 0);
+  const asmKg = Number(asmLine[2]);
+  const ok = worst < 0.01 && Math.abs(pct(asmKg, exp.total)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',
-    message: ok ? 'The shell is built in SOLIDWORKS and matches the design.' : 'The shell is built in SOLIDWORKS but its volume does not match the design. Check the model.',
+    message: ok ? `The chimney is built in SOLIDWORKS (${parts.length} sections) and every part matches the design.`
+      : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
-      `Saved: ${parts[1]}`,
-      `SOLIDWORKS: ${parts[3] || ''}`,
+      `Assembly: ${asmLine[1]}`,
+      `SOLIDWORKS: ${last[1] || ''}`,
       '',
-      `Shell zones: ${cad.zones.length}`,
-      `Steel volume in SOLIDWORKS: ${swVolume.toFixed(4)} m3  (${kg(swVolume * rho)} kg at ${cad.steelDensity} g/cc)`,
-      `Steel volume of the zones in Stack Studio: ${expected.toFixed(4)} m3  (${kg(expected * rho)} kg)`,
-      `Difference: ${isFinite(diff) ? diff.toFixed(4) + ' %' : '-'}`,
+      'Section   EL (m)            SOLIDWORKS kg   Expected kg   Difference',
+      ...parts.map((p) => `S${p.no}        ${p.elB} - ${p.elT}    ${kg(p.mass)}    ${kg(p.expected * rho)}    ${pct(p.volume, p.expected).toFixed(4)} %`),
       '',
-      `Shell weight used in the calculation (1 m segments): ${kg(cad.shellWeight)} kg`
+      `Assembly mass in SOLIDWORKS: ${kg(asmKg)} kg (${SW_MATERIAL}, ${cad.steelDensity} g/cc)`,
+      `Shell ${kg(exp.shell)} kg + flange rings ${kg(exp.rings)} kg (after ${kg(exp.holes)} kg of bolt holes) = ${kg(exp.total)} kg`,
+      `Stack Studio bill of materials, shell and flanges (holes not deducted): ${kg(bomKg)} kg`
     ].join('\n')
   });
 }
@@ -475,7 +548,7 @@ function buildMenu() {
     {
       label: 'Solid&Works',
       submenu: [
-        { id: 'sw-shell', label: 'Build 3D shell in SOLIDWORKS (trial)...', enabled: !swBusy, click: buildSolidWorksShell }
+        { id: 'sw-model', label: 'Build chimney model in SOLIDWORKS...', enabled: !swBusy, click: buildSolidWorksModel }
       ]
     },
     {
@@ -626,5 +699,6 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // Read by the automated test only (desktop/test-desktop.js).
-global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, zonesVolume,
+global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
+  readUtf16: (f) => { const b = fs.readFileSync(f); return { bom: b[0] === 0xff && b[1] === 0xfe, text: b.slice(2).toString('utf16le') }; },
   solidWorksFilesPresent: () => fs.existsSync(solidWorksScript()) && fs.existsSync(path.join(path.dirname(solidWorksScript()), 'StackToSolidWorks.cs')), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };

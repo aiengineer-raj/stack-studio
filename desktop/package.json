@@ -1,7 +1,7 @@
 {
   "name": "stack-studio-desktop",
   "productName": "Stack Studio",
-  "version": "4.16.0",
+  "version": "4.17.0",
   "description": "Stack Studio - IS 6533 steel chimney design (Veda Engineering, internal use)",
   "author": "Veda Engineering Pvt. Ltd.",
   "private": true,

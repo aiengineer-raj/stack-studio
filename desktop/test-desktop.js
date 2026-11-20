@@ -255,21 +255,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Export Word report writes a .docx', head === 'PK', Math.round(fs.statSync(docx).size / 1024) + ' kB');
   await page.screenshot({ path: path.join(outDir, '3-report.png') });
 
-  // 6b. SOLIDWORKS link (trial): the page hands over the analysed shell; the data file and the volume check are right
-  const swMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-shell'); return m ? m.label : ''; });
-  check('SolidWorks menu has "Build 3D shell"', /Build 3D shell/.test(swMenu), swMenu);
+  // 6b. SOLIDWORKS link: the page hands over the analysed shell and flanges; data file, material library and the
+  //     expected masses are right (expected shell + rings + holes must equal the engine's own bill of materials)
+  const swMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-model'); return m ? m.label : ''; });
+  check('SolidWorks menu has "Build chimney model"', /Build chimney model/.test(swMenu), swMenu);
   const sw = await app.evaluate(async () => {
     const t = global.__stackDesktopTest;
     const cad = await t.askPage('shell-for-cad');
     if (!cad.ok) return { ok: false, error: cad.error };
-    return { ok: true, n: cad.zones.length, text: t.solidWorksData(cad), vol: t.zonesVolume(cad.zones), rho: cad.steelDensity, w: cad.shellWeight,
-      script: t.solidWorksFilesPresent() };
+    const db = t.solidWorksMaterialDb(cad.steelDensity);
+    const raw = t.readUtf16(db);
+    const exp = t.expectedSteel(cad);
+    return { ok: true, n: cad.zones.length, nf: cad.flanges.length, sections: t.sectionCount(cad),
+      text: t.solidWorksData(cad, 'C:\\x\\a.SLDASM', db), bom: cad.bom.reduce((s, x) => s + x.totalMass, 0), exp,
+      dbBom: raw.bom, dbText: raw.text, script: t.solidWorksFilesPresent() };
   });
-  const pageZones = await page.evaluate(() => window.StackStudioHost.currentResult().zones.length);
-  check('Shell zones handed to the SOLIDWORKS link', sw.ok && sw.n === pageZones && sw.n > 0, sw.ok ? sw.n + ' zones' : sw.error);
-  check('SOLIDWORKS data file has the name and one line per zone', sw.ok && /^name=/.test(sw.text) && (sw.text.match(/^zone=/mg) || []).length === sw.n);
-  check('Zone steel volume agrees with the calculation shell weight (within 1 %)', sw.ok && Math.abs(sw.vol * sw.rho * 1000 - sw.w) / sw.w < 0.01,
-    sw.ok ? (sw.vol * sw.rho * 1000).toFixed(0) + ' kg vs ' + sw.w.toFixed(0) + ' kg' : '');
+  const pageR = await page.evaluate(() => { const r = window.StackStudioHost.currentResult(); return { z: r.zones.length, f: r.flanges.length }; });
+  check('Shell zones and flanges handed to the SOLIDWORKS link', sw.ok && sw.n === pageR.z && sw.nf === pageR.f && sw.n > 0,
+    sw.ok ? sw.n + ' zones, ' + sw.nf + ' flanges, ' + sw.sections + ' sections' : sw.error);
+  check('SOLIDWORKS data file has one line per zone and per flange', sw.ok && /^name=/.test(sw.text) && /^asm=/m.test(sw.text) &&
+    (sw.text.match(/^zone=/mg) || []).length === sw.n && (sw.text.match(/^flange=/mg) || []).length === sw.nf);
+  check('Material library is UTF-16 with the design density', sw.ok && sw.dbBom && /DENS displayname="Density" value="7850\.000000"/.test(sw.dbText) && /IS 2062 E250/.test(sw.dbText));
+  check('Model steel (shell + rings + holes) equals the bill of materials (within 0.05 %)', sw.ok && Math.abs(sw.exp.total + sw.exp.holes - sw.bom) / sw.bom < 0.0005,
+    sw.ok ? (sw.exp.total + sw.exp.holes).toFixed(1) + ' kg vs ' + sw.bom.toFixed(1) + ' kg' : '');
   check('SOLIDWORKS link files are present', sw.ok && sw.script);
 
   // 7. Close with unsaved changes: Cancel keeps it open

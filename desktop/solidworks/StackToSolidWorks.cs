@@ -1,14 +1,26 @@
-// Stack Studio -> SOLIDWORKS link (trial: the stack shell as one revolved part).
+// Stack Studio -> SOLIDWORKS link: the chimney shell as transport sections with their flanges.
 // Compiled on the user's computer by Windows PowerShell (Add-Type, C# 5) against the SOLIDWORKS interop
 // assemblies installed with SOLIDWORKS (api\redist). Every call below was checked against the SOLIDWORKS 2025
 // API reference installed on Veda's computer (sldworksapi.chm) and compiled against its interop assemblies.
 //
-// Input (text, one item per line, invariant culture, millimetres):
+// How the model is built (follows Veda's own chimney models, e.g. A26 1011 "CHIMNEY BODY" parts):
+//   one weldment part per shell section (between flange joints), modelled at its real elevation:
+//     Revolve "Shell"      - the wall profile of the zones in the section, revolved about the stack axis
+//     Extrude "Flange ..." - a flange ring with its bolt holes at each flanged end of the section (separate body)
+//   material set on the part, cut list updated and described, then one assembly holding all sections.
+//
+// Input (text, one item per line, invariant culture):
 //   name=<design name>
-//   zone=<EL bottom>;<EL top>;<ID bottom>;<ID top>;<thickness>     (EL in m above the stack base, ID and t in mm)
-// Output: one line "OK|<file>|<volume m3>|<SOLIDWORKS revision>" or an exception message.
+//   materialdb=<full path of the .sldmat written by Stack Studio>    material=<material name in it>
+//   density=<kg/m3>
+//   zone=<EL bottom m>;<EL top m>;<ID bottom mm>;<ID top mm>;<thickness mm>
+//   flange=<EL m>;<OD mm>;<ID mm>;<thickness mm>;<PCD mm>;<bolt count>;<hole dia mm>;<bolt size mm>
+//   asm=<full path of the assembly to save>          (parts are saved next to it)
+// Output: lines "PART|<file>|<mass kg>|<volume m3>", "ASM|<file>|<mass kg>", last line "OK|<revision>",
+//         or an exception message.
 using System;
 using System.IO;
+using System.Text;
 using System.Globalization;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -18,35 +30,95 @@ using SolidWorks.Interop.swconst;
 public static class StackToSolidWorks
 {
     public class Zone { public double ElBottom, ElTop, IdBottom, IdTop, T; }
-
-    static double Num(string s) { return double.Parse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture); }
-
-    public static List<Zone> ReadZones(string file, out string name)
+    public class Flange { public double El, Od, Id, T, Pcd, Hole, Bolt; public int N; }
+    public class Section { public int No; public double ElBottom, ElTop; public Flange Bottom, Top; public List<Zone> Zones = new List<Zone>(); }
+    public class Data
     {
-        name = "Stack";
-        var zones = new List<Zone>();
+        public string Name = "Stack", MaterialDb = "", Material = "", Asm = "";
+        public double Density = 7850;
+        public List<Zone> Zones = new List<Zone>();
+        public List<Flange> Flanges = new List<Flange>();
+    }
+
+    static readonly CultureInfo IC = CultureInfo.InvariantCulture;
+    static double Num(string s) { return double.Parse(s.Trim(), NumberStyles.Float, IC); }
+    static string F(double v, int d) { return v.ToString("F" + d, IC); }
+    static string Mm(double v) { return Math.Abs(v - Math.Round(v)) < 1e-6 ? F(v, 0) : F(v, 1); }
+
+    public static Data Read(string file)
+    {
+        var d = new Data();
         foreach (string raw in File.ReadAllLines(file))
         {
             string line = raw.Trim();
-            if (line.StartsWith("name=")) name = line.Substring(5);
-            else if (line.StartsWith("zone="))
+            int eq = line.IndexOf('=');
+            if (eq < 0) continue;
+            string key = line.Substring(0, eq), val = line.Substring(eq + 1);
+            string[] f = val.Split(';');
+            if (key == "name") d.Name = val;
+            else if (key == "materialdb") d.MaterialDb = val;
+            else if (key == "material") d.Material = val;
+            else if (key == "density") d.Density = Num(val);
+            else if (key == "asm") d.Asm = val;
+            else if (key == "zone")
             {
-                string[] f = line.Substring(5).Split(';');
                 if (f.Length != 5) throw new Exception("Bad zone line: " + line);
                 var z = new Zone { ElBottom = Num(f[0]), ElTop = Num(f[1]), IdBottom = Num(f[2]), IdTop = Num(f[3]), T = Num(f[4]) };
                 if (!(z.ElTop > z.ElBottom) || !(z.IdBottom > 0) || !(z.IdTop > 0) || !(z.T > 0)) throw new Exception("Zone with impossible size: " + line);
-                zones.Add(z);
+                d.Zones.Add(z);
+            }
+            else if (key == "flange")
+            {
+                if (f.Length != 8) throw new Exception("Bad flange line: " + line);
+                var fl = new Flange { El = Num(f[0]), Od = Num(f[1]), Id = Num(f[2]), T = Num(f[3]), Pcd = Num(f[4]), N = (int)Num(f[5]), Hole = Num(f[6]), Bolt = Num(f[7]) };
+                if (!(fl.Od > fl.Id) || !(fl.T > 0) || fl.N < 1) throw new Exception("Flange with impossible size: " + line);
+                if (fl.Pcd / 2 - fl.Hole / 2 <= fl.Id / 2 || fl.Pcd / 2 + fl.Hole / 2 >= fl.Od / 2)
+                    throw new Exception("Flange at EL " + F(fl.El, 3) + ": the bolt holes do not fit between the ring's inside and outside diameters.");
+                d.Flanges.Add(fl);
             }
         }
-        if (zones.Count == 0) throw new Exception("No shell zones in the data file.");
-        zones.Sort(delegate (Zone a, Zone b) { return a.ElBottom.CompareTo(b.ElBottom); });
-        for (int i = 1; i < zones.Count; i++)
-            if (Math.Abs(zones[i].ElBottom - zones[i - 1].ElTop) > 1e-6) throw new Exception("Zones are not continuous at EL " + zones[i - 1].ElTop);
-        return zones;
+        if (d.Zones.Count == 0) throw new Exception("No shell zones in the data file.");
+        if (d.Asm == "") throw new Exception("No assembly file name in the data file.");
+        d.Zones.Sort(delegate (Zone a, Zone b) { return a.ElBottom.CompareTo(b.ElBottom); });
+        for (int i = 1; i < d.Zones.Count; i++)
+            if (Math.Abs(d.Zones[i].ElBottom - d.Zones[i - 1].ElTop) > 1e-6) throw new Exception("Zones are not continuous at EL " + d.Zones[i - 1].ElTop);
+        d.Flanges.Sort(delegate (Flange a, Flange b) { return a.El.CompareTo(b.El); });
+        return d;
     }
 
-    // The wall in the sketch plane: x = radius, y = elevation, metres. Outer face from the base up, then the inner
-    // face from the top down, as one closed polygon (steps where the thickness changes between zones).
+    // Shell sections: split at every flange joint. Zones are clipped at the joints (ID interpolated linearly).
+    public static List<Section> Sections(Data d)
+    {
+        double bottom = d.Zones[0].ElBottom, top = d.Zones[d.Zones.Count - 1].ElTop;
+        var cuts = new List<double> { bottom };
+        var byEl = new Dictionary<double, Flange>();
+        foreach (Flange fl in d.Flanges)
+        {
+            if (fl.El <= bottom + 1e-6 || fl.El >= top - 1e-6) throw new Exception("Flange at EL " + F(fl.El, 3) + " is not inside the stack.");
+            cuts.Add(fl.El); byEl[fl.El] = fl;
+        }
+        cuts.Add(top);
+        var list = new List<Section>();
+        for (int i = 0; i + 1 < cuts.Count; i++)
+        {
+            var s = new Section { No = i + 1, ElBottom = cuts[i], ElTop = cuts[i + 1] };
+            if (byEl.ContainsKey(s.ElBottom)) s.Bottom = byEl[s.ElBottom];
+            if (byEl.ContainsKey(s.ElTop)) s.Top = byEl[s.ElTop];
+            foreach (Zone z in d.Zones)
+            {
+                double lo = Math.Max(z.ElBottom, s.ElBottom), hi = Math.Min(z.ElTop, s.ElTop);
+                if (hi - lo < 1e-9) continue;
+                Func<double, double> id = delegate (double el) { return z.IdBottom + (z.IdTop - z.IdBottom) * (el - z.ElBottom) / (z.ElTop - z.ElBottom); };
+                s.Zones.Add(new Zone { ElBottom = lo, ElTop = hi, IdBottom = id(lo), IdTop = id(hi), T = z.T });
+            }
+            list.Add(s);
+        }
+        return list;
+    }
+
+    // Wall profile in the sketch plane: x = radius, y = elevation, metres. The inside face follows the inside
+    // diameters; the plate thickness is measured square to the plate (a cone course of thickness t is t thick
+    // across the plate, so t / cos(alpha) horizontally). Outer face up, inner face down, as one closed polygon.
     public static List<double[]> Profile(List<Zone> zones)
     {
         var outer = new List<double[]>();
@@ -54,14 +126,14 @@ public static class StackToSolidWorks
         foreach (Zone z in zones)
         {
             double yb = z.ElBottom, yt = z.ElTop;
-            double rib = z.IdBottom / 2000.0, rit = z.IdTop / 2000.0, t = z.T / 1000.0;
-            Add(outer, rib + t, yb); Add(outer, rit + t, yt);
+            double rib = z.IdBottom / 2000.0, rit = z.IdTop / 2000.0;
+            double tn = z.T / 1000.0 * Math.Sqrt(1 + Math.Pow((rib - rit) / (yt - yb), 2));
+            Add(outer, rib + tn, yb); Add(outer, rit + tn, yt);
             Add(inner, rib, yb); Add(inner, rit, yt);
         }
         var poly = new List<double[]>(outer);
         for (int i = inner.Count - 1; i >= 0; i--) Add(poly, inner[i][0], inner[i][1]);
         if (Same(poly[0], poly[poly.Count - 1])) poly.RemoveAt(poly.Count - 1);
-        // Drop points that sit on a straight line between their neighbours (one sketch line per straight face)
         for (int i = poly.Count - 1; i >= 0 && poly.Count > 3; i--)
         {
             double[] a = poly[(i - 1 + poly.Count) % poly.Count], b = poly[i], c = poly[(i + 1) % poly.Count];
@@ -77,6 +149,28 @@ public static class StackToSolidWorks
         if (list.Count == 0 || !Same(list[list.Count - 1], p)) list.Add(p);
     }
 
+    // Exact steel volume (m3) the model must have: Pappus on the wall profile, plus the rings less their holes.
+    public static double ExpectedVolume(Section s)
+    {
+        List<double[]> p = Profile(s.Zones);
+        double a = 0, mx = 0;
+        for (int i = 0; i < p.Count; i++)
+        {
+            double[] u = p[i], w = p[(i + 1) % p.Count];
+            double c = u[0] * w[1] - w[0] * u[1];
+            a += c; mx += (u[0] + w[0]) * c;
+        }
+        a /= 2;
+        double v = Math.Abs(2 * Math.PI * (mx / (6 * a)) * a);
+        foreach (Flange fl in new[] { s.Bottom, s.Top }) if (fl != null) v += RingVolume(fl);
+        return v;
+    }
+    public static double RingVolume(Flange fl)
+    {
+        return Math.PI / 4 * (Sq(fl.Od) - Sq(fl.Id) - fl.N * Sq(fl.Hole)) * fl.T / 1e9;
+    }
+    static double Sq(double x) { return x * x; }
+
     static ISldWorks Connect()
     {
         object app = null;
@@ -88,12 +182,12 @@ public static class StackToSolidWorks
             app = Activator.CreateInstance(t);
         }
         var sw = (ISldWorks)app;
-        for (int i = 0; i < 600 && !sw.StartupProcessCompleted; i++) System.Threading.Thread.Sleep(500);   // up to 5 minutes for SOLIDWORKS to start
+        for (int i = 0; i < 600 && !sw.StartupProcessCompleted; i++) System.Threading.Thread.Sleep(500);
         sw.Visible = true;
         return sw;
     }
 
-    // The three standard planes are the first RefPlane features in a new part (Front, Top, Right), whatever the language.
+    // The three standard planes are the first RefPlane features of a new part (Front, Top, Right), whatever the language.
     static List<Feature> Planes(ModelDoc2 doc)
     {
         var planes = new List<Feature>();
@@ -107,35 +201,159 @@ public static class StackToSolidWorks
         return planes;
     }
 
-    public static string Build(string dataFile, string outFile)
-    {
-        string name;
-        List<Zone> zones = ReadZones(dataFile, out name);
-        List<double[]> poly = Profile(zones);
+    static Feature Last(ModelDoc2 doc) { return (Feature)doc.FeatureByPositionReverse(0); }
 
-        ISldWorks sw = Connect();
-        string template = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
-        if (string.IsNullOrEmpty(template) || !File.Exists(template))
-            throw new Exception("SOLIDWORKS has no default part template (Tools > Options > System Options > Default Templates).");
+    static double PlaneY(Feature plane)
+    {
+        var rp = (RefPlane)plane.GetSpecificFeature2();
+        var xf = (double[])rp.Transform.ArrayData;   // rotation 0..8, translation 9..11 (metres)
+        return xf[10];
+    }
+
+    // A plane parallel to Top at elevation y (metres). Checks where SOLIDWORKS put it and flips it if needed.
+    static Feature LevelPlane(ModelDoc2 doc, Feature top, double y, string name)
+    {
+        if (Math.Abs(y) < 1e-9) return top;
+        FeatureManager fm = doc.FeatureManager;
+        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+        {
+            doc.ClearSelection2(true);
+            top.Select2(false, 0);
+            fm.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Distance | flip, Math.Abs(y), 0, 0, 0, 0);
+            Feature p = Last(doc);
+            if (p == null || p.GetTypeName2() != "RefPlane") throw new Exception("Could not create the plane at EL " + F(y, 3) + ".");
+            if (Math.Abs(PlaneY(p) - y) < 1e-7) { p.Name = name; return p; }
+            doc.ClearSelection2(true);
+            p.Select2(false, 0);
+            doc.Extension.DeleteSelection2(0);
+        }
+        throw new Exception("Could not place the plane at EL " + F(y, 3) + ".");
+    }
+
+    static Body2 BodyOf(Feature f)
+    {
+        var faces = (object[])f.GetFaces();
+        if (faces == null || faces.Length == 0) return null;
+        return (Body2)((Face2)faces[0]).GetBody();
+    }
+
+    // Flange ring with bolt holes, extruded from the plane at the joint into the section (up from a bottom
+    // flange, down from a top flange). Checks the body's height range and extrudes the other way if needed.
+    static Feature FlangeRing(ModelDoc2 doc, Feature top, Flange fl, bool goesUp, string name)
+    {
+        double y = fl.El, t = fl.T / 1000.0;
+        Feature plane = LevelPlane(doc, top, y, name + " plane");
+        doc.ClearSelection2(true);
+        plane.Select2(false, 0);
+        SketchManager sk = doc.SketchManager;
+        sk.InsertSketch(true);
+        sk.AddToDB = true;
+        sk.CreateCircleByRadius(0, 0, 0, fl.Od / 2000.0);
+        sk.CreateCircleByRadius(0, 0, 0, fl.Id / 2000.0);
+        for (int i = 0; i < fl.N; i++)
+        {
+            // holes straddle the centre lines (first hole half a pitch off the 0 degree line)
+            double a = 2 * Math.PI * (i + 0.5) / fl.N;
+            sk.CreateCircleByRadius(fl.Pcd / 2000.0 * Math.Cos(a), fl.Pcd / 2000.0 * Math.Sin(a), 0, fl.Hole / 2000.0);
+        }
+        sk.AddToDB = false;
+        sk.InsertSketch(true);
+        Feature sketch = Last(doc);
+        sketch.Name = name + " sketch";
+        double lo = goesUp ? y : y - t, hi = goesUp ? y + t : y;
+        FeatureManager fm = doc.FeatureManager;
+        foreach (bool dir in new[] { false, true })
+        {
+            doc.ClearSelection2(true);
+            sketch.Select2(false, 0);
+            Feature ext = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, t, 0,
+                false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
+            if (ext == null) throw new Exception("SOLIDWORKS could not extrude " + name + ".");
+            Body2 b = BodyOf(ext);
+            var box = b == null ? null : (double[])b.GetBodyBox();
+            if (box != null && Math.Abs(box[1] - lo) < 1e-6 && Math.Abs(box[4] - hi) < 1e-6)
+            {
+                ext.Name = name;
+                b.Name = name;
+                return ext;
+            }
+            doc.ClearSelection2(true);
+            ext.Select2(false, 0);
+            doc.Extension.DeleteSelection2(0);   // keeps the sketch
+        }
+        throw new Exception("Could not place " + name + " at EL " + F(y, 3) + ".");
+    }
+
+    static string FlangeName(Flange fl) { return "Flange EL " + F(fl.El, 3); }
+    static string FlangeSize(Flange fl)
+    {
+        return "OD " + Mm(fl.Od) + " / ID " + Mm(fl.Id) + " x " + Mm(fl.T) + " THK, " + fl.N + " holes dia " + Mm(fl.Hole) +
+               " on PCD " + Mm(fl.Pcd) + " for M" + Mm(fl.Bolt);
+    }
+
+    static void Prop(CustomPropertyManager pm, string name, string value)
+    {
+        pm.Add3(name, (int)swCustomInfoType_e.swCustomInfoText, value, (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
+    }
+
+    // Weldment cut list: one item per body; each named and given DESCRIPTION, SIZE and WEIGHT.
+    static void DescribeCutList(ModelDoc2 doc, Dictionary<string, string[]> info, double density)
+    {
+        doc.ForceRebuild3(false);
+        var f = (Feature)doc.FirstFeature();
+        Feature folder = null;
+        while (f != null) { if (f.GetTypeName2() == "SolidBodyFolder") { folder = f; break; } f = (Feature)f.GetNextFeature(); }
+        if (folder == null) return;
+        var bf = (BodyFolder)folder.GetSpecificFeature2();
+        bf.SetAutomaticCutList(true);
+        bf.UpdateCutList();
+        var sub = (Feature)folder.GetFirstSubFeature();
+        while (sub != null)
+        {
+            if (sub.GetTypeName2() == "CutListFolder")
+            {
+                var bodies = (object[])((BodyFolder)sub.GetSpecificFeature2()).GetBodies();
+                if (bodies != null && bodies.Length > 0)
+                {
+                    var b = (Body2)bodies[0];
+                    string key = b.Name;
+                    if (info.ContainsKey(key))
+                    {
+                        try { sub.Name = key; } catch (Exception) { }
+                        CustomPropertyManager pm = sub.CustomPropertyManager;
+                        double kg = 0;
+                        foreach (object o in bodies) kg += ((double[])((Body2)o).GetMassProperties(density))[5];
+                        Prop(pm, "DESCRIPTION", info[key][0]);
+                        Prop(pm, "SIZE", info[key][1]);
+                        Prop(pm, "WEIGHT", F(kg, 1) + " kg");
+                    }
+                }
+            }
+            sub = (Feature)sub.GetNextSubFeature();
+        }
+    }
+
+    static ModelDoc2 BuildSection(ISldWorks sw, string template, Data d, Section s, string file, out double mass, out double volume)
+    {
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
         if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
-
-        List<Feature> planes = Planes(doc);   // [0] Front (XY), [1] Top, [2] Right (YZ)
         FeatureManager fm = doc.FeatureManager;
+        List<Feature> planes = Planes(doc);   // [0] Front (XY), [1] Top (XZ), [2] Right (YZ)
+        fm.InsertWeldmentFeature();
 
-        // Stack axis: Front x Right = the vertical Y axis
         doc.ClearSelection2(true);
         if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
         if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
-        var axis = (Feature)doc.FeatureByPositionReverse(0);
+        Feature axis = Last(doc);
         axis.Name = "Stack axis";
 
-        // Wall profile on the Front plane
+        // Shell wall
+        List<double[]> poly = Profile(s.Zones);
         doc.ClearSelection2(true);
         planes[0].Select2(false, 0);
         SketchManager sk = doc.SketchManager;
         sk.InsertSketch(true);
-        sk.AddToDB = true;   // no snapping to grid or other entities while the lines are drawn
+        sk.AddToDB = true;
         for (int i = 0; i < poly.Count; i++)
         {
             double[] a = poly[i], b = poly[(i + 1) % poly.Count];
@@ -143,30 +361,131 @@ public static class StackToSolidWorks
         }
         sk.AddToDB = false;
         sk.InsertSketch(true);
-        var sketch = (Feature)doc.FeatureByPositionReverse(0);
+        Feature sketch = Last(doc);
         sketch.Name = "Shell profile";
-
-        // Revolve 360 degrees about the stack axis
         doc.ClearSelection2(true);
         sketch.Select2(false, 0);
         axis.Select2(true, 16);
         Feature shell = fm.FeatureRevolve2(true, true, false, false, false, false,
             (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind, 2 * Math.PI, 0,
             false, false, 0, 0, 0, 0, 0, true, true, true);
-        if (shell == null) throw new Exception("SOLIDWORKS could not revolve the shell profile.");
+        if (shell == null) throw new Exception("SOLIDWORKS could not revolve the shell of section " + s.No + ".");
         shell.Name = "Shell";
+        Body2 sb = BodyOf(shell);
+        if (sb != null) sb.Name = "Shell";
+
+        var info = new Dictionary<string, string[]>();
+        var size = new StringBuilder();
+        foreach (Zone z in s.Zones)
+        {
+            if (size.Length > 0) size.Append("; ");
+            size.Append("EL " + F(z.ElBottom, 3) + "-" + F(z.ElTop, 3) + " ID " + Mm(z.IdBottom) + (Math.Abs(z.IdBottom - z.IdTop) > 1e-6 ? "-" + Mm(z.IdTop) : "") + " x " + Mm(z.T) + " THK");
+        }
+        info["Shell"] = new[] { "Shell, section " + s.No + " (EL " + F(s.ElBottom, 3) + " to " + F(s.ElTop, 3) + " m)", size.ToString() };
+
+        if (s.Bottom != null)
+        {
+            string n = FlangeName(s.Bottom) + " (bottom)";
+            FlangeRing(doc, planes[1], s.Bottom, true, n);
+            info[n] = new[] { "Flange ring, bottom of section " + s.No, FlangeSize(s.Bottom) };
+        }
+        if (s.Top != null)
+        {
+            string n = FlangeName(s.Top) + " (top)";
+            FlangeRing(doc, planes[1], s.Top, false, n);
+            info[n] = new[] { "Flange ring, top of section " + s.No, FlangeSize(s.Top) };
+        }
+
+        // Material: written by Stack Studio as its own library, with the design's density.
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        var part = (PartDoc)doc;
+        part.SetMaterialPropertyName2(cfg, d.MaterialDb, d.Material);
+        string db = "";
+        if (part.GetMaterialPropertyName2(cfg, out db) != d.Material) throw new Exception("SOLIDWORKS did not accept the material " + d.Material + " from " + d.MaterialDb);
+
+        DescribeCutList(doc, info, d.Density);
+
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Chimney shell section " + s.No + ", EL " + F(s.ElBottom, 3) + " to " + F(s.ElTop, 3) + " m");
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+
+        doc.ForceRebuild3(false);
         doc.ClearSelection2(true);
         doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
         doc.ViewZoomtofit2();
 
-        double volume = 0;
         var mp = (MassProperty)doc.Extension.CreateMassProperty();
-        if (mp != null) volume = mp.Volume;
+        mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
 
         int errors = 0, warnings = 0;
-        bool saved = doc.Extension.SaveAs3(outFile, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
-            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings);
-        if (!saved) throw new Exception("SOLIDWORKS could not save " + outFile + " (error code " + errors + ").");
-        return "OK|" + outFile + "|" + volume.ToString("R", CultureInfo.InvariantCulture) + "|" + sw.RevisionNumber();
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
+
+    public static string Build(string dataFile)
+    {
+        Data d = Read(dataFile);
+        List<Section> sections = Sections(d);
+        if (!File.Exists(d.MaterialDb)) throw new Exception("The material library " + d.MaterialDb + " is missing.");
+        string dir = Path.GetDirectoryName(d.Asm), stem = Path.GetFileNameWithoutExtension(d.Asm);
+
+        ISldWorks sw = Connect();
+        string partTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
+        string asmTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
+        if (string.IsNullOrEmpty(partTpl) || !File.Exists(partTpl) || string.IsNullOrEmpty(asmTpl) || !File.Exists(asmTpl))
+            throw new Exception("SOLIDWORKS has no default part or assembly template (Tools > Options > System Options > Default Templates).");
+
+        var output = new StringBuilder();
+        var files = new List<string>();
+        var docs = new List<ModelDoc2>();
+        foreach (Section s in sections)
+        {
+            string file = Path.Combine(dir, stem + " - S" + s.No + ".SLDPRT");
+            double mass, volume;
+            docs.Add(BuildSection(sw, partTpl, d, s, file, out mass, out volume));
+            files.Add(file);
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ExpectedVolume(s).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
+        }
+
+        // Assembly: every section at the assembly origin (parts are modelled at their real elevations), all fixed.
+        var asm = (ModelDoc2)sw.NewDocument(asmTpl, 0, 0, 0);
+        if (asm == null) throw new Exception("SOLIDWORKS could not create a new assembly from " + asmTpl);
+        var ad = (AssemblyDoc)asm;
+        var xf = new double[16 * files.Count];
+        var cs = new string[files.Count];
+        for (int i = 0; i < files.Count; i++)
+        {
+            xf[16 * i] = 1; xf[16 * i + 4] = 1; xf[16 * i + 8] = 1; xf[16 * i + 12] = 1;   // identity, scale 1
+            cs[i] = "";
+        }
+        var comps = (object[])ad.AddComponents3(files.ToArray(), xf, cs);
+        if (comps == null || comps.Length != files.Count) throw new Exception("SOLIDWORKS could not add the sections to the assembly.");
+        asm.ClearSelection2(true);
+        foreach (object c in comps) ((Component2)c).Select4(true, null, false);
+        ad.FixComponent();
+        asm.ClearSelection2(true);
+        CustomPropertyManager ap = asm.Extension.get_CustomPropertyManager("");
+        Prop(ap, "Description", "Chimney shell, " + sections.Count + " sections");
+        Prop(ap, "Design", d.Name);
+        Prop(ap, "Made by", "Stack Studio");
+        asm.ForceRebuild3(false);
+        asm.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        asm.ViewZoomtofit2();
+        var amp = (MassProperty)asm.Extension.CreateMassProperty();
+        double amass = amp == null ? 0 : amp.Mass;
+        int errors = 0, warnings = 0;
+        if (!asm.Extension.SaveAs3(d.Asm, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + d.Asm + " (error code " + errors + ").");
+        foreach (ModelDoc2 p in docs) { try { sw.CloseDoc(p.GetTitle()); } catch (Exception) { } }
+        output.AppendLine("ASM|" + d.Asm + "|" + amass.ToString("R", IC));
+        output.Append("OK|" + sw.RevisionNumber());
+        return output.ToString();
     }
 }
