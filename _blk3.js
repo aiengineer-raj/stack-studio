@@ -6395,7 +6395,19 @@
             hole: d + (d <= 14 ? 1 : d <= 24 ? 2 : 3)   // IS 800:2007 Table 19 standard clearance hole (as the tower joints)
           };
         }),
-        bom: Engine.billOfMaterials(result).filter(function (x) { return /^(Shell zone|Flange)/.test(x.item); })
+        base: (function (b, rb) {
+          if (!b) return null;
+          var d = b.boltDia;
+          return {
+            plateOd: b.basePlateOd, plateId: b.basePlateId, plateT: b.basePlateThickness,
+            topOd: b.topPlateOd, topId: b.topPlateId, topT: b.topPlateThickness,
+            gussetH: b.gussetHeight, gussetT: b.gussetThickness, gussetN: b.gussetCount, gussetW: b.gussetAvgWidth,
+            boltD: d, boltN: b.boltCount, pcd: b.pcd, boltL: rb.foundationBoltTotalLength, boltProj: rb.boltTopProjection,
+            anchorSide: rb.anchorPlateSide, anchorT: rb.anchorPlateThickness,
+            hole: d + (d <= 14 ? 1 : d <= 24 ? 2 : 3)   // IS 800:2007 Table 19 standard clearance hole
+          };
+        })(result.base && result.base.geometry, result.base),
+        bom: Engine.billOfMaterials(result).filter(function (x) { return /^(Shell zone|Flange|Base plate|Top plate|Gusset|Foundation bolt|Anchor plate)/.test(x.item); })
           .map(function (x) { return { item: x.item, totalMass: x.totalMass }; })
       };
     },

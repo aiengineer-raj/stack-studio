@@ -32,8 +32,14 @@ public static class StackToSolidWorks
     public class Zone { public double ElBottom, ElTop, IdBottom, IdTop, T; }
     public class Flange { public double El, Od, Id, T, Pcd, Hole, Bolt; public int N; }
     public class Section { public int No; public double ElBottom, ElTop; public Flange Bottom, Top; public List<Zone> Zones = new List<Zone>(); }
+    public class BaseChair
+    {
+        public double PlateOd, PlateId, PlateT, TopOd, TopId, TopT, GussetH, GussetT, BoltD, Pcd, BoltL, BoltProj, AnchorSide, AnchorT, Hole;
+        public int GussetN, BoltN;
+    }
     public class Data
     {
+        public BaseChair Base;
         public string Name = "Stack", MaterialDb = "", Material = "", Asm = "";
         public double Density = 7850;
         public List<Zone> Zones = new List<Zone>();
@@ -60,6 +66,18 @@ public static class StackToSolidWorks
             else if (key == "material") d.Material = val;
             else if (key == "density") d.Density = Num(val);
             else if (key == "asm") d.Asm = val;
+            else if (key == "base")
+            {
+                if (f.Length != 17) throw new Exception("Bad base line: " + line);
+                d.Base = new BaseChair
+                {
+                    PlateOd = Num(f[0]), PlateId = Num(f[1]), PlateT = Num(f[2]), TopOd = Num(f[3]), TopId = Num(f[4]), TopT = Num(f[5]),
+                    GussetH = Num(f[6]), GussetT = Num(f[7]), GussetN = (int)Num(f[8]), BoltD = Num(f[9]), BoltN = (int)Num(f[10]),
+                    Pcd = Num(f[11]), BoltL = Num(f[12]), BoltProj = Num(f[13]), AnchorSide = Num(f[14]), AnchorT = Num(f[15]), Hole = Num(f[16])
+                };
+                if (!(d.Base.PlateOd > d.Base.PlateId) || !(d.Base.GussetH > 0) || d.Base.GussetN < 1 || d.Base.BoltN < 1 || !(d.Base.BoltL > 0))
+                    throw new Exception("Base with impossible size: " + line);
+            }
             else if (key == "zone")
             {
                 if (f.Length != 5) throw new Exception("Bad zone line: " + line);
@@ -241,13 +259,12 @@ public static class StackToSolidWorks
         return (Body2)((Face2)faces[0]).GetBody();
     }
 
-    // Flange ring with bolt holes, extruded from a plane at the joint into the section (up from a bottom flange,
-    // down from a top flange). Which way SOLIDWORKS offsets the plane and extrudes is checked on the finished body
-    // (its height range must be exactly the ring's); the other plane side or direction is tried if not.
-    static Feature FlangeRing(ModelDoc2 doc, Feature top, Flange fl, bool goesUp, string name, int up)
+    // Extrude a sketch drawn on a plane at elevation y (metres) by depth, upward or downward. Which way SOLIDWORKS
+    // offsets the plane and extrudes is checked on the finished body (its height range along the template's up
+    // axis must be exactly as wanted); the other plane side or direction is tried if not. Separate bodies (no merge).
+    static Feature ExtrudeAt(ModelDoc2 doc, Feature top, double y, double depth, bool goesUp, string name, Action<SketchManager> draw, int up)
     {
-        double y = fl.El, t = fl.T / 1000.0;
-        double lo = goesUp ? y : y - t, hi = goesUp ? y + t : y;
+        double lo = goesUp ? y : y - depth, hi = goesUp ? y + depth : y;
         FeatureManager fm = doc.FeatureManager;
         string found = "";
         foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
@@ -259,14 +276,7 @@ public static class StackToSolidWorks
             sk.InsertSketch(true);
             if (sk.ActiveSketch == null) throw new Exception("Could not open a sketch for " + name + ".");
             sk.AddToDB = true;
-            sk.CreateCircleByRadius(0, 0, 0, fl.Od / 2000.0);
-            sk.CreateCircleByRadius(0, 0, 0, fl.Id / 2000.0);
-            for (int i = 0; i < fl.N; i++)
-            {
-                // holes straddle the centre lines (first hole half a pitch off the 0 degree line)
-                double a = 2 * Math.PI * (i + 0.5) / fl.N;
-                sk.CreateCircleByRadius(fl.Pcd / 2000.0 * Math.Cos(a), fl.Pcd / 2000.0 * Math.Sin(a), 0, fl.Hole / 2000.0);
-            }
+            draw(sk);
             sk.AddToDB = false;
             sk.InsertSketch(true);
             Feature sketch = Last(doc);
@@ -275,7 +285,7 @@ public static class StackToSolidWorks
             {
                 doc.ClearSelection2(true);
                 sketch.Select2(false, 0);
-                Feature ext = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, t, 0,
+                Feature ext = fm.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, depth, 0,
                     false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
                 if (ext == null) continue;
                 Body2 b = BodyOf(ext);
@@ -285,7 +295,9 @@ public static class StackToSolidWorks
                     if (Math.Abs(box[up] - lo) < 5e-4 && Math.Abs(box[up + 3] - hi) < 5e-4)   // body boxes need not be tight; exact size is proven by the mass check
                     {
                         ext.Name = name;
-                        b.Name = name;
+                        List<Body2> bodies = BodiesOf(ext);
+                        if (bodies.Count == 1) bodies[0].Name = name;
+                        else for (int i = 0; i < bodies.Count; i++) bodies[i].Name = name + "#" + (i + 1);
                         return ext;
                     }
                     found += " [up " + up + "; x " + F(box[0], 3) + " to " + F(box[3], 3) + ", y " + F(box[1], 6) + " to " + F(box[4], 6) + ", z " + F(box[2], 6) + " to " + F(box[5], 6) + "]";
@@ -296,6 +308,54 @@ public static class StackToSolidWorks
             if (plane != top) Delete(doc, plane);
         }
         throw new Exception("Could not place " + name + ": wanted EL " + F(lo, 4) + " to " + F(hi, 4) + " m, SOLIDWORKS gave" + (found == "" ? " no body" : found) + ".");
+    }
+
+    static List<Body2> BodiesOf(Feature f)
+    {
+        var list = new List<Body2>();
+        var faces = (object[])f.GetFaces();
+        if (faces == null) return list;
+        foreach (object o in faces)
+        {
+            var b = (Body2)((Face2)o).GetBody();
+            bool seen = false;
+            foreach (Body2 x in list) if (x.Name == b.Name && ReferenceEquals(x, b)) seen = true;
+            if (!seen && !list.Exists(delegate (Body2 x) { return x.Name == b.Name; })) list.Add(b);
+        }
+        return list;
+    }
+
+    // Annulus (OD, ID) with n holes on a PCD; first hole at angle a0 (radians). Sketch units metres.
+    static void Annulus(SketchManager sk, double od, double id, int n, double pcd, double hole, double a0)
+    {
+        sk.CreateCircleByRadius(0, 0, 0, od / 2000.0);
+        sk.CreateCircleByRadius(0, 0, 0, id / 2000.0);
+        for (int i = 0; i < n; i++)
+        {
+            double a = a0 + 2 * Math.PI * i / n;
+            sk.CreateCircleByRadius(pcd / 2000.0 * Math.Cos(a), pcd / 2000.0 * Math.Sin(a), 0, hole / 2000.0);
+        }
+    }
+
+    // Closed polygon from points given as (radial, tangential) offsets, rotated to angle a. Metres.
+    static void Rotated(SketchManager sk, double a, double[][] pts)
+    {
+        double c = Math.Cos(a), s = Math.Sin(a);
+        for (int i = 0; i < pts.Length; i++)
+        {
+            double[] p = pts[i], q = pts[(i + 1) % pts.Length];
+            sk.CreateLine(p[0] * c - p[1] * s, p[0] * s + p[1] * c, 0, q[0] * c - q[1] * s, q[0] * s + q[1] * c, 0);
+        }
+    }
+
+    // Flange ring with bolt holes (holes straddle the centre lines: first hole half a pitch off the reference line),
+    // extruded from the joint into the section: up from a bottom flange, down from a top flange.
+    // Hole angles are measured from the shell sketch's radial direction (refPt), the same in every section and in
+    // the base, so the holes of the two rings at a joint line up.
+    static Feature FlangeRing(ModelDoc2 doc, Feature top, Flange fl, bool goesUp, string name, int up, double[] refPt)
+    {
+        return ExtrudeAt(doc, top, fl.El, fl.T / 1000.0, goesUp, name,
+            delegate (SketchManager sk) { Annulus(sk, fl.Od, fl.Id, fl.N, fl.Pcd, fl.Hole, SketchAngle(sk, refPt) + Math.PI / fl.N); }, up);
     }
 
     static string FlangeName(Flange fl) { return "Flange EL " + F(fl.El, 3); }
@@ -331,6 +391,8 @@ public static class StackToSolidWorks
                 {
                     var b = (Body2)bodies[0];
                     string key = b.Name;
+                    int hash = key.IndexOf('#');
+                    if (hash > 0) key = key.Substring(0, hash);
                     if (info.ContainsKey(key))
                     {
                         try { sub.Name = key; } catch (Exception) { }
@@ -433,6 +495,7 @@ public static class StackToSolidWorks
         planes[0].Select2(false, 0);
         SketchManager sk = doc.SketchManager;
         sk.InsertSketch(true);
+        double[] refPt = SketchToModel(sk, 1, 0);   // radial direction of the shell sketch (the Front plane's x), at 1 m
         sk.AddToDB = true;
         for (int i = 0; i < poly.Count; i++)
         {
@@ -474,13 +537,13 @@ public static class StackToSolidWorks
         if (s.Bottom != null)
         {
             string n = FlangeName(s.Bottom) + " (bottom)";
-            FlangeRing(doc, planes[1], s.Bottom, true, n, up);
+            FlangeRing(doc, planes[1], s.Bottom, true, n, up, refPt);
             info[n] = new[] { "Flange ring, bottom of section " + s.No, FlangeSize(s.Bottom) };
         }
         if (s.Top != null)
         {
             string n = FlangeName(s.Top) + " (top)";
-            FlangeRing(doc, planes[1], s.Top, false, n, up);
+            FlangeRing(doc, planes[1], s.Top, false, n, up, refPt);
             info[n] = new[] { "Flange ring, top of section " + s.No, FlangeSize(s.Top) };
         }
 
@@ -513,6 +576,189 @@ public static class StackToSolidWorks
         return doc;
     }
 
+
+    // Outer radius of the shell (metres) at elevation el, plate thickness square to the plate (as Profile).
+    public static double OuterR(List<Zone> zones, double el)
+    {
+        foreach (Zone z in zones)
+            if (el >= z.ElBottom - 1e-9 && el <= z.ElTop + 1e-9)
+            {
+                double rib = z.IdBottom / 2000.0, rit = z.IdTop / 2000.0, h = z.ElTop - z.ElBottom;
+                double tn = z.T / 1000.0 * Math.Sqrt(1 + Math.Pow((rib - rit) / h, 2));
+                return rib + (rit - rib) * (el - z.ElBottom) / h + tn;
+            }
+        throw new Exception("No shell zone at EL " + F(el, 3));
+    }
+
+    // Base chair as modelled (rules confirmed by Veda, 20 Nov 2026):
+    //   base plate under the shell (top at EL 0, the shell bottom); gussets from the base plate up to the top plate,
+    //   from the shell's outside to the plate edge, inner edge following the shell; top plate ID = shell OD + 2 mm
+    //   where the design value would cut into the shell; bolts on the PCD midway between gussets (as the Stack
+    //   Studio drawings), projecting above the top plate by the design projection, anchor plate at the buried end.
+    public class BaseLayout
+    {
+        public double TopId, GussetIn0, GussetInH, GussetOut, ElTopPlate, ElBoltTop, ElBoltBottom;
+    }
+    public static BaseLayout Layout(Data d)
+    {
+        BaseChair b = d.Base;
+        var L = new BaseLayout();
+        double rs0 = OuterR(d.Zones, d.Zones[0].ElBottom), rsH = OuterR(d.Zones, d.Zones[0].ElBottom + b.GussetH / 1000.0);
+        L.TopId = Math.Max(b.TopId, Math.Ceiling(Math.Max(rs0, rsH) * 2000.0 + 2));   // whole mm
+        L.GussetIn0 = rs0; L.GussetInH = rsH;
+        L.GussetOut = Math.Min(b.PlateOd, b.TopOd) / 2000.0;
+        if (L.GussetOut <= Math.Max(rs0, rsH)) throw new Exception("The base plates do not reach beyond the shell; no room for gussets.");
+        L.ElTopPlate = b.GussetH / 1000.0;
+        L.ElBoltTop = L.ElTopPlate + b.TopT / 1000.0 + b.BoltProj / 1000.0;
+        L.ElBoltBottom = L.ElBoltTop - b.BoltL / 1000.0;
+        return L;
+    }
+    public static double[] BaseVolumes(Data d)   // base plate, top plate, gussets, bolts, anchor plates (m3)
+    {
+        BaseChair b = d.Base; BaseLayout L = Layout(d);
+        double bp = Math.PI / 4 * (Sq(b.PlateOd) - Sq(b.PlateId) - b.BoltN * Sq(b.Hole)) * b.PlateT / 1e9;
+        double tp = Math.PI / 4 * (Sq(b.TopOd) - Sq(L.TopId) - b.BoltN * Sq(b.Hole)) * b.TopT / 1e9;
+        double ga = b.GussetH / 1000.0 * (L.GussetOut - (L.GussetIn0 + L.GussetInH) / 2);
+        double g = b.GussetN * ga * b.GussetT / 1000.0;
+        double bo = b.BoltN * Math.PI / 4 * Sq(b.BoltD) * b.BoltL / 1e9;
+        double an = b.BoltN * (Sq(b.AnchorSide) - Math.PI / 4 * Sq(b.BoltD)) * b.AnchorT / 1e9;
+        return new[] { bp, tp, g, bo, an };
+    }
+
+    static IMathUtility mathUtil;
+
+    // Angle (radians, in the sketch's own axes) of a model point, for the sketch now open.
+    static double SketchAngle(SketchManager sk, double[] modelPt)
+    {
+        var p = (MathPoint)mathUtil.CreatePoint(modelPt);
+        p = (MathPoint)p.MultiplyTransform(sk.ActiveSketch.ModelToSketchTransform);
+        var a = (double[])p.ArrayData;
+        return Math.Atan2(a[1], a[0]);
+    }
+
+    // Model coordinates of a point given in the open sketch's own axes.
+    static double[] SketchToModel(SketchManager sk, double x, double y)
+    {
+        var p = (MathPoint)mathUtil.CreatePoint(new double[] { x, y, 0 });
+        p = (MathPoint)p.MultiplyTransform((MathTransform)sk.ActiveSketch.ModelToSketchTransform.Inverse());
+        return (double[])p.ArrayData;
+    }
+
+    static ModelDoc2 BuildBase(ISldWorks sw, string template, Data d, string file, out double mass, out double volume)
+    {
+        BaseChair b = d.Base; BaseLayout L = Layout(d);
+        var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        FeatureManager fm = doc.FeatureManager;
+        List<Feature> planes = Planes(doc);
+        fm.InsertWeldmentFeature();
+        doc.ClearSelection2(true);
+        if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        Feature axis = Last(doc);
+        axis.Name = "Stack axis";
+
+        // Seed gusset: its outline in the vertical Front plane (x = radius, y = elevation, as the shell), mid-plane thickness.
+        doc.ClearSelection2(true);
+        planes[0].Select2(false, 0);
+        SketchManager sk = doc.SketchManager;
+        sk.InsertSketch(true);
+        sk.AddToDB = true;
+        double[][] g = { new[] { L.GussetIn0, 0.0 }, new[] { L.GussetOut, 0.0 }, new[] { L.GussetOut, L.ElTopPlate }, new[] { L.GussetInH, L.ElTopPlate } };
+        for (int i = 0; i < 4; i++) sk.CreateLine(g[i][0], g[i][1], 0, g[(i + 1) % 4][0], g[(i + 1) % 4][1], 0);
+        sk.AddToDB = false;
+        sk.InsertSketch(true);
+        Feature gs = Last(doc);
+        gs.Name = "Gusset outline";
+        doc.ClearSelection2(true);
+        gs.Select2(false, 0);
+        Feature gusset = fm.FeatureExtrusion3(true, false, false, (int)swEndConditions_e.swEndCondMidPlane, 0, b.GussetT / 1000.0, 0,
+            false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
+        if (gusset == null) throw new Exception("SOLIDWORKS could not make the gusset.");
+        gusset.Name = "Gusset";
+        Body2 gb = BodyOf(gusset);
+        var gbox = (double[])gb.GetBodyBox();
+        int up = -1;
+        for (int k = 0; k < 3; k++) if (Math.Abs(gbox[k] - 0) < 5e-4 && Math.Abs(gbox[k + 3] - L.ElTopPlate) < 5e-4) up = k;
+        if (up < 0) throw new Exception("The gusset is not between EL 0 and the top plate.");
+        double[] gc = { (gbox[0] + gbox[3]) / 2, (gbox[1] + gbox[4]) / 2, (gbox[2] + gbox[5]) / 2 };
+        gc[up] = 0;
+
+        // The other gussets: circular pattern about the stack axis
+        if (b.GussetN > 1)
+        {
+            doc.ClearSelection2(true);
+            axis.Select2(false, 1);
+            gusset.Select2(true, 4);
+            Feature pat = fm.FeatureCircularPattern5(b.GussetN, 2 * Math.PI, false, "", false, true, false, false, false, false, 1, 0, "", false);
+            if (pat == null) throw new Exception("SOLIDWORKS could not pattern the gussets.");
+            pat.Name = "Gussets";
+        }
+        // name every gusset body "Gusset#n" (identical bodies make one cut-list item)
+        int gn = 0;
+        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+            ((Body2)o).Name = "Gusset#" + (++gn);
+        if (gn != b.GussetN) throw new Exception("Expected " + b.GussetN + " gussets, SOLIDWORKS made " + gn + ".");
+
+        Feature top = planes[1];
+        // Bolts midway between gussets. The seed gusset's direction is read in each level sketch's own axes.
+        Func<SketchManager, double> boltA0 = delegate (SketchManager s2) { return SketchAngle(s2, gc) + Math.PI / b.BoltN; };
+
+        ExtrudeAt(doc, top, 0, b.PlateT / 1000.0, false, "Base plate",
+            delegate (SketchManager s2) { Annulus(s2, b.PlateOd, b.PlateId, b.BoltN, b.Pcd, b.Hole, boltA0(s2)); }, up);
+        ExtrudeAt(doc, top, L.ElTopPlate, b.TopT / 1000.0, true, "Top plate",
+            delegate (SketchManager s2) { Annulus(s2, b.TopOd, L.TopId, b.BoltN, b.Pcd, b.Hole, boltA0(s2)); }, up);
+        ExtrudeAt(doc, top, L.ElBoltBottom, b.BoltL / 1000.0, true, "Foundation bolt",
+            delegate (SketchManager s2)
+            {
+                double a0 = boltA0(s2);
+                for (int i = 0; i < b.BoltN; i++)
+                {
+                    double a = a0 + 2 * Math.PI * i / b.BoltN;
+                    s2.CreateCircleByRadius(b.Pcd / 2000.0 * Math.Cos(a), b.Pcd / 2000.0 * Math.Sin(a), 0, b.BoltD / 2000.0);
+                }
+            }, up);
+        ExtrudeAt(doc, top, L.ElBoltBottom, b.AnchorT / 1000.0, true, "Anchor plate",
+            delegate (SketchManager s2)
+            {
+                double a0 = boltA0(s2), h = b.AnchorSide / 2000.0, rp = b.Pcd / 2000.0;
+                for (int i = 0; i < b.BoltN; i++)
+                {
+                    double a = a0 + 2 * Math.PI * i / b.BoltN;
+                    Rotated(s2, a, new[] { new[] { rp - h, -h }, new[] { rp + h, -h }, new[] { rp + h, h }, new[] { rp - h, h } });
+                    s2.CreateCircleByRadius(rp * Math.Cos(a), rp * Math.Sin(a), 0, b.BoltD / 2000.0);
+                }
+            }, up);
+
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        var info = new Dictionary<string, string[]>();
+        info["Base plate"] = new[] { "Base plate", "OD " + Mm(b.PlateOd) + " / ID " + Mm(b.PlateId) + " x " + Mm(b.PlateT) + " THK, " + b.BoltN + " holes dia " + Mm(b.Hole) + " on PCD " + Mm(b.Pcd) };
+        info["Top plate"] = new[] { "Top plate (chair)", "OD " + Mm(b.TopOd) + " / ID " + Mm(L.TopId) + " x " + Mm(b.TopT) + " THK, " + b.BoltN + " holes dia " + Mm(b.Hole) + " on PCD " + Mm(b.Pcd) };
+        info["Gusset"] = new[] { "Gusset (chair)", Mm((L.GussetOut - L.GussetIn0) * 1000) + " (bottom) / " + Mm((L.GussetOut - L.GussetInH) * 1000) + " (top) x " + Mm(b.GussetH) + " high x " + Mm(b.GussetT) + " THK" };
+        info["Foundation bolt"] = new[] { "Foundation bolt", "M" + Mm(b.BoltD) + " x " + Mm(b.BoltL) + " LG" };
+        info["Anchor plate"] = new[] { "Anchor plate", Mm(b.AnchorSide) + " x " + Mm(b.AnchorSide) + " x " + Mm(b.AnchorT) + " THK, centre hole dia " + Mm(b.BoltD) };
+        DescribeCutList(doc, info, d.Density);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Chimney base: base plate, chair (gussets, top plate), foundation bolts and anchor plates");
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        doc.ViewZoomtofit2();
+        var mp = (MassProperty)doc.Extension.CreateMassProperty();
+        mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
+
     public static string Build(string dataFile)
     {
         Data d = Read(dataFile);
@@ -521,6 +767,7 @@ public static class StackToSolidWorks
         string dir = Path.GetDirectoryName(d.Asm), stem = Path.GetFileNameWithoutExtension(d.Asm);
 
         ISldWorks sw = Connect();
+        mathUtil = (IMathUtility)sw.GetMathUtility();
         string partTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
         string asmTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
         if (string.IsNullOrEmpty(partTpl) || !File.Exists(partTpl) || string.IsNullOrEmpty(asmTpl) || !File.Exists(asmTpl))
@@ -536,6 +783,16 @@ public static class StackToSolidWorks
             docs.Add(BuildSection(sw, partTpl, d, s, file, out mass, out volume));
             files.Add(file);
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ExpectedVolume(s).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
+        }
+
+        if (d.Base != null)
+        {
+            string file = Path.Combine(dir, stem + " - Base.SLDPRT");
+            double mass, volume;
+            docs.Add(BuildBase(sw, partTpl, d, file, out mass, out volume));
+            files.Add(file);
+            double ev = 0; foreach (double v in BaseVolumes(d)) ev += v;
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Base|" + F(Layout(d).ElBoltBottom, 3) + "|" + F(Layout(d).ElBoltTop, 3));
         }
 
         // Assembly: every section at the assembly origin (parts are modelled at their real elevations), all fixed.

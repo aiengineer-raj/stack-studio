@@ -267,7 +267,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const raw = t.readUtf16(db);
     const exp = t.expectedSteel(cad);
     return { ok: true, n: cad.zones.length, nf: cad.flanges.length, sections: t.sectionCount(cad),
-      text: t.solidWorksData(cad, 'C:\\x\\a.SLDASM', db), bom: cad.bom.reduce((s, x) => s + x.totalMass, 0), exp,
+      text: t.solidWorksData(cad, 'C:\\x\\a.SLDASM', db), bom: cad.bom.filter((x) => /^(Shell zone|Flange)/.test(x.item)).reduce((s, x) => s + x.totalMass, 0), exp, base: cad.base,
       dbBom: raw.bom, dbText: raw.text, script: t.solidWorksFilesPresent() };
   });
   const pageR = await page.evaluate(() => { const r = window.StackStudioHost.currentResult(); return { z: r.zones.length, f: r.flanges.length }; });
@@ -278,6 +278,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Material library is UTF-16 with the design density', sw.ok && sw.dbBom && /DENS displayname="Density" value="7850\.000000"/.test(sw.dbText) && /IS 2062 E250/.test(sw.dbText));
   check('Model steel (shell + rings + holes) equals the bill of materials (within 0.05 %)', sw.ok && Math.abs(sw.exp.total + sw.exp.holes - sw.bom) / sw.bom < 0.0005,
     sw.ok ? (sw.exp.total + sw.exp.holes).toFixed(1) + ' kg vs ' + sw.bom.toFixed(1) + ' kg' : '');
+  check('Base design handed to the SOLIDWORKS link', sw.ok && sw.base && sw.base.boltN > 0 && sw.base.plateOd > sw.base.plateId && /^base=/m.test(sw.text),
+    sw.ok && sw.base ? sw.base.boltN + ' x M' + sw.base.boltD + ' on PCD ' + sw.base.pcd : '');
   check('SOLIDWORKS link files are present', sw.ok && sw.script);
 
   // 7. Close with unsaved changes: Cancel keeps it open

@@ -2,6 +2,20 @@
 
 Taken from the change list inside the tool (the engine keeps this list).
 
+## 4.18.0
+
+SOLIDWORKS link: the base. The chimney model now includes "<assembly> - Base.SLDPRT", built from Stack Studio's base design with the rules Veda confirmed on 20 Nov 2026:
+
+- base plate under the shell (its top at the shell bottom, EL 0; the shell keeps the design length, so the overall height is H plus the base plate thickness), with the bolt holes;
+- chair gussets from the base plate to the top plate, from the outside of the shell to the plate edge, the inner edge following the shell (a flared bottom course narrows upward); the first gusset is drawn in the Front plane and the rest patterned about the stack axis;
+- top plate with the bolt holes; its ID is the design value, or the shell OD + 2 mm (whole mm) where the design value would cut into the shell;
+- foundation bolts on the PCD midway between the gussets (as the Stack Studio drawings), top at the design projection above the top plate, full design length (so the embedment below the base plate is the design embedment), and the square anchor plates at their buried ends;
+- material, described cut list (base plate, top plate, gussets, bolts, anchor plates) and part properties as for the sections.
+
+Bolt holes in the plates are clearance holes to IS 800:2007 Table 19 (M52: 55 mm). Flange and base holes are now set out from one shared direction (the radial direction of the shell sketch), so the holes of the two rings at every joint line up whatever plane SOLIDWORKS uses.
+
+Standard 30 m design: base 2,071.5 kg in the model (base plate 572.3, top plate 332.0, gussets 193.6, bolts 830.7, anchor plates 143.0) against 2,146.5 kg in the bill of materials; the difference is the plate holes, the gussets cut to the plate edge (231 mm at the bottom against 270 mm average in the base design) and the top plate ID 1927 mm (design 1887 mm, inside the 1924 mm shell OD). These are listed in the result window. No calculation change.
+
 ## 4.17.1
 
 SOLIDWORKS link: fixes from the first real run (SOLIDWORKS 2025 SP5 on Veda's computer, whose part template is Z-up).
