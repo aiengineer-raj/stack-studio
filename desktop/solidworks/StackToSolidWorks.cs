@@ -49,6 +49,7 @@ public static class StackToSolidWorks
         public List<Zone> Zones = new List<Zone>();
         public List<Flange> Flanges = new List<Flange>();
         public VedaGA.Settings Ga;   // GA drawing wanted (data lines ga=, gaprop=, tbdir=, tbspec=, tblogo=)
+        public VedaMfg.Settings Mfg; // manufacturing drawing wanted (mfg=, mfgtpl=, mfgprop=; uses tbdir/tbspec/tblogo too)
     }
 
     static readonly CultureInfo IC = CultureInfo.InvariantCulture;
@@ -71,6 +72,13 @@ public static class StackToSolidWorks
             else if (key == "material") d.Material = val;
             else if (key == "density") d.Density = Num(val);
             else if (key == "asm") d.Asm = val;
+            else if (key == "mfg" || key == "mfgtpl" || key == "mfgprop")
+            {
+                if (d.Mfg == null) d.Mfg = new VedaMfg.Settings();
+                if (key == "mfg") d.Mfg.File = val;
+                else if (key == "mfgtpl") d.Mfg.Template = val;
+                else { int sc = val.IndexOf(';'); if (sc > 0) d.Mfg.Props.Add(new[] { val.Substring(0, sc), val.Substring(sc + 1) }); }
+            }
             else if (key == "ga" || key == "tbdir" || key == "tbspec" || key == "tblogo" || key == "gaprop")
             {
                 if (d.Ga == null) d.Ga = new VedaGA.Settings();
@@ -1530,6 +1538,13 @@ public static class StackToSolidWorks
             // The model is saved by now; a drawing problem is reported but does not lose the model.
             try { output.AppendLine(VedaGA.Build(sw, mathUtil, asm, d.Asm, amass, d.Ga)); }
             catch (Exception ex) { output.AppendLine("GAERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
+        }
+        if (d.Mfg != null)
+        {
+            if (d.Ga != null) { d.Mfg.TbDir = d.Ga.TbDir; d.Mfg.TbSpec = d.Ga.TbSpec; d.Mfg.TbLogo = d.Ga.TbLogo; }
+            d.Mfg.Props.Add(new[] { "Weight", Math.Round(amass).ToString("#,##0", IC) });   // title block weight = the model's mass
+            try { output.AppendLine(VedaMfg.Build(sw, Path.Combine(dir, stem), d.Mfg)); }
+            catch (Exception ex) { output.AppendLine("MFGERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
         }
         output.Append("OK|" + sw.RevisionNumber());
         return output.ToString();

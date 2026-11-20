@@ -97,6 +97,7 @@ var Engine = (() => {
     fromFile: () => fromFile,
     gamma1: () => gamma1,
     generateFabricationDrawing: () => generateFabricationDrawing,
+    drawingData: () => drawingData,
     generateTowerGA: () => generateTowerGA,
     gustFactor: () => gustFactor,
     interp: () => interp,
@@ -8394,6 +8395,36 @@ ${fmt(e.pos.y)}\r
   var FILE_VERSION = 2;
   var KEY = "stackstudio.designs";
   var slug = (s) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "design";
+  /** Everything the manufacturing drawing needs from a solved design, as plain JSON (mm, m for elevations, kg).
+   * Used by the desktop SOLIDWORKS link (page -> main process) and by the offline drawing tests. No new numbers are
+   * made here: each value is a design input or a result already shown in the report. */
+  function drawingData(result) {
+    const i = result.input, g = i.geometry, m = i.materials, b = result.base, bg = b.geometry;
+    const grade = { E250: "IS 2062", E350: "IS 2062", E410: "IS 2062" }[m.shellGrade] || m.shellGrade;
+    return {
+      project: { ...i.project },
+      totalHeight: g.totalHeight,
+      baseElevation: g.baseElevation,
+      zones: result.zones.map((z) => ({ index: z.index, elBottom: z.elBottom, elTop: z.elTop, idBottom: z.bottomId, idTop: z.topId, t: z.thickness, type: z.type })),
+      flanges: (result.flanges || []).map((f) => ({ el: f.el, od: f.outerDia, id: f.innerDia, t: f.thickness, pcd: f.pcd, n: f.boltCount, bolt: f.boltSize })),
+      base: {
+        plateOd: bg.basePlateOd, plateId: bg.basePlateId, plateT: bg.basePlateThickness,
+        topOd: bg.topPlateOd, topId: bg.topPlateId, topT: bg.topPlateThickness,
+        chair: bg.chairHeight, gussetH: bg.gussetHeight, gussetW: bg.gussetAvgWidth, gussetT: bg.gussetThickness, gussetN: bg.gussetCount,
+        boltD: bg.boltDia, boltN: bg.boltCount, pcd: bg.pcd, boltL: b.foundationBoltTotalLength, boltProj: b.boltTopProjection,
+        embed: b.embedmentProvided, anchorSide: b.anchorPlateSide, anchorT: b.anchorPlateThickness, boltGrade: m.foundationBoltGrade
+      },
+      platforms: ((result.geometryInfo && result.geometryInfo.platformDims) || []).filter((p) => p.el > 0)
+        .map((p) => ({ el: p.el, id: p.id * 1e3, od: p.od * 1e3, sweep: p.sweep, type: p.type })),
+      ladder: (() => { const a = Number(g.ladderFromEl) || 0, c = Number(g.ladderToEl) || 0; return Math.abs(a - c) > 0.5 && !result.tower ? { bottom: Math.min(a, c), top: Math.max(a, c) } : null; })(),
+      design: {
+        windSpeed: i.wind.basicWindSpeed, designTemp: m.shellDesignTemp, corrosion: (m.corrosionInternal || 0) + (m.corrosionExternal || 0),
+        code: "IS 6533 (PART 2)", material: grade, flangeBoltGrade: m.flangeBoltGrade
+      },
+      foundation: { deadWeight: result.summary.totalWeight, shear: result.summary.designShear, moment: result.summary.designMoment },
+      selfSupported: !result.tower && !result.guyed
+    };
+  }
   function toFile(input, name) {
     return {
       format: "stack-studio-design",

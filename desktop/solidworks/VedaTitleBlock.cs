@@ -49,6 +49,7 @@ public static class VedaTitleBlock
     }
 
     static double D(string v) { return double.Parse(v, Inv); }
+    static string F(double v) { return v.ToString("0.###", Inv); }
 
     // Properties the title block shows, in the order they appear in File > Properties.
     static List<string> Props(Spec s)
@@ -80,9 +81,10 @@ public static class VedaTitleBlock
         Directory.CreateDirectory(outDir);
         string baseTemplate = DrawingTemplate(sw);
         var result = new List<string>();
-        foreach (string size in new[] { "A3", "A1" })
+        foreach (string size in new[] { "A3", "A1", "A0" })
         {
-            double w = size == "A3" ? 420 : 841, h = size == "A3" ? 297 : 594;
+            // A0 is portrait, as Veda's chimney manufacturing drawings are
+            double w = size == "A3" ? 420 : 841, h = size == "A3" ? 297 : size == "A1" ? 594 : 1189;
             string fmt = Path.Combine(outDir, "Veda " + size + ".slddrt");
             string tpl = Path.Combine(outDir, "Veda " + size + ".drwdot");
             MakeTemplate(sw, baseTemplate, spec, logoFile, size, w, h, fmt, tpl);
@@ -143,8 +145,36 @@ public static class VedaTitleBlock
                 byWidth[lw].Add(seg);
             };
             // drawing frame
-            double l = BorderLeft, r = w - BorderOther, b = BorderOther, t = h - BorderOther;
+            bool zoned = size == "A0";   // A0: frame 10 mm in on all sides, zone strips H..A across and 1..12 down (Veda A0 sheets)
+            double l = zoned ? BorderOther : BorderLeft, r = w - BorderOther, b = BorderOther, t = h - BorderOther;
             line(l, b, r, b, BorderWidth); line(r, b, r, t, BorderWidth); line(r, t, l, t, BorderWidth); line(l, t, l, b, BorderWidth);
+            var zoneTexts = new List<string[]>();
+            if (zoned)
+            {
+                const double zs = 6; const int cols = 8, rows = 12;
+                line(l - zs, b - zs, r + zs, b - zs, 0.25); line(r + zs, b - zs, r + zs, t + zs, 0.25);
+                line(r + zs, t + zs, l - zs, t + zs, 0.25); line(l - zs, t + zs, l - zs, b - zs, 0.25);
+                for (int i = 0; i <= cols; i++)
+                {
+                    double x = l + (r - l) * i / cols;
+                    if (i > 0 && i < cols) { line(x, b - zs, x, b, 0.35); line(x, t, x, t + zs, 0.35); }
+                    if (i < cols)
+                    {
+                        string ch = "HGFEDCBA".Substring(i, 1); double xc = l + (r - l) * (i + 0.5) / cols;
+                        zoneTexts.Add(new[] { F(xc), F(b - 4.5), "3", "C", "", ch }); zoneTexts.Add(new[] { F(xc), F(t + 1.5), "3", "C", "", ch });
+                    }
+                }
+                for (int j = 0; j <= rows; j++)
+                {
+                    double y = t - (t - b) * j / rows;
+                    if (j > 0 && j < rows) { line(l - zs, y, l, y, 0.35); line(r, y, r + zs, y, 0.35); }
+                    if (j < rows)
+                    {
+                        double yc = t - (t - b) * (j + 0.5) / rows; string no = (j + 1).ToString(Inv);
+                        zoneTexts.Add(new[] { F(l - 3), F(yc - 1.5), "3", "C", "", no }); zoneTexts.Add(new[] { F(r + 3), F(yc - 1.5), "3", "C", "", no });
+                    }
+                }
+            }
             // title block and projection symbol
             foreach (double[] ln in spec.Lines) line(ox + ln[0], oy + ln[1], ox + ln[2], oy + ln[3], ln[4]);
             foreach (double[] c in spec.Circles)
@@ -175,6 +205,7 @@ public static class VedaTitleBlock
             doc.ClearSelection2(true);
 
             // texts: fixed labels, and fields linked to the drawing's properties
+            foreach (string[] zt in zoneTexts) Place(doc, D(zt[0]), D(zt[1]), D(zt[2]), zt[3], zt[5]);
             foreach (string[] tx in spec.Texts)
             {
                 string prop = tx[4];

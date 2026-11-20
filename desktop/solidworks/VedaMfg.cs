@@ -1,0 +1,215 @@
+// Veda chimney manufacturing drawing in SOLIDWORKS: plots a sheet composed by mfg/compose.js (one A0 portrait sheet,
+// items in sheet millimetres) onto a new drawing made from the Veda A0 template, fills the title block, and saves
+// the drawing and a PDF copy. Lines, circles and arcs go into the sheet's sketch, texts become notes, and dimensions
+// become real SOLIDWORKS dimensions (driven, with Veda's text such as "P.C.D 1650") between sketch points.
+// Compiled together with StackToSolidWorks.cs (C# 5, mscorlib + System only).
+using System;
+using System.IO;
+using System.Globalization;
+using System.Collections.Generic;
+using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
+
+public static class VedaMfg
+{
+    static readonly CultureInfo IC = CultureInfo.InvariantCulture;
+    static double D(string v) { return double.Parse(v, IC); }
+
+    public class Settings
+    {
+        public string File = "", Template = "", TbDir = "", TbSpec = "", TbLogo = "";
+        public List<string[]> Props = new List<string[]>();
+    }
+
+    public static string Build(ISldWorks sw, string stem, Settings s)
+    {
+        if (!File.Exists(s.File)) throw new Exception("The composed drawing file is missing: " + s.File);
+        string tpl = s.Template;
+        if (tpl == "" || !File.Exists(tpl))
+        {
+            if (s.TbDir == "" || !File.Exists(s.TbSpec)) throw new Exception("The Veda A0 drawing template is not installed (SolidWorks > Install Veda drawing templates).");
+            VedaTitleBlock.BuildWith(sw, s.TbDir, s.TbSpec, s.TbLogo);
+            tpl = Path.Combine(s.TbDir, "Veda A0.drwdot");
+            if (!File.Exists(tpl)) throw new Exception("The Veda A0 drawing template could not be made.");
+        }
+        string[] rows = File.ReadAllLines(s.File);
+        double W = 841, H = 1189; int scale = 0;
+        foreach (string r in rows) if (r.StartsWith("S|")) { string[] p = r.Split('|'); W = D(p[1]); H = D(p[2]); if (p.Length > 4) int.TryParse(p[4], out scale); }
+
+        var doc = (ModelDoc2)sw.NewDocument(tpl, (int)swDwgPaperSizes_e.swDwgPapersUserDefined, W / 1000, H / 1000);
+        if (doc == null) throw new Exception("SOLIDWORKS could not start a drawing from " + tpl + ".");
+        var dd = (DrawingDoc)doc;
+        bool askValue = sw.GetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate);
+        sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false);
+        int nLines = 0, nTexts = 0, nDims = 0;
+        try
+        {
+            if (scale > 0) ((Sheet)dd.GetCurrentSheet()).SetScale(1, scale, false, false);   // title block SCALE = the elevation's scale
+            dd.EditSheet();
+            doc.ClearSelection2(true);
+            var sm = doc.SketchManager;
+            var groups = new Dictionary<string, List<SketchSegment>>();
+            Action<SketchSegment, string, string> keep = delegate (SketchSegment seg, string w, string st)
+            {
+                if (seg == null) return;
+                string key = w + "|" + st;
+                if (!groups.ContainsKey(key)) groups[key] = new List<SketchSegment>();
+                groups[key].Add(seg); nLines++;
+            };
+            Func<double, double> m = delegate (double mm) { return mm / 1000; };
+
+            // 1. geometry
+            sm.AddToDB = true; sm.DisplayWhenAdded = false;
+            foreach (string r in rows)
+            {
+                string[] p = r.Split('|');
+                switch (p[0])
+                {
+                    case "L":
+                        keep((SketchSegment)sm.CreateLine(m(D(p[1])), m(D(p[2])), 0, m(D(p[3])), m(D(p[4])), 0), p[5], p[6]);
+                        break;
+                    case "P":
+                        {
+                            string[] pts = p[4].Split(';');
+                            var xy = new List<double[]>();
+                            foreach (string q in pts) { string[] c = q.Split(','); xy.Add(new[] { D(c[0]), D(c[1]) }); }
+                            int nseg = p[1] == "1" ? xy.Count : xy.Count - 1;
+                            for (int i = 0; i < nseg; i++)
+                            {
+                                double[] a = xy[i], b = xy[(i + 1) % xy.Count];
+                                if (Math.Abs(a[0] - b[0]) < 1e-6 && Math.Abs(a[1] - b[1]) < 1e-6) continue;
+                                keep((SketchSegment)sm.CreateLine(m(a[0]), m(a[1]), 0, m(b[0]), m(b[1]), 0), p[2], p[3]);
+                            }
+                            break;
+                        }
+                    case "C":
+                        keep((SketchSegment)sm.CreateCircleByRadius(m(D(p[1])), m(D(p[2])), 0, m(D(p[3]))), p[4], p[5]);
+                        break;
+                    case "A":
+                        {
+                            double cx = D(p[1]), cy = D(p[2]), rr = D(p[3]), a0 = D(p[4]) * Math.PI / 180, a1 = D(p[5]) * Math.PI / 180;
+                            keep((SketchSegment)sm.CreateArc(m(cx), m(cy), 0, m(cx + rr * Math.Cos(a0)), m(cy + rr * Math.Sin(a0)), 0,
+                                m(cx + rr * Math.Cos(a1)), m(cy + rr * Math.Sin(a1)), 0, 1), p[6], p[7]);
+                            break;
+                        }
+                }
+            }
+            sm.AddToDB = false; sm.DisplayWhenAdded = true;
+            foreach (KeyValuePair<string, List<SketchSegment>> kv in groups)
+            {
+                string[] k = kv.Key.Split('|');
+                doc.ClearSelection2(true);
+                foreach (SketchSegment seg in kv.Value) seg.Select4(true, null);
+                dd.SetLineWidthCustom(D(k[0]) / 1000);
+                if (k[1] == "hidden") dd.SetLineStyle("Dashed");
+                else if (k[1] == "center") dd.SetLineStyle("Center");
+            }
+            doc.ClearSelection2(true);
+
+            // 2. dimensions: two sketch points, a horizontal or vertical dimension, Veda's text, driven
+            foreach (string r in rows)
+            {
+                if (!r.StartsWith("D|")) continue;
+                string[] p = r.Split('|');
+                double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]);
+                string text = string.Join("|", p, 9, p.Length - 9);
+                sm.AddToDB = true;
+                var pa = (SketchPoint)sm.CreatePoint(m(x1), m(y1), 0);
+                var pb = (SketchPoint)sm.CreatePoint(m(x2), m(y2), 0);
+                sm.AddToDB = false;
+                if (pa == null || pb == null) continue;
+                doc.ClearSelection2(true);
+                pa.Select4(false, null); pb.Select4(true, null);
+                DisplayDimension dim = p[1] == "h"
+                    ? (DisplayDimension)doc.AddHorizontalDimension2(m((x1 + x2) / 2), m(at), 0)
+                    : (DisplayDimension)doc.AddVerticalDimension2(m(at), m((y1 + y2) / 2), 0);
+                doc.ClearSelection2(true);
+                if (dim == null) continue;
+                try { ((Dimension)dim.GetDimension2(0)).DrivenState = (int)swDimensionDrivenState_e.swDimensionDriven; } catch (Exception) { }
+                dim.SetText((int)swDimensionTextParts_e.swDimensionTextAll, text);
+                var ann = (Annotation)dim.GetAnnotation();
+                var tf = (TextFormat)ann.GetTextFormat(0);
+                tf.CharHeight = h / 1000; tf.TypeFaceName = "Arial"; tf.WidthFactor = 0.85;
+                ann.SetTextFormat(0, false, tf);
+                nDims++;
+            }
+
+            // 3. texts
+            foreach (string r in rows)
+            {
+                if (!r.StartsWith("T|")) continue;
+                string[] p = r.Split('|');
+                Note(doc, D(p[1]), D(p[2]), D(p[3]), p[4], D(p[5]), p[6] == "1", string.Join("|", p, 7, p.Length - 7));
+                nTexts++;
+            }
+            doc.ClearSelection2(true);
+
+            // 4. title block (drawing properties) and save
+            CustomPropertyManager pm = doc.Extension.get_CustomPropertyManager("");
+            foreach (string[] pr in s.Props)
+                pm.Add3(pr[0], (int)swCustomInfoType_e.swCustomInfoText, pr[1], (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
+            doc.ForceRebuild3(false);
+            doc.ViewZoomtofit2();
+            string file = stem + " - MFG.SLDDRW";
+            int errors = 0, warnings = 0;
+            if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+                throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+            try
+            {
+                int e2 = 0, w2 = 0;
+                doc.Extension.SaveAs3(Path.ChangeExtension(file, ".pdf"), (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                    (int)swSaveAsOptions_e.swSaveAsOptions_Silent | (int)swSaveAsOptions_e.swSaveAsOptions_Copy, null, null, ref e2, ref w2);
+            }
+            catch (Exception) { }
+            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts;
+        }
+        finally
+        {
+            sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, askValue);
+        }
+    }
+
+    // One note with its anchor exactly on (x, y): x is the left end / centre / right end (a = L / C / R) along the
+    // text, y the baseline; rot 0 or 90 degrees. Placed as "H8" first (no descenders), measured, moved, then given
+    // its real text: the anchor stays put when the text changes.
+    static void Note(ModelDoc2 doc, double x, double y, double hmm, string a, double rot, bool underline, string text)
+    {
+        doc.ClearSelection2(true);
+        var note = (Note)doc.InsertNote("H8");
+        if (note == null) return;
+        var ann = (Annotation)note.GetAnnotation();
+        var tf = (TextFormat)ann.GetTextFormat(0);
+        tf.CharHeight = hmm / 1000; tf.TypeFaceName = "Arial"; tf.WidthFactor = 0.85;
+        tf.Bold = false; tf.Italic = false; tf.Underline = underline;
+        ann.SetTextFormat(0, false, tf);
+        note.SetTextJustification(a == "C" ? (int)swTextJustification_e.swTextJustificationCenter
+            : a == "R" ? (int)swTextJustification_e.swTextJustificationRight : (int)swTextJustification_e.swTextJustificationLeft);
+        ann.SetLeader3((int)swLeaderStyle_e.swNO_LEADER, 0, true, false, false, false);
+        bool up = Math.Abs(rot - 90) < 1;
+        if (up) note.Angle = Math.PI / 2;
+        ann.SetPosition2(x / 1000, y / 1000, 0);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var e = note.GetExtent() as double[];
+            if (e == null || e.Length < 6) break;
+            double dx, dy;
+            if (!up)
+            {
+                double axp = a == "C" ? (e[0] + e[3]) / 2 : a == "R" ? e[3] : e[0];
+                dx = x / 1000 - axp; dy = y / 1000 - e[1];
+            }
+            else
+            {   // reading upwards: the baseline is the right-hand edge, the text runs along +y
+                double ayp = a == "C" ? (e[1] + e[4]) / 2 : a == "R" ? e[4] : e[1];
+                dx = x / 1000 - e[3]; dy = y / 1000 - ayp;
+            }
+            if (Math.Abs(dx) < 1e-6 && Math.Abs(dy) < 1e-6) break;
+            var pos = ann.GetPosition() as double[];
+            if (pos == null) break;
+            ann.SetPosition2(pos[0] + dx, pos[1] + dy, 0);
+        }
+        note.SetText(text);
+        doc.ClearSelection2(true);
+    }
+}

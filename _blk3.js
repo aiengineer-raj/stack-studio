@@ -6416,6 +6416,7 @@
         })(result.base && result.base.geometry, result.base),
         // title block of the GA drawing: the design's project details, as typed on the Project tab
         project: Object.assign({}, result.input.project || {}),
+        drawing: Engine.drawingData ? Engine.drawingData(result) : null,   // manufacturing drawing (desktop/solidworks/mfg)
         drawingNo: (STATE.fabMeta && STATE.fabMeta.drawingNo) || '',
         totalHeight: result.input.geometry.totalHeight,
         topId: result.zones.reduce(function (a, z) { return z.elTop > a.el ? { el: z.elTop, id: z.topId } : a; }, { el: -1e9, id: 0 }).id,

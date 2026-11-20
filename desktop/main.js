@@ -297,6 +297,10 @@ function solidWorksData(cad, asmFile, materialDb, ga) {
     lines.push('ga=' + ga.template, 'tbdir=' + ga.tbDir, 'tbspec=' + ga.tbSpec, 'tblogo=' + ga.tbLogo);
     for (const [k, v] of Object.entries(ga.props)) lines.push('gaprop=' + k + ';' + String(v).replace(/[\r\n]+/g, ' '));
   }
+  if (ga && ga.mfg) {
+    lines.push('mfg=' + ga.mfg.file, 'mfgtpl=' + ga.mfg.template);
+    for (const [k, v] of Object.entries(ga.mfg.props)) lines.push('mfgprop=' + k + ';' + String(v).replace(/[\r\n]+/g, ' '));
+  }
   return lines.join('\r\n') + '\r\n';
 }
 
@@ -324,6 +328,21 @@ function gaSettings(cad) {
   };
 }
 
+/* Manufacturing drawing (Veda A0 chimney drawing): composed here from the design (solidworks/mfg/compose.js), plotted in
+ * SOLIDWORKS by VedaMfg.cs. Returns the settings for the data file, or null when the page sent no drawing data. */
+function mfgSettings(cad, ga, dataFile) {
+  if (!cad.drawing) return null;
+  const { compose, toText } = require(path.join(path.dirname(solidWorksScript()), 'mfg', 'compose.js'));
+  const doc = compose(cad.drawing);
+  const file = dataFile.replace(/\.txt$/i, '') + '-mfg.txt';
+  fs.writeFileSync(file, toText(doc), 'utf8');
+  const top = cad.drawing.zones.reduce((a, z) => (z.elTop > a.elTop ? z : a));
+  const props = Object.assign({}, ga.props, {
+    Title: 'CHIMNEY DRAWING OF DIA', Title2: Math.round(top.idTop) + ' mm X ' + cad.totalHeight + ' mtr', SheetSize: 'A0'
+  });
+  return { file, template: path.join(vedaTemplatesDir(), 'Veda A0.drwdot'), props, report: doc.report };
+}
+
 /* What the model must weigh: shell zones + flange rings (two per joint) less the bolt holes. */
 function expectedSteel(cad) {
   const rho = cad.steelDensity * 1000;
@@ -341,7 +360,7 @@ function runSolidWorksScript(dataFile, extraArgs) {
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), ...args],
       { windowsHide: true, timeout: 60 * 60 * 1000, maxBuffer: 1 << 20 },
       (err, stdout, stderr) => {
-        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE|DWG|GAERR)\|/.test(l));
+        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE|DWG|GAERR|MFG|MFGERR)\|/.test(l));
         if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
         else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 60 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
       });
@@ -419,6 +438,7 @@ async function buildSolidWorksModel() {
     if (r.response !== 0) return;
   }
   const dataFile = path.join(app.getPath('temp'), `stack-studio-sw-${process.pid}-${Date.now()}.txt`);
+  let mfgComposeError = '';
   swBusy = true;
   buildMenu();
   if (win) win.setProgressBar(2);   // Windows taskbar: busy
@@ -426,12 +446,15 @@ async function buildSolidWorksModel() {
   let lines;
   try {
     const db = solidWorksMaterialDb(cad.steelDensity);
-    fs.writeFileSync(dataFile, solidWorksData(cad, asmFile, db, gaSettings(cad)), 'utf8');
+    const ga = gaSettings(cad);
+    try { ga.mfg = mfgSettings(cad, ga, dataFile); } catch (err) { ga.mfg = null; mfgComposeError = String((err && err.message) || err); }
+    fs.writeFileSync(dataFile, solidWorksData(cad, asmFile, db, ga), 'utf8');
     lines = await runSolidWorksScript(dataFile);
   } catch (err) {
     lines = ['ERROR|' + ((err && err.message) || err)];
   } finally {
     try { fs.unlinkSync(dataFile); } catch { /* already gone */ }
+    try { fs.unlinkSync(dataFile.replace(/\.txt$/i, '') + '-mfg.txt'); } catch { /* none */ }
     swBusy = false;
     buildMenu();
     if (win) win.setProgressBar(-1);
@@ -464,6 +487,8 @@ async function buildSolidWorksModel() {
   const asmKg = Number(asmLine[2]);
   const dwgLine = (lines.find((l) => l.startsWith('DWG|')) || '').split('|').filter(Boolean);
   const gaErr = lines.find((l) => l.startsWith('GAERR|'));
+  const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
+  const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
   const ok = worst < 0.01 && Math.abs(pct(asmKg, exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
@@ -489,6 +514,8 @@ async function buildSolidWorksModel() {
       ] : []),
       ...(dwgLine.length ? ['', `GA drawing: ${dwgLine[1]} (A1, Veda title block; elevation at 1:${dwgLine[2]}, bill of materials with ${dwgLine[3]} rows).`]
         : gaErr ? ['', 'The GA drawing could not be made: ' + gaErr.slice(6)] : []),
+      ...(mfgLine.length ? [`Manufacturing drawing: ${mfgLine[1]} (A0, ${mfgLine[3]} dimensions, ${mfgLine[4]} notes; PDF copy next to it).`]
+        : mfgErr ? ['The manufacturing drawing could not be made: ' + mfgErr.slice(7)] : mfgComposeError ? ['The manufacturing drawing could not be composed: ' + mfgComposeError] : []),
       ...(ladPart ? [
         `Ladder ${kg(ladPart.mass)} kg in the model (Veda standard A23 1067 members) against ${kg(ladBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation.`
       ] : [])
@@ -796,6 +823,12 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // Read by the automated test only (desktop/test-desktop.js).
-global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, gaSettings, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
+global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, gaSettings, mfgSettings,
+  mfgSummary: (cad) => {
+    const m = mfgSettings(cad, gaSettings(cad), path.join(app.getPath('temp'), 'ss-mfg-test.txt'));
+    if (!m) return null;
+    const rows = fs.readFileSync(m.file, 'utf8').split(/\r?\n/).filter(Boolean);
+    return { lines: rows.length, dims: rows.filter((l) => l.startsWith('D|')).length, scale: m.report.scales.elevation };
+  }, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
   readUtf16: (f) => { const b = fs.readFileSync(f); return { bom: b[0] === 0xff && b[1] === 0xfe, text: b.slice(2).toString('utf16le') }; },
-  solidWorksFilesPresent: () => [solidWorksScript(), 'StackToSolidWorks.cs', 'VedaTitleBlock.cs', 'VedaGA.cs', 'titleblock/veda-titleblock.txt', 'titleblock/veda-logo.jpg'].every((f) => fs.existsSync(path.resolve(path.dirname(solidWorksScript()), f))), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };
+  solidWorksFilesPresent: () => [solidWorksScript(), 'StackToSolidWorks.cs', 'VedaTitleBlock.cs', 'VedaGA.cs', 'VedaMfg.cs', 'mfg/compose.js', 'titleblock/veda-titleblock.txt', 'titleblock/veda-logo.jpg'].every((f) => fs.existsSync(path.resolve(path.dirname(solidWorksScript()), f))), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };
