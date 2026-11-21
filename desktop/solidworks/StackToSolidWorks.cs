@@ -37,7 +37,7 @@ public static class StackToSolidWorks
         public double PlateOd, PlateId, PlateT, TopOd, TopId, TopT, GussetH, GussetT, BoltD, Pcd, BoltL, BoltProj, AnchorSide, AnchorT, Hole;
         public int GussetN, BoltN;
     }
-    public class Platform { public int No; public double El, Id, Od, Sweep; }
+    public class Platform { public int No; public double El, Id, Od, Sweep, At; }   // At: centre of a part platform, deg on the plan (0 = ladder side)
     public class Ladder { public double Bottom, Top; }
     public class Data
     {
@@ -96,8 +96,8 @@ public static class StackToSolidWorks
             }
             else if (key == "platform")
             {
-                if (f.Length != 4) throw new Exception("Bad platform line: " + line);
-                var pl = new Platform { No = d.Platforms.Count + 1, El = Num(f[0]), Id = Num(f[1]), Od = Num(f[2]), Sweep = Num(f[3]) };
+                if (f.Length != 4 && f.Length != 5) throw new Exception("Bad platform line: " + line);
+                var pl = new Platform { No = d.Platforms.Count + 1, El = Num(f[0]), Id = Num(f[1]), Od = Num(f[2]), Sweep = Num(f[3]), At = f.Length > 4 ? Num(f[4]) : 0 };
                 if (!(pl.Od > pl.Id) || !(pl.Sweep > 0)) throw new Exception("Platform with impossible size: " + line);
                 d.Platforms.Add(pl);
             }
@@ -947,9 +947,35 @@ public static class StackToSolidWorks
     static double ChA() { return 2 * ChB * ChTf + (ChD - 2 * ChTf) * ChTw; }
     // centroid of the channel measured from the web's back face
     static double ChXbar() { return (2 * ChB * ChTf * ChB / 2 + (ChD - 2 * ChTf) * ChTw * ChTw / 2) / ChA(); }
+    static bool IsPart(Platform p) { return p.Sweep < 360 - 1e-6; }
+    // Part platform: radials across the sweep, both ends included, no more than 60 deg apart (A23 1067 spacing).
+    public static double[] PartAngles(Platform p)
+    {
+        double S = p.Sweep * Math.PI / 180, c = p.At * Math.PI / 180;   // At from the ladder line, clockwise on the plan seen from above (Veda plan sense; model Top view)
+        int n = Math.Max(2, (int)Math.Ceiling(p.Sweep / 60 - 1e-9) + 1);
+        var a = new double[n];
+        for (int i = 0; i < n; i++) a[i] = c - S / 2 + S * i / (n - 1);
+        return a;
+    }
+    const double EndGap = 0.100;   // end railing post 100 clear of the shell
     public static double[] PlatformVolumes(Data d, Platform p)   // deck, ring, radials, hexagon, posts, top rail, mid rail, toe (m3)
     {
         PlatformLayout L = PLayout(d, p);
+        if (IsPart(p))
+        {
+            double frac = p.Sweep / 360, S = p.Sweep * Math.PI / 180;
+            double[] a = PartAngles(p); int n = a.Length; double dA = S / (n - 1);
+            double re = L.Rin + EndGap, topEnd = L.Rpost - re - P32, midEnd = L.Rpost - re - P32 / 2 - P20 / 2;
+            return new[] {
+                Math.PI * (Sq(L.Rout) - Sq(L.Rin)) * DeckT * frac,
+                ChA() * S * (L.Rout - ChXbar()),
+                n * ChA() * L.RadialL,
+                (n - 1) * ChA() * (2 * L.Rh * Math.Sin(dA / 2) - ChB),
+                (n + 2) * PipeA(P32, T32) * L.PostH,
+                PipeA(P32, T32) * (S * L.Rpost + 2 * topEnd),
+                PipeA(P20, T20) * (S * L.Rpost + 2 * midEnd),
+                ToeH * ToeT * S * (L.Rout + ToeT / 2) };
+        }
         double deck = Math.PI * (Sq(L.Rout) - Sq(L.Rin)) * DeckT;
         double ring = ChA() * 2 * Math.PI * (L.Rout - ChXbar());
         double rad = Radials * ChA() * L.RadialL;
@@ -1042,7 +1068,7 @@ public static class StackToSolidWorks
 
     static ModelDoc2 BuildPlatform(ISldWorks sw, string template, Data d, Platform p, string file, out double mass, out double volume)
     {
-        if (Math.Abs(p.Sweep - 360) > 1e-6) throw new Exception("Platform " + p.No + " covers " + F(p.Sweep, 0) + " deg; only full-circle platforms are modelled so far.");
+        if (IsPart(p)) return BuildPartPlatform(sw, template, d, p, file, out mass, out volume);
         PlatformLayout L = PLayout(d, p);
         var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
         if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
@@ -1194,6 +1220,223 @@ public static class StackToSolidWorks
         return doc;
     }
 
+
+    // ---------------- Part platform (sweep under 360 deg) ----------------
+    // Same members as the full platform, cut to the sweep and centred on the angle At (deg, 0 = ladder line, positive
+    // clockwise on the plan). Rings, deck, toe and rails are revolved mid-plane by the sweep from a
+    // profile in the plane through the axis at the centre angle. At runs clockwise on the plan seen from above, as
+    // the Veda plan angles (theta from Ex towards En is clockwise in the SOLIDWORKS Top view). Radials at both ends and no more than 60 deg apart;
+    // the inner frame is one straight ISMC between each pair of radials (the full platform's hexagon is the 60 deg case).
+    // Each end has a rail post 100 clear of the shell (on the deck ID) and a top and mid rail back to the ring posts.
+    // Stated for Veda to confirm: end radial flanges face into the platform; end rails as above; no end toe flat.
+    static Feature RevolveMid(ModelDoc2 doc, Feature front, Feature axis, Frame fr, double centre, double sweep, string name, Action<SketchManager, Func<double, double, double[]>> draw)
+    {
+        OpenAxialSketch(doc, front, axis, fr, centre, name);
+        SketchManager sk = doc.SketchManager;
+        sk.AddToDB = true;
+        draw(sk, delegate (double r, double y) { return ToSketch(sk, At(fr, r, centre, y)); });
+        sk.AddToDB = false;
+        Feature sketch = CloseSketch(doc, name);
+        Feature f = null;
+        for (int attempt = 0; attempt < 2 && f == null; attempt++)
+        {
+            doc.ClearSelection2(true);
+            sketch.Select2(false, 0);
+            axis.Select2(true, 16);
+            if (attempt == 0)
+                f = doc.FeatureManager.FeatureRevolve2(true, true, false, false, false, false,
+                    (int)swEndConditions_e.swEndCondMidPlane, (int)swEndConditions_e.swEndCondBlind, sweep, 0,
+                    false, false, 0, 0, 0, 0, 0, false, true, true);
+            else
+                f = doc.FeatureManager.FeatureRevolve2(false, true, false, false, false, false,
+                    (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind, sweep / 2, sweep / 2,
+                    false, false, 0, 0, 0, 0, 0, false, true, true);
+        }
+        if (f == null) throw new Exception("SOLIDWORKS could not revolve " + name + ".");
+        f.Name = name;
+        foreach (Body2 b in BodiesOf(f)) b.Name = name;
+        return f;
+    }
+    static void PolyS(SketchManager sk, double[][] q)
+    {
+        for (int i = 0; i < q.Length; i++) sk.CreateLine(q[i][0], q[i][1], 0, q[(i + 1) % q.Length][0], q[(i + 1) % q.Length][1], 0);
+    }
+    // Member along the radial line at angle th: section drawn in the plane through the axis square to the line
+    // (x = across the line, towards th + 90 deg; y = elevation), extruded from radius r0 by len. Direction checked.
+    static Feature RadialMember(ModelDoc2 doc, Feature front, Feature axis, Frame fr, double th, double r0, double len, string name, Platform p, Action<SketchManager, Func<double, double, double[]>> draw)
+    {
+        OpenAxialSketch(doc, front, axis, fr, th + Math.PI / 2, name);
+        SketchManager sk = doc.SketchManager;
+        sk.AddToDB = true;
+        draw(sk, delegate (double x, double y) { return ToSketch(sk, At(fr, x, th + Math.PI / 2, y)); });
+        sk.AddToDB = false;
+        Feature rsk = CloseSketch(doc, name);
+        double[] want = At(fr, r0 + len / 2, th, 0);
+        string tried = "";
+        foreach (int combo in new[] { 0, 3, 1, 2 })
+        {
+            bool dir = (combo & 1) != 0, flipOff = (combo & 2) != 0;
+            doc.ClearSelection2(true);
+            rsk.Select2(false, 0);
+            Feature e = doc.FeatureManager.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, len, 0,
+                false, false, false, false, 0, 0, false, false, false, false, false, true, true, (int)swStartConditions_e.swStartOffset, r0, flipOff);
+            if (e == null) continue;
+            var bx = (double[])BodyOf(e).GetBodyBox();
+            double[] c = { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 };
+            double[] dv = Sub(c, want);
+            double off = 0, vUp = 0, upLen = 0;
+            for (int q = 0; q < 3; q++) { off += dv[q] * dv[q]; vUp += dv[q] * fr.Up[q]; upLen += fr.Up[q] * fr.Up[q]; }
+            double horiz = Math.Sqrt(Math.Max(off - vUp * vUp / upLen, 0));
+            if (horiz < 0.03) { e.Name = name; return e; }
+            tried += " " + F(horiz, 3);
+            Delete(doc, e);
+        }
+        throw new Exception("Could not place " + name + " of platform " + p.No + " (off by" + tried + " m).");
+    }
+    static ModelDoc2 BuildPartPlatform(ISldWorks sw, string template, Data d, Platform p, string file, out double mass, out double volume)
+    {
+        PlatformLayout L = PLayout(d, p);
+        double S = p.Sweep * Math.PI / 180, C = p.At * Math.PI / 180;
+        double[] ang = PartAngles(p); int n = ang.Length; double dA = S / (n - 1);
+        double re = L.Rin + EndGap;
+        var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
+        List<Feature> planes = Planes(doc);
+        doc.FeatureManager.InsertWeldmentFeature();
+        doc.ClearSelection2(true);
+        if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        Feature axis = Last(doc);
+        axis.Name = "Stack axis";
+        Feature front = planes[0];
+        doc.ClearSelection2(true);
+        front.Select2(false, 0);
+        doc.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(doc.SketchManager);
+        doc.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0); }
+
+        RevolveMid(doc, front, axis, fr, C, S, "Deck", delegate (SketchManager sk, Func<double, double, double[]> P) { PolyS(sk, new[] { P(L.Rin, L.Ych), P(L.Rout, L.Ych), P(L.Rout, p.El), P(L.Rin, p.El) }); });
+        RevolveMid(doc, front, axis, fr, C, S, "Outer ring", delegate (SketchManager sk, Func<double, double, double[]> P)
+        {
+            double[][] c = Channel(L.Rout, L.Ycb, -1); var q = new double[c.Length][];
+            for (int i = 0; i < c.Length; i++) q[i] = P(c[i][0], c[i][1]);
+            PolyS(sk, q);
+        });
+        RevolveMid(doc, front, axis, fr, C, S, "Toe flat", delegate (SketchManager sk, Func<double, double, double[]> P) { PolyS(sk, new[] { P(L.Rout, L.Ych), P(L.Rout + ToeT, L.Ych), P(L.Rout + ToeT, L.Ych + ToeH), P(L.Rout, L.Ych + ToeH) }); });
+        Action<SketchManager, Func<double, double, double[]>, double, double, double, double> pipe = delegate (SketchManager sk, Func<double, double, double[]> P, double r, double y, double od, double t)
+        {
+            double[] c = P(r, y);
+            sk.CreateCircleByRadius(c[0], c[1], 0, od / 2);
+            sk.CreateCircleByRadius(c[0], c[1], 0, od / 2 - t);
+        };
+        RevolveMid(doc, front, axis, fr, C, S, "Top rail", delegate (SketchManager sk, Func<double, double, double[]> P) { pipe(sk, P, L.Rpost, p.El + RailH - P32 / 2, P32, T32); });
+        RevolveMid(doc, front, axis, fr, C, S, "Mid rail", delegate (SketchManager sk, Func<double, double, double[]> P) { pipe(sk, P, L.Rpost, p.El + MidH, P20, T20); });
+
+        // Inner frame: one straight member between each pair of radials, at the apothem, flanges towards the shell.
+        double ap = L.Rh * Math.Cos(dA / 2), side = 2 * L.Rh * Math.Sin(dA / 2) - ChB;
+        for (int k = 0; k < n - 1; k++)
+        {
+            double phi = (ang[k] + ang[k + 1]) / 2;
+            OpenAxialSketch(doc, front, axis, fr, phi, "Frame " + (k + 1));
+            SketchManager sh = doc.SketchManager;
+            sh.AddToDB = true;
+            double[][] c2 = Channel(ap, L.Ycb, -1);
+            var m = new double[c2.Length][];
+            for (int i = 0; i < c2.Length; i++) m[i] = At(fr, c2[i][0], phi, c2[i][1]);
+            PolyModel(sh, m);
+            sh.AddToDB = false;
+            Feature hsk = CloseSketch(doc, "Frame " + (k + 1));
+            Feature he = ExtrudeMid(doc, hsk, side, "Frame " + (k + 1));
+            foreach (Body2 hb in BodiesOf(he)) hb.Name = "Frame member#" + (k + 1);
+        }
+
+        // Radials: end ones with the web on the end line and flanges into the platform; the others centred on their line.
+        for (int k = 0; k < n; k++)
+        {
+            double xw = k == 0 || k == n - 1 ? 0 : -ChTw / 2; int dir = k == n - 1 ? -1 : 1;
+            Feature e = RadialMember(doc, front, axis, fr, ang[k], L.Rs, L.RadialL, "Radial bracket " + (k + 1), p,
+                delegate (SketchManager sk, Func<double, double, double[]> P)
+                {
+                    double[][] c = Channel(xw, L.Ycb, dir); var q = new double[c.Length][];
+                    for (int i = 0; i < c.Length; i++) q[i] = P(c[i][0], c[i][1]);
+                    PolyS(sk, q);
+                });
+            foreach (Body2 rb in BodiesOf(e)) rb.Name = "Radial bracket#" + (k + 1);
+        }
+        // End rails, top and mid, from the inner end post to the ring posts.
+        for (int k = 0; k < 2; k++)
+        {
+            double th = k == 0 ? ang[0] : ang[n - 1];
+            Feature t = RadialMember(doc, front, axis, fr, th, re + P32 / 2, L.Rpost - re - P32, "End top rail " + (k + 1), p,
+                delegate (SketchManager sk, Func<double, double, double[]> P) { pipe(sk, P, 0, p.El + RailH - P32 / 2, P32, T32); });
+            foreach (Body2 b in BodiesOf(t)) b.Name = "End top rail#" + (k + 1);
+            Feature m2 = RadialMember(doc, front, axis, fr, th, re + P32 / 2, L.Rpost - re - P32 / 2 - P20 / 2, "End mid rail " + (k + 1), p,
+                delegate (SketchManager sk, Func<double, double, double[]> P) { pipe(sk, P, 0, p.El + MidH, P20, T20); });
+            foreach (Body2 b in BodiesOf(m2)) b.Name = "End mid rail#" + (k + 1);
+        }
+
+        int up = -1;
+        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+        {
+            var b = (Body2)o;
+            if (b.Name != "Deck") continue;
+            var bx = (double[])b.GetBodyBox();
+            for (int k = 0; k < 3; k++) if (Math.Abs(bx[k] - L.Ych) < 5e-4 && Math.Abs(bx[k + 3] - p.El) < 5e-4) up = k;
+        }
+        if (up < 0) throw new Exception("The deck of platform " + p.No + " is not at its elevation.");
+        // Posts: on every radial at the ring, and one at each end near the shell. Each direction is found in the
+        // sketch separately (the level sketch may be mirrored against the plan).
+        ExtrudeAt(doc, planes[1], p.El, L.PostH, true, "Rail post",
+            delegate (SketchManager s3)
+            {
+                var spots = new List<double[]>();
+                for (int i = 0; i < n; i++) spots.Add(new[] { L.Rpost, ang[i] });
+                spots.Add(new[] { re, ang[0] }); spots.Add(new[] { re, ang[n - 1] });
+                foreach (double[] sp in spots)
+                {
+                    double a = SketchAngle(s3, At(fr, 1.0, sp[1], 0));
+                    s3.CreateCircleByRadius(sp[0] * Math.Cos(a), sp[0] * Math.Sin(a), 0, P32 / 2);
+                    s3.CreateCircleByRadius(sp[0] * Math.Cos(a), sp[0] * Math.Sin(a), 0, P32 / 2 - T32);
+                }
+            }, up);
+
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        string chs = "ISMC 100 x 50 (IS 808)", sw0 = F(p.Sweep, 0) + " deg";
+        var info = new Dictionary<string, string[]>();
+        info["Deck"] = new[] { "Chequered plate deck, " + sw0, "OD " + Mm(p.Od) + " / ID " + Mm(p.Id) + " x 5 THK" };
+        info["Outer ring"] = new[] { "Outer ring, rolled, " + sw0, chs + ", web OD " + Mm(L.Rout * 2000) };
+        info["Radial bracket"] = new[] { "Radial bracket", chs + " x " + Mm(L.RadialL * 1000) + " LG" };
+        info["Frame member"] = new[] { "Inner frame member", chs + " x " + Mm(side * 1000) + " LG" };
+        info["Rail post"] = new[] { "Rail post", "32 NB (M) pipe x " + Mm(L.PostH * 1000) + " LG (IS 1239)" };
+        info["Top rail"] = new[] { "Top rail, rolled, " + sw0, "32 NB (M) pipe, centre dia " + Mm(L.Rpost * 2000) + " (IS 1239)" };
+        info["Mid rail"] = new[] { "Mid rail, rolled, " + sw0, "20 NB (M) pipe, centre dia " + Mm(L.Rpost * 2000) + " (IS 1239)" };
+        info["End top rail"] = new[] { "End top rail", "32 NB (M) pipe x " + Mm((L.Rpost - re - P32) * 1000) + " LG (IS 1239)" };
+        info["End mid rail"] = new[] { "End mid rail", "20 NB (M) pipe x " + Mm((L.Rpost - re - P32 / 2 - P20 / 2) * 1000) + " LG (IS 1239)" };
+        info["Toe flat"] = new[] { "Toe flat, rolled, " + sw0, "100 x 6 flat, ID " + Mm(L.Rout * 2000) };
+        DescribeCutList(doc, info, d.Density);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Platform " + p.No + " at EL " + F(p.El, 3) + " m (deck top), OD " + Mm(p.Od) + ", " + sw0 + " centred at " + F(p.At, 0) + " deg, to Veda standard A23 1067");
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
+        doc.ViewZoomtofit2();
+        var mp = (MassProperty)doc.Extension.CreateMassProperty();
+        mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
 
     // ---------------- Cage ladder ----------------
     // Veda standard A23 1067: stiles ISA 75 x 75 x 5; rungs 20 NB(M) x 450 LG at 300; brackets ISA 75 x 75 x 5 x 300 LG

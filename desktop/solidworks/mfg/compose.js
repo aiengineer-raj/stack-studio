@@ -605,7 +605,7 @@ function stage2(S, dd, report) {
 // braces / cleats / deck plate of Veda drawing A26 1071 (details X, Z, SR. NO. 59, slot details, cheq. plate layout).
 const PLT = {
   hexOffset: 231.5, chD: 100, chB: 50, chTw: 5, chTf: 7.5, deckT: 5, radials: 6, toeH: 100, toeT: 6, p32: 42.45, p20: 26.9,
-  railH: 1000, midH: 500,
+  railH: 1000, midH: 500, endGap: 100,   // part platforms: end post 100 clear of the shell (to confirm)
   plateLess: 10,          // A26 1071: platform 2950, cheq. plate 2940
   holeClear: 70,          // A26 1071: shell 862 OD, plate hole R501
   brace: { angle: 30, end: 30, slot: 25, slotW: 18, cleatW: 75, cleatH: 75, padH: 120, padT: 6, cleatT: 8, hole: 18, edge: 25, bolt: 'M16' }
@@ -619,8 +619,45 @@ function platformLayout(dd, p) {
   const rL = rs + B.padT + B.cleatW - B.edge;
   const run = rU - rL, ang = B.angle * Math.PI / 180;
   const yL = yU - run * Math.tan(ang);
+  const part = isPart(p), S = part ? p.sweep : 360, n = part ? Math.max(2, Math.ceil(S / 60 - 1e-9) + 1) : PLT.radials;
+  const dA = part ? S / (n - 1) : 60;
   return { rs, rout, rh, rin: p.id / 2, rpost: rout - PLT.chB / 2, radialL: rout - PLT.chTw - rs, rU, yU, rL, yL,
-    braceL: Math.round(run / Math.cos(ang)), rPlate: (p.od - PLT.plateLess) / 2, rHole: p.id / 2 + PLT.holeClear };
+    braceL: Math.round(run / Math.cos(ang)), rPlate: (p.od - PLT.plateLess) / 2, rHole: p.id / 2 + PLT.holeClear,
+    part, S, n, dA, frameL: 2 * rh * Math.sin(dA / 2 * Math.PI / 180) - PLT.chB, re: p.id / 2 + PLT.endGap };
+}
+
+// Part platforms (sweep under 360°), as StackToSolidWorks.cs builds them: centred on the angle p.at from the ladder line
+// (clockwise on the plan seen from above, the Veda plan sense), radials at both ends and no more than 60° apart, one
+// straight ISMC between each pair of radials, an end post 100 clear of the shell with top and mid rails back
+// to the ring posts at each end.
+function isPart(p) { return p.sweep != null && p.sweep < 360 - 1e-6; }
+function platSpan(p, aL) { const S = isPart(p) ? p.sweep : 360, c = aL + (Number(p.at) || 0); return { S, c, d1: c - S / 2, d2: c + S / 2 }; }
+function platRadials(p, aL) {
+  if (!isPart(p)) { const a = []; for (let i = 0; i < PLT.radials; i++) a.push((aL + 30 + 60 * i) % 360); return a; }
+  const { S, d1 } = platSpan(p, aL), n = Math.max(2, Math.ceil(S / 60 - 1e-9) + 1), a = [];
+  for (let i = 0; i < n; i++) a.push(d1 + S * i / (n - 1));
+  return a;
+}
+function inSpan(p, aL, d, margin = 0) {
+  if (!isPart(p)) return true;
+  const { S, c } = platSpan(p, aL), x = (((d - c) % 360) + 540) % 360 - 180;
+  return Math.abs(x) <= S / 2 - margin;
+}
+// Arc a0 -> a1 (anticlockwise, sheet degrees) less an optional gap [g0, g1] (anticlockwise).
+function arcGap(S, c, r, a0, a1, gap, w, st) {
+  while (a1 <= a0) a1 += 360;
+  if (!gap) { S.arc(c, r, a0, a1, w, st); return; }
+  let g0 = gap[0], g1 = gap[1];
+  while (g1 < g0) g1 += 360;
+  while (g0 > a0) { g0 -= 360; g1 -= 360; }
+  let cur = a0;
+  for (let i = 0; i < 3; i++, g0 += 360, g1 += 360) {
+    if (g1 <= cur) continue;
+    if (g0 >= a1) break;
+    if (g0 > cur) S.arc(c, r, cur, Math.min(g0, a1), w, st);
+    cur = Math.max(cur, g1);
+  }
+  if (cur < a1) S.arc(c, r, cur, a1, w, st);
 }
 
 function ladderRl(dd) {
@@ -670,13 +707,14 @@ function stage3(S, dd, report, opts, elev) {
   const polar = (c, k, d, r, s = 0) => { const u = dir(d), v = [-u[1], u[0]]; return [c[0] + (u[0] * r + v[0] * s) * k, c[1] + (u[1] * r + v[1] * s) * k]; };
   const math = (d) => 180 - d;                                          // sheet math angle of plan direction d
   const radAngles = []; for (let i = 0; i < PLT.radials; i++) radAngles.push((aL + 30 + 60 * i) % 360);
-  const ladderAt = (p) => dd.ladder && dd.ladder.top >= p.el - 0.05 && dd.ladder.bottom < p.el;
+  const ladderAt = (p) => dd.ladder && dd.ladder.top >= p.el - 0.05 && dd.ladder.bottom < p.el && inSpan(p, aL, aL, 5);
   const quarter = Math.abs(((aL % 180) + 180) % 180) < 1e-6;           // ladder on the 0°-180° line: opening dims drawn
 
   // knee braces on the main elevation (both sides)
   if (elev) for (const p of plats) {
     const Lp = platformLayout(dd, p), el = p.el * 1000;
-    for (const sg of [-1, 1]) S.line([elev.ax + sg * Lp.rL * elev.k, elev.Y(el + Lp.yL)], [elev.ax + sg * Lp.rU * elev.k, elev.Y(el + Lp.yU)], LW.thin);
+    for (const sg of [-1, 1]) if (platRadials(p, aL).some((d) => Math.cos((d - aL - (sg < 0 ? 0 : 180)) * Math.PI / 180) > 0.97))
+      S.line([elev.ax + sg * Lp.rL * elev.k, elev.Y(el + Lp.yL)], [elev.ax + sg * Lp.rU * elev.k, elev.Y(el + Lp.yU)], LW.thin);
   }
   if (plats.length) {
     const p = plats.reduce((a, q) => (q.el > a.el ? q : a)), Lp = platformLayout(dd, p);
@@ -686,18 +724,76 @@ function stage3(S, dd, report, opts, elev) {
     // one plan and one cheq. plate layout for every platform that differs (width or shell size), top one first
     const planPlats = [];
     for (const q of plats.slice().sort((m, o) => o.el - m.el)) {
-      const Lq = platformLayout(dd, q), key = Math.round(q.od) + '|' + Math.round(Lq.rs) + '|' + (ladderAt(q) ? 1 : 0);
+      const Lq = platformLayout(dd, q), key = Math.round(q.od) + '|' + Math.round(Lq.rs) + '|' + (ladderAt(q) ? 1 : 0) + '|' + (Lq.part ? Math.round(q.sweep) + '@' + Math.round(Number(q.at) || 0) : 'full');
       const same = planPlats.find((e) => e.key === key);
       if (same) same.also.push(q.el); else planPlats.push({ p: q, key, also: [] });
     }
     for (const PP of planPlats) {
     const p = PP.p, Lp = platformLayout(dd, p), n = pickScale(p.od, 125), k = 1 / n, opening = ladderAt(p);
     const elTxt = [p.el].concat(PP.also).sort((m, o) => o - m).map((e) => '+' + fmt(e * 1000)).join(', ');
+    const sp = platSpan(p, aL), rads = platRadials(p, aL), pa0 = math(sp.d2), pa1 = math(sp.d1);   // sheet arc of the part platform
+    const gapOf = (op) => (op && op.gap ? [math(aL) + op.gap[0], math(aL) + op.gap[1]] : null);
+    const axes = (c, e) => {
+      for (const d of [0, 90]) S.line(polar(c, 1, d, -e), polar(c, 1, d, e), LW.thin, 'center');
+      for (const d of [0, 90, 180, 270]) { const q = polar(c, 1, d, e + 3.5); S.text([q[0], q[1] - 1.2], d + '°', TXT.label, 'C'); }
+    };
+    // a direction inside the sweep (or one of the given ones) nearest the side a leader's text sits on
+    const toward = (want, list) => {
+      const cand = list || Array.from({ length: 37 }, (_, i) => sp.d1 + sp.S * (0.06 + 0.88 * i / 36));
+      const dist = (d) => Math.abs((((d - want) % 360) + 540) % 360 - 180);
+      return cand.reduce((a, d) => (dist(d) < dist(a) ? d : a));
+    };
+    function partPlan(c, op) {
+      arcGap(S, c, Lp.rout * k, pa0, pa1, gapOf(op), LW.med);
+      if (op) for (const run of op.runs) S.poly(run.map((q) => polar(c, k, aL, q[0], q[1])), !op.gap, LW.med);
+      S.arc(c, (Lp.rout - PLT.chB) * k, pa0, pa1, LW.thin, 'hidden');                 // ring channel flange
+      S.circle(c, Lp.rs * k, LW.thick);                                               // shell
+      for (const d of [sp.d1, sp.d2]) S.line(polar(c, k, d, Lp.rin), polar(c, k, d, Lp.rout), LW.med);   // deck ends
+      S.poly(rads.map((d) => polar(c, k, d, Lp.rh)), false, LW.thin, 'hidden');      // inner frame, corners on the radials
+      rads.forEach((d, i) => {
+        const ss = i === 0 ? [0, PLT.chB] : i === rads.length - 1 ? [0, -PLT.chB] : [-PLT.chB / 2, PLT.chB / 2];   // end radials: flanges inwards
+        for (const s2 of ss) S.line(polar(c, k, d, Lp.rs + 2, s2), polar(c, k, d, Lp.rout - PLT.chTw, s2), LW.thin, 'hidden');
+        S.circle(polar(c, k, d, Lp.rpost), Math.max(0.5, PLT.p32 / 2 * k), LW.med);
+      });
+      for (const d of [sp.d1, sp.d2]) {                                               // end post and end rails
+        S.circle(polar(c, k, d, Lp.re), Math.max(0.5, PLT.p32 / 2 * k), LW.med);
+        S.line(polar(c, k, d, Lp.re + PLT.p32 / 2), polar(c, k, d, Lp.rpost - PLT.p32 / 2), LW.med);
+      }
+      axes(c, Lp.rout * k + 7);
+      const r1 = (Lp.rh + Lp.rout) / 2 * k;
+      S.angleMark(c, r1, math(rads[1]), math(rads[0]), fmt(Math.round(Lp.dA * 10) / 10) + '°');
+      S.dim([c[0] - Lp.rs * k, c[1]], [c[0] + Lp.rs * k, c[1]], 'h', c[1] - 3, 'Ø' + fmt(Math.round(Lp.rs * 2)) + ' OD', { noExt: true });
+      S.leader(polar(c, k, toward(150), Lp.rout), [c[0] + Lp.rout * k + 2, c[1] + Lp.rout * k * 0.45], ['R' + fmt(p.od / 2) + ' OUTER'], TXT.label, 1);
+      S.leader(polar(c, k, toward(135, rads), (Lp.rh + Lp.rout) / 2 + 60), [c[0] + Lp.rout * k + 2, c[1] + Lp.rout * k * 0.85],
+        [Lp.n + ' NOS. ISMC 100 RADIAL', 'ISMC 100 FRAME & RING'], TXT.label, 1, [S.pno('radial:' + p.el.toFixed(3)), S.pno('hex:' + p.el.toFixed(3)), S.pno('ring')]);
+      S.leader(polar(c, k, toward(225, rads), Lp.rpost), [c[0] + Lp.rout * k + 2, c[1] - Lp.rout * k * 0.8], [(Lp.n + 2) + ' NOS. 32 NB POSTS', 'END RAILS AT BOTH ENDS'], TXT.label, 1,
+        [S.pno('post'), S.pno('endtop:' + p.el.toFixed(3)), S.pno('endmid:' + p.el.toFixed(3))]);
+      S.leader(polar(c, k, toward(315), (Lp.rh + Lp.rout) / 2), [c[0] - Lp.rout * k - 2, c[1] - Lp.rout * k * 0.75], ['CHQ. PLATE ' + PLT.deckT + ' THK'], TXT.label, -1, [S.pno('chq:' + p.el.toFixed(3))]);
+      if (op) S.leader(polar(c, k, aL, (op.r0 + Lp.rout) / 2), [c[0] - Lp.rout * k - 2, c[1] + Lp.rout * k * 0.8], ['LADDER NO-1'], TXT.label, -1);
+      S.text([c[0], c[1] - Lp.rout * k - 20], fmt(p.sweep) + '° PLATFORM CENTRED AT ' + fmt(((sp.c % 360) + 360) % 360) + '°', TXT.label, 'C');
+    }
+    function partChq(c, R, op) {
+      arcGap(S, c, R * k, pa0, pa1, gapOf(op), LW.med);
+      if (op) for (const run of op.runs) S.poly(run.map((q) => polar(c, k, aL, q[0], q[1])), !op.gap, LW.med);
+      S.arc(c, Lp.rHole * k, pa0, pa1, LW.med);
+      for (const d of [sp.d1, sp.d2]) S.line(polar(c, k, d, Lp.rHole), polar(c, k, d, R), LW.med);
+      axes(c, R * k + 6);
+      const rm = (Lp.rHole + R) / 2;
+      for (let i = 1; i < 8; i++) {
+        const q = polar(c, k, sp.d1 + sp.S * i / 8, rm + (i % 2 ? 0.18 : -0.18) * (R - Lp.rHole)), rr = 2.6, poly = [];
+        for (let j = 0; j < 16; j++) poly.push([q[0] + rr * Math.cos(j * Math.PI / 8), q[1] + rr * Math.sin(j * Math.PI / 8)]);
+        S.circle(q, rr, LW.thin); S.hatch(poly, 45, 0.8); S.hatch(poly, -45, 0.8);
+      }
+      const hq = polar(c, k, toward(135), Lp.rHole);
+      S.leader(hq, [hq[0] + 14, hq[1] + 22], ['R' + fmt(Lp.rHole)], TXT.label, 1);
+      S.leader(polar(c, k, toward(160), R), [c[0] + R * k + 2, c[1] + R * k * 0.6], ['R' + fmt(R)], TXT.label, 1);
+    }
     // --- PLAN FOR PLATFORM AT +EL ---
     {
       S.group('pplan' + planPlats.indexOf(PP));
       const c = [295, 798];
       const op = opening ? ladderOpening(dd, Lp.rout) : null;
+      if (Lp.part) partPlan(c, op); else {
       if (op && op.gap) S.arc(c, Lp.rout * k, math(aL) + op.gap[1], math(aL) + op.gap[0] + 360, LW.med);
       else S.circle(c, Lp.rout * k, LW.med);
       if (op) for (const run of op.runs) S.poly(run.map((q) => polar(c, k, aL, q[0], q[1])), !op.gap, LW.med);
@@ -730,7 +826,8 @@ function stage3(S, dd, report, opts, elev) {
       S.leader(polar(c, k, radAngles[3], Lp.rpost), [c[0] + Lp.rout * k + 2, c[1] - Lp.rout * k * 0.8], [PLT.radials + ' NOS. 32 NB POSTS'], TXT.label, 1, [S.pno('post')]);
       S.leader(rq, [c[0] - Lp.rout * k - 2, c[1] - Lp.rout * k * 0.75], ['CHQ. PLATE ' + PLT.deckT + ' THK'], TXT.label, -1, [S.pno('chq:' + p.el.toFixed(3))]);
       if (op) S.leader(polar(c, k, aL, (op.r0 + Lp.rout) / 2), [c[0] - Lp.rout * k - 2, c[1] + Lp.rout * k * 0.8], ['LADDER NO-1'], TXT.label, -1);
-      S.title([c[0], c[1] - Lp.rout * k - 27], 'PLAN FOR PLATFORM', 4.5);
+      }
+      S.title([c[0], c[1] - Lp.rout * k - 27], 'PLAN FOR PLATFORM' + (Lp.part ? ' (' + fmt(p.sweep) + '°)' : ''), 4.5);
       S.title([c[0], c[1] - Lp.rout * k - 34], 'AT ' + elTxt + ' ELEVATION', 4.5);
       report.stage3.push('plan for platform at +' + fmt(p.el * 1000) + ' (1:' + n + ')' + (plats.length > 1 ? '; the other ' + (plats.length - 1) + ' platform(s) are built the same way and are not drawn separately' : ''));
     }
@@ -740,6 +837,7 @@ function stage3(S, dd, report, opts, elev) {
       S.group('chq' + planPlats.indexOf(PP));
       const c = [462, 798], R = Lp.rPlate;
       const op = opening ? ladderOpening(dd, R) : null;
+      if (Lp.part) partChq(c, R, op); else {
       if (op && op.gap) S.arc(c, R * k, math(aL) + op.gap[1], math(aL) + op.gap[0] + 360, LW.med);
       else S.circle(c, R * k, LW.med);
       if (op) for (const run of op.runs) S.poly(run.map((q) => polar(c, k, aL, q[0], q[1])), !op.gap, LW.med);
@@ -767,8 +865,10 @@ function stage3(S, dd, report, opts, elev) {
         S.dim(pw1, pw2, 'v', c[0] + sgx * ((op.r0 + R) / 2 * k), fmt(2 * op.w), { noExt: true });
         if (op.arcInside) S.leader(polar(c, k, aL + 0.01, op.rc + op.w), [pr[0] + sgx * 6, c[1] + R * k * 0.8], ['R' + fmt(op.w)], TXT.label, sgx);
       }
-      S.text([c[0], c[1] - R * k - 25], 'CHQ. PLATE ' + PLT.deckT + ' THK - 1 NO.', TXT.label, 'C');
-      S.balloon(null, [c[0] + 23, c[1] - R * k - 24], S.pno('chq:' + p.el.toFixed(3)));
+      }
+      const chqTxt = 'CHQ. PLATE ' + PLT.deckT + ' THK - 1 NO.' + (Lp.part ? ' (' + fmt(p.sweep) + '° SECTOR)' : '');
+      S.text([c[0], c[1] - R * k - 25], chqTxt, TXT.label, 'C');
+      S.balloon(null, [c[0] + Math.max(23, chqTxt.length * TXT.label * 0.34 + 5), c[1] - R * k - 24], S.pno('chq:' + p.el.toFixed(3)));
       S.title([c[0], c[1] - R * k - 33], 'CHQ. PLATE CUTTING LAYOUT', 4.5);
       if (planPlats.length > 1) S.text([c[0], c[1] - R * k - 39], '(PLATFORM AT ' + elTxt + ')', TXT.label, 'C');
       report.stage3.push('chequered plate cutting layout (plate ' + PLT.plateLess + ' less than the platform OD, hole ' + PLT.holeClear + ' clear of the shell: A26 1071)');
@@ -863,7 +963,7 @@ function stage3(S, dd, report, opts, elev) {
       S.leader([xs + 0.5, yc + B.padH / 2 * kk - 2], [xs - 6, yc + 22], ['PAD ' + fmt(B.padT) + ' THK'], TXT.label, -1, [S.pno('padY')]);
       S.text([xs - t * kk - 2, yc - 22], 'CHIMNEY', TXT.label, 'R');
       S.title([xs + 6, yc - 32], 'DETAIL AT- Y', 4.5);
-      S.text([xs + 6, yc - 38], 'RADIALS AT 30°, 90°, 150°, 210°, 270°, 330°', TXT.label, 'C');
+      S.text([xs + 6, yc - 38], plats.some(isPart) ? 'RADIALS AS PLATFORM PLAN(S)' : 'RADIALS AT 30°, 90°, 150°, 210°, 270°, 330°', TXT.label, 'C');
     }
 
     // --- DETAIL AT Z (brace cleat under the ring channel), 1:5 ---
@@ -912,7 +1012,7 @@ function stage3(S, dd, report, opts, elev) {
       for (const q of plats.slice().sort((m, o) => o.el - m.el)) {
         const Lq = platformLayout(dd, q);
         ty -= 5.5;
-        S.text([(x0 + x1) / 2, ty], (plats.length > 1 ? 'AT +' + fmt(q.el * 1000) + ': ' : '') + fmt(Lq.braceL) + ' C/C, ' + fmt(Lq.braceL + 2 * B.end) + ' LG. - QTY :- ' + PLT.radials + ' Nos.', TXT.label, 'C');
+        S.text([(x0 + x1) / 2, ty], (plats.length > 1 ? 'AT +' + fmt(q.el * 1000) + ': ' : '') + fmt(Lq.braceL) + ' C/C, ' + fmt(Lq.braceL + 2 * B.end) + ' LG. - QTY :- ' + Lq.n + ' Nos.', TXT.label, 'C');
       }
       S.title([(x0 + x1) / 2, ty - 8], 'DETAIL OF KNEE BRACE', 4.5);
       S.group('slot');
@@ -1085,22 +1185,28 @@ function buildBom(dd, opts) {
   let ringM = 0, topM = 0, midM = 0, toeM = 0;
   for (const p of (dd.platforms || []).slice().sort((m, n) => m.el - n.el)) {
     const Lp = platformLayout(dd, p), e = p.el.toFixed(3);
-    add('chq:' + e, 'CHQ. PLATE', 'OD ' + fmt(Lp.rPlate * 2) + ' x ID ' + fmt(Lp.rHole * 2) + ' x 5 THK', 'IS 2062', 1, Math.PI * (Lp.rPlate ** 2 - Lp.rHole ** 2) * 5 * RHO, 'CUT TO SUIT');
-    add('radial:' + e, 'CHANNEL', 'ISMC 100 x 50 x ' + fmt(Math.round(Lp.radialL)) + ' LG.', 'IS 808', PLT.radials, KGM.ismc100 * Lp.radialL / 1000);
-    const hexSide = Lp.rh - PLT.chB;
-    add('hex:' + e, 'CHANNEL', 'ISMC 100 x 50 x ' + fmt(Math.round(hexSide)) + ' LG.', 'IS 808', 6, KGM.ismc100 * hexSide / 1000);
+    const fr = Lp.S / 360, nR = Lp.n, sec = Lp.part ? ' (' + fmt(p.sweep) + '° SECTOR)' : '';
+    add('chq:' + e, 'CHQ. PLATE', 'OD ' + fmt(Lp.rPlate * 2) + ' x ID ' + fmt(Lp.rHole * 2) + ' x 5 THK' + sec, 'IS 2062', 1, Math.PI * (Lp.rPlate ** 2 - Lp.rHole ** 2) * 5 * RHO * fr, 'CUT TO SUIT');
+    add('radial:' + e, 'CHANNEL', 'ISMC 100 x 50 x ' + fmt(Math.round(Lp.radialL)) + ' LG.', 'IS 808', nR, KGM.ismc100 * Lp.radialL / 1000);
+    const hexSide = Lp.part ? Lp.frameL : Lp.rh - PLT.chB;
+    add('hex:' + e, 'CHANNEL', 'ISMC 100 x 50 x ' + fmt(Math.round(hexSide)) + ' LG.', 'IS 808', Lp.part ? nR - 1 : 6, KGM.ismc100 * hexSide / 1000);
     const bl = Lp.braceL + 2 * PLT.brace.end;
-    add('brace:' + e, 'ANGLE', 'ISA 75 x 75 x 5 THK x ' + fmt(bl) + ' LG.', 'IS 808', PLT.radials, KGM.isa75x5 * bl / 1000);
-    add('pad', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', PLT.radials, 120 * 75 * 6 * RHO);
-    add('cleatX', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', PLT.radials, 75 * 75 * 6 * RHO);
-    add('cleatZ', 'PLATE', '75 x 75 x 8 THK', 'IS 2062', PLT.radials, 75 * 75 * 8 * RHO);
-    add('padY', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', PLT.radials, 120 * 75 * 6 * RHO);
-    add('cleatY', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', PLT.radials, 75 * 75 * 6 * RHO);
-    add('pbolt', 'BOLT', 'M16 x 40 LG.', 'IS 1363', 2 * PLT.radials, null);
-    add('pnut', 'NUT', 'M16', 'IS 1364', 2 * PLT.radials, null);
-    add('pwasher', 'WASHER', 'M16', 'IS 2016', 4 * PLT.radials, null);
-    add('post', 'RAIL POST', '32 NB x (M) x 1000 LG.', 'IS 1239(M)', PLT.radials, pipeKgm(PLT.p32, 3.2));
-    ringM += 2 * Math.PI * (Lp.rout - PLT.chB / 2); topM += 2 * Math.PI * Lp.rpost; midM += 2 * Math.PI * Lp.rpost; toeM += 2 * Math.PI * Lp.rout;
+    add('brace:' + e, 'ANGLE', 'ISA 75 x 75 x 5 THK x ' + fmt(bl) + ' LG.', 'IS 808', nR, KGM.isa75x5 * bl / 1000);
+    add('pad', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', nR, 120 * 75 * 6 * RHO);
+    add('cleatX', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', nR, 75 * 75 * 6 * RHO);
+    add('cleatZ', 'PLATE', '75 x 75 x 8 THK', 'IS 2062', nR, 75 * 75 * 8 * RHO);
+    add('padY', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', nR, 120 * 75 * 6 * RHO);
+    add('cleatY', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', nR, 75 * 75 * 6 * RHO);
+    add('pbolt', 'BOLT', 'M16 x 40 LG.', 'IS 1363', 2 * nR, null);
+    add('pnut', 'NUT', 'M16', 'IS 1364', 2 * nR, null);
+    add('pwasher', 'WASHER', 'M16', 'IS 2016', 4 * nR, null);
+    add('post', 'RAIL POST', '32 NB x (M) x 1000 LG.', 'IS 1239(M)', nR + (Lp.part ? 2 : 0), pipeKgm(PLT.p32, 3.2));
+    if (Lp.part) {
+      const lt = Math.round(Lp.rpost - Lp.re - PLT.p32), lm = Math.round(Lp.rpost - Lp.re - PLT.p32 / 2 - PLT.p20 / 2);
+      add('endtop:' + e, 'END TOP RAIL', '32 NB x (M) x ' + fmt(lt) + ' LG.', 'IS 1239(M)', 2, pipeKgm(PLT.p32, 3.2) * lt / 1000);
+      add('endmid:' + e, 'END MID RAIL', '20 NB x (M) x ' + fmt(lm) + ' LG.', 'IS 1239(M)', 2, pipeKgm(PLT.p20, 2.6) * lm / 1000);
+    }
+    ringM += 2 * Math.PI * (Lp.rout - PLT.chB / 2) * fr; topM += 2 * Math.PI * Lp.rpost * fr; midM += 2 * Math.PI * Lp.rpost * fr; toeM += 2 * Math.PI * Lp.rout * fr;
   }
   if (dd.platforms && dd.platforms.length) {
     const m = (v) => upTo(v / 1000, 1);
@@ -1952,18 +2058,32 @@ function compose(dd, options) {
   for (const p of dd.platforms) {
     const el = p.el * 1000, rs = outerR(zones, p.el), ro = p.od / 2;
     const yd = Y(el);
-    for (const sg of [-1, 1]) {
-      S.rect(ax + sg * rs * k, yd - (P.deckT + P.chD) * k, ax + sg * ro * k, yd, LW.med);   // deck + ring channel
-      S.line([ax + sg * ro * k, yd], [ax + sg * ro * k, yd + P.railH * k], LW.med);          // post at the outer edge
-      S.line([ax + sg * ro * k, yd + P.toeH * k], [ax + sg * (ro - 60) * k, yd + P.toeH * k], LW.thin);
+    // reach of the platform each side of the axis in this view (ladder line on the left); a part platform covers
+    // only what its sweep projects to
+    let xl = -ro, xr = ro;
+    if (isPart(p)) {
+      const sp = platSpan(p, opts.angles.ladder), aL0 = opts.angles.ladder;
+      xl = Infinity; xr = -Infinity;
+      for (let i = 0; i <= 90; i++) {
+        const d = sp.d1 + sp.S * i / 90, cs = -Math.cos((d - aL0) * Math.PI / 180);
+        for (const r of [p.id / 2, ro]) { xl = Math.min(xl, r * cs); xr = Math.max(xr, r * cs); }
+      }
     }
-    S.line([X(-ro), yd + P.railH * k], [X(ro), yd + P.railH * k], LW.med);                 // top rail
-    S.line([X(-ro), yd + P.midH * k], [X(ro), yd + P.midH * k], LW.thin);                  // mid rail
+    for (const sg of [-1, 1]) {
+      const reach = sg < 0 ? -xl : xr;
+      if (reach <= rs + 1) continue;
+      S.rect(ax + sg * rs * k, yd - (P.deckT + P.chD) * k, ax + sg * reach * k, yd, LW.med);   // deck + ring channel
+      S.line([ax + sg * reach * k, yd], [ax + sg * reach * k, yd + P.railH * k], LW.med);          // post at the outer edge
+      S.line([ax + sg * reach * k, yd + P.toeH * k], [ax + sg * Math.max(rs, reach - 60) * k, yd + P.toeH * k], LW.thin);
+    }
+    S.line([X(xl), yd + P.railH * k], [X(xr), yd + P.railH * k], LW.med);                 // top rail
+    S.line([X(xl), yd + P.midH * k], [X(xr), yd + P.midH * k], LW.thin);                  // mid rail
     // level tag and dimensions
     S.line([X(-ro) - 2, yd], [X(-ro) - 30, yd], LW.thin);
     S.text([X(-ro) - 30, yd + 0.8], '+EL ' + fmt(p.el, 1) + 'M', TXT.label, 'L', 0, true);
-    S.dim([X(ro), yd], [X(ro), yd + P.railH * k], 'v', X(ro) + 6, fmt(P.railH));
-    S.dim([X(ro), yd], [X(ro), yd + P.midH * k], 'v', X(ro) + 3, fmt(P.midH), { noExt: true });
+    const xD = Math.max(xr, rs);
+    S.dim([X(xD), yd], [X(xD), yd + P.railH * k], 'v', X(xD) + 6, fmt(P.railH));
+    S.dim([X(xD), yd], [X(xD), yd + P.midH * k], 'v', X(xD) + 3, fmt(P.midH), { noExt: true });
     S.dim([X(-ro), Y(0)], [X(-ro), yd], 'v', regionLeft(ax, n) + 4, fmt(el), { noExt: true });
     S.line([X(-ro) - 1, yd], [regionLeft(ax, n) + 2, yd], LW.dim);
   }

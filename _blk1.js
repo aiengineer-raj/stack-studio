@@ -8418,7 +8418,7 @@ ${fmt(e.pos.y)}\r
         hole: clearanceHole(bg.boltDia)
       },
       platforms: ((result.geometryInfo && result.geometryInfo.platformDims) || []).filter((p) => p.el > 0)
-        .map((p) => ({ el: p.el, id: p.id * 1e3, od: p.od * 1e3, sweep: p.sweep, type: p.type })),
+        .map((p) => ({ el: p.el, id: p.id * 1e3, od: p.od * 1e3, sweep: p.sweep, at: Number(p.at) || 0, type: p.type })),
       ladder: (() => { const a = Number(g.ladderFromEl) || 0, c = Number(g.ladderToEl) || 0; return Math.abs(a - c) > 0.5 && !result.tower ? { bottom: Math.min(a, c), top: Math.max(a, c) } : null; })(),
       design: {
         windSpeed: i.wind.basicWindSpeed, designTemp: m.shellDesignTemp, corrosion: (m.corrosionInternal || 0) + (m.corrosionExternal || 0),

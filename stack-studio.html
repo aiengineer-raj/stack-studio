@@ -10674,7 +10674,7 @@ ${fmt(e.pos.y)}\r
         hole: clearanceHole(bg.boltDia)
       },
       platforms: ((result.geometryInfo && result.geometryInfo.platformDims) || []).filter((p) => p.el > 0)
-        .map((p) => ({ el: p.el, id: p.id * 1e3, od: p.od * 1e3, sweep: p.sweep, type: p.type })),
+        .map((p) => ({ el: p.el, id: p.id * 1e3, od: p.od * 1e3, sweep: p.sweep, at: Number(p.at) || 0, type: p.type })),
       ladder: (() => { const a = Number(g.ladderFromEl) || 0, c = Number(g.ladderToEl) || 0; return Math.abs(a - c) > 0.5 && !result.tower ? { bottom: Math.min(a, c), top: Math.max(a, c) } : null; })(),
       design: {
         windSpeed: i.wind.basicWindSpeed, designTemp: m.shellDesignTemp, corrosion: (m.corrosionInternal || 0) + (m.corrosionExternal || 0),
@@ -14106,8 +14106,11 @@ var COURSE_GAP = 0.38;
           recompute(function (d) { d.geometry.platforms[idx].el = v; });
         })));
         wrap.appendChild(field('Sweep angle', 'deg', numberInput(p.sweep, 15, function (v) {
-          recompute(function (d) { d.geometry.platforms[idx].sweep = v; });
+          recompute(function (d) { d.geometry.platforms[idx].sweep = Math.max(15, Math.min(360, v)); });
         })));
+        if (p.sweep < 360) wrap.appendChild(field('Centre angle', 'deg', numberInput(Number(p.at) || 0, 15, function (v) {
+          recompute(function (d) { d.geometry.platforms[idx].at = ((v % 360) + 360) % 360; });
+        }), { hint: 'Where the middle of this part platform sits on the plan, measured from the ladder line, clockwise seen from above (the Veda plan sense). 0 = centred on the ladder.' }));
         wrap.appendChild(field('Type', null, select(p.type, ['Service', 'Landing'], function (v) {
           recompute(function (d) { d.geometry.platforms[idx].type = v; });
         })));
@@ -16263,6 +16266,7 @@ var COURSE_GAP = 0.38;
     r.geometryInfo.platformDims.filter(function (p) { return p.el > 0; }).forEach(function (p) {
       var sw = p.sweep * Math.PI / 180, ro = p.od / 2, ri = p.id / 2, full = sw >= Math.PI * 2 - 1e-6;
       var pg = new THREE.Group();
+      if (!full) pg.rotation.y = -(Number(p.at) || 0) * Math.PI / 180 - sw / 2;   // centred on its centre angle, clockwise from the ladder seen from above
       var deck = new THREE.Mesh(new THREE.RingGeometry(ri, ro, 72, 1, 0, sw), DECKM());
       deck.rotation.x = -Math.PI / 2; deck.position.y = p.el; deck.castShadow = true; deck.receiveShadow = true;
       pg.add(deck);
@@ -18685,7 +18689,7 @@ var COURSE_GAP = 0.38;
           return Math.abs(a - b) > 0.5 && !(result.tower) ? { bottom: Math.min(a, b), top: Math.max(a, b) } : null;
         })(result.input.geometry),
         platforms: ((result.geometryInfo && result.geometryInfo.platformDims) || []).filter(function (p) { return p.el > 0; })
-          .map(function (p) { return { el: p.el, id: p.id * 1000, od: p.od * 1000, sweep: p.sweep }; }),
+          .map(function (p) { return { el: p.el, id: p.id * 1000, od: p.od * 1000, sweep: p.sweep, at: Number(p.at) || 0 }; }),
         base: (function (b, rb) {
           if (!b) return null;
           var d = b.boltDia;

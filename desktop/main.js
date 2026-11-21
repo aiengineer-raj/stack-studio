@@ -288,7 +288,7 @@ function solidWorksData(cad, asmFile, materialDb, ga) {
   ];
   for (const z of cad.zones) lines.push('zone=' + [z.elBottom, z.elTop, z.idBottom, z.idTop, z.t].map(n).join(';'));
   for (const f of cad.flanges || []) lines.push('flange=' + [f.el, f.od, f.id, f.t, f.pcd, f.n, f.hole, f.bolt].map(n).join(';'));
-  for (const p of cad.platforms || []) lines.push('platform=' + [p.el, p.id, p.od, p.sweep].map(n).join(';'));
+  for (const p of cad.platforms || []) lines.push('platform=' + [p.el, p.id, p.od, p.sweep, p.at || 0].map(n).join(';'));
   if (cad.ladder) lines.push('ladder=' + [cad.ladder.bottom, cad.ladder.top].map(n).join(';'));
   const b = cad.base;
   if (b) lines.push('base=' + [b.plateOd, b.plateId, b.plateT, b.topOd, b.topId, b.topT, b.gussetH, b.gussetT, b.gussetN,
