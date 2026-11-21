@@ -4058,54 +4058,30 @@
       modelGroup.add(lad);
     }
 
-    /* staircase — helical, not straight like the ladder: a real chimney
-       staircase needs a walkable slope, not a vertical climb. Follows the
-       shell's own taper (reusing the same elevation-to-radius approach as
-       the helical strakes below) at a fixed, reasonable pitch of 3 m rise
-       per full 360° turn -- not a structural design (this tool has no
-       stringer/tread sizing calculation), just enough geometry for a user
-       to see where the staircase runs relative to platforms and the shell. */
-    if (g.staircaseFromEl > g.staircaseToEl) {
-      var scFrom = g.staircaseToEl, scTo = g.staircaseFromEl;
-      var scRAt = function (y) {
-        var seg = r.segments.filter(function (s) { return y >= s.elBottom && y <= s.elTop; })[0] || r.segments[0];
-        var t = (y - seg.elBottom) / seg.length;
-        var rb = (seg.idBottom + 2 * seg.thickness) / 2000, rt = (seg.idTop + 2 * seg.thickness) / 2000;
-        return rb + (rt - rb) * t;
-      };
-      var scWalkOffset = 0.55; // m beyond the shell surface -- narrower than a platform, wider than the ladder's 0.16 m clearance
-      var scPitch = 3.0; // m of rise per full revolution
-      var scStep = 0.08; // sample spacing, m of rise -- fine enough for a smooth-looking helix
-      var stringerPts = [], railPts = [];
-      for (var sy = scFrom; sy <= scTo; sy += scStep) {
-        var scAng = ((sy - scFrom) / scPitch) * Math.PI * 2;
-        var scR = scRAt(sy) + scWalkOffset;
-        stringerPts.push(new THREE.Vector3(Math.cos(scAng) * scR, sy, Math.sin(scAng) * scR));
-        var railR = scR + 0.05;
-        railPts.push(new THREE.Vector3(Math.cos(scAng) * railR, sy + 0.9, Math.sin(scAng) * railR));
-      }
-      var scGroup = new THREE.Group();
-      var scMat = YEL();
-      if (stringerPts.length > 1) {
-        scGroup.add(new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stringerPts), Math.max(20, stringerPts.length), 0.03, 6, false), scMat));
-        scGroup.add(new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts), Math.max(20, railPts.length), 0.018, 6, false), scMat));
-      }
-      // Treads: short radial boxes at a fixed rise per tread (0.22 m,
-      // a typical industrial stair rise), each oriented to face along
-      // the direction of travel rather than all sharing one fixed rotation.
-      var treadRise = 0.22;
-      for (var ty = scFrom; ty <= scTo; ty += treadRise) {
-        var tAng = ((ty - scFrom) / scPitch) * Math.PI * 2;
-        var tR = scRAt(ty) + scWalkOffset;
-        var tread = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, scWalkOffset * 2),
-          DECKM());
-        tread.position.set(Math.cos(tAng) * tR, ty, Math.sin(tAng) * tR);
-        tread.rotation.y = -tAng; // face tangentially, matching the helix direction of travel at this point
+    /* spiral staircase: the Veda A27 1008 layout from the engine (Engine.stairLayout) -- cantilever steps on the shell,
+       posts on every second step, top and mid rails through the post tops */
+    var SLy = Engine.stairLayout ? Engine.stairLayout(r) : null;
+    if (SLy) {
+      var scGroup = new THREE.Group(), scMat = YEL(), topPts = [], midPts = [];
+      SLy.steps.forEach(function (st, i) {
+        var ang = st.a * Math.PI / 180, r0 = st.od / 2000, rm = r0 + (SLy.bracket + SLy.frameL / 2) / 1000, ro = r0 + (SLy.bracket + SLy.frameL) / 1000;
+        var tread = new THREE.Mesh(new THREE.BoxGeometry((SLy.bracket + SLy.frameL) / 1000, 0.055, (SLy.wOut + SLy.wIn) / 2000), DECKM());
+        tread.position.set(Math.cos(ang) * (r0 + (SLy.bracket + SLy.frameL) / 2000), st.z - 0.0275, Math.sin(ang) * (r0 + (SLy.bracket + SLy.frameL) / 2000));
+        tread.rotation.y = -ang;
         scGroup.add(tread);
-      }
-      scGroup.userData = { kind: 'staircase', elBottom: scFrom, order: 0, radial: 1.3 };
+        var rp = ro - 0.03;
+        if (i % SLy.postEvery === 0 || i === SLy.steps.length - 1) {
+          var post = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, SLy.postH / 1000, 8), scMat);
+          post.position.set(Math.cos(ang) * rp, st.z + SLy.postH / 2000, Math.sin(ang) * rp);
+          scGroup.add(post);
+        }
+        topPts.push(new THREE.Vector3(Math.cos(ang) * rp, st.z + SLy.postH / 1000, Math.sin(ang) * rp));
+        midPts.push(new THREE.Vector3(Math.cos(ang) * rp, st.z + SLy.midH / 1000, Math.sin(ang) * rp));
+      });
+      [[topPts, 0.021], [midPts, 0.017]].forEach(function (q) {
+        if (q[0].length > 1) scGroup.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(q[0]), q[0].length * 4, q[1], 6, false), scMat));
+      });
+      scGroup.userData = { kind: 'staircase', elBottom: SLy.bottom, order: 0, radial: 1.3 };
       modelGroup.add(scGroup);
     }
 
@@ -6402,6 +6378,8 @@
           };
         }),
         platformUnitWeight: result.input.allowances.platformUnitWeight,
+        stair: Engine.stairLayout ? (function (L) { if (!L) return null; return { bottom: L.bottom, top: L.topEl, n: L.n, rise: L.riseAdj, a0: L.start, dA: L.dA }; })(Engine.stairLayout(result)) : null,
+        stairLoadKg: (result.input.allowances.staircaseUnitWeight || 0) * Math.abs((result.input.geometry.staircaseFromEl || 0) - (result.input.geometry.staircaseToEl || 0)),
         strakeLoadKg: result.loads.reduce(function (s, l) { return s + (l.strakes || 0); }, 0),   // strakes in the dead load (strips taken straight)
         strakes: Engine.strakeLayout ? (function (L) { if (!L) return null; return { starts: L.starts, width: L.width, t: L.t, pitch: L.pitch, from: L.from, a0: L.a0, pieces: L.pieces }; })(Engine.strakeLayout(result)) : null,
         ladder: (function (g) {

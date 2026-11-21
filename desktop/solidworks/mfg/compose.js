@@ -1116,6 +1116,7 @@ function stage3(S, dd, report, opts, elev) {
 const RHO = 7.85e-6;                                    // kg/mm3
 const KGM = { ismc100: 9.56, isa75x5: 5.7 };           // IS 808 masses per metre (Veda BOM: 95.6 kg / 10 m, 41.01 kg / 6 x 1199)
 const pipeKgm = (od, t) => Math.PI * (od - t) * t * RHO * 1000;
+KGM.isa50x6 = 4.47;   // IS 808 ISA 50 x 50 x 6 (Veda A27 1008: 619.3 kg / 63 x 2200)
 const upTo = (v, step) => Math.ceil(v / step - 1e-9) * step;
 
 function buildBom(dd, opts) {
@@ -1180,6 +1181,23 @@ function buildBom(dd, opts) {
 
   // accessories (stage 5)
   if (opts.accessories !== false) notes.push(...accessoryBom(add, dd, opts));
+  if (dd.stair) {   // Veda A27 1008 sheet 2 rows; rails and toe flat on the wound length at the post line / step ends, rounded up to 500
+    const L = dd.stair, n = L.n, len = (dr) => { const h = (L.steps[n - 1].z - L.steps[0].z) * 1000, rm = (L.steps[0].od + L.steps[n - 1].od) / 4 + dr, ang = L.sweep * Math.PI / 180;
+      return Math.ceil(Math.sqrt(h * h + (ang * rm) ** 2) / 500) * 500; };
+    const rail = len(820), toe = len(850);
+    add('st1', 'PLATE', '350 X 50 X 6 THK', 'IS 2062', n, 350 * 50 * 6 * RHO);
+    add('st2', 'ANGLE', 'ISA 50 X 6 THK X 2200 LG.', 'IS 808', n, KGM.isa50x6 * 2.2, 'CUT TO SUIT');
+    add('st3', 'ANGLE', 'ISA 50 X 6 THK X 244 LG.', 'IS 808', 2 * n, KGM.isa50x6 * 0.244);
+    add('m16bolt', 'BOLT', 'M16 x 50 LG.', 'IS 1363', 2 * n, null);
+    add('pnut', 'NUT', 'M16', 'IS 1364', 2 * n, null);
+    add('pwasher', 'WASHER', 'M16', 'IS 2016', 4 * n, null);
+    add('st7', 'CHQ. PLATE', '790 x 290 x 5 THK.', 'IS 2062', n, 790 * 290 * 5 * RHO);
+    add('st8', 'TOP RAIL', '32 NB x (M) x ' + fmt(rail) + ' LG.', 'IS 1239(M)', 1, pipeKgm(42.4, 3.2) * rail / 1000, 'CUT TO SUIT');
+    add('st9', 'MIDDLE RAIL', '25 NB x (M) x ' + fmt(rail) + ' LG.', 'IS 1239(M)', 1, pipeKgm(33.7, 3.2) * rail / 1000, 'CUT TO SUIT');
+    add('st10', 'RAIL POST', '40 NB x (M) x 1000 LG.', 'IS 1239(M)', L.posts, pipeKgm(48.3, 3.2));
+    add('st11', 'TOE FLAT', '150 x 6 THK x ' + fmt(toe) + ' LG.', 'IS 2062', 1, 150 * 6 * toe * RHO, 'CUT TO SUIT');
+    add('st12', 'SUPPORT PLATE', '400 X 245 X 6 THK', 'IS 2062', 2, 400 * 245 * 6 * RHO);
+  }
   if (dd.strakes) dd.strakes.pieces.forEach((q, j) => {   // cut length along the shell (welded edge); weight on the mid-width length
     add('strake:' + j, 'FLAT (HELICAL STRAKE)', 'ISF ' + fmt(dd.strakes.width) + ' x ' + fmt(dd.strakes.t) + ' THK x ' + fmt(Math.round(q.lengthAtShell)) + ' LG.', 'IS 2062', dd.strakes.starts,
       dd.strakes.width * dd.strakes.t * q.lengthMid * RHO, 'BEND TO SUIT');
@@ -1360,10 +1378,135 @@ function accessoryBom(add, dd, opts) {
 // (stopped 150 clear of each flange and of the top). Rail k at EL z: a0 + 120 k + 360 (z - from) / pitch degrees from
 // the ladder line, clockwise seen from above. On the elevation (seen from 270°) a rail is drawn where it faces the
 // viewer or stands out past the shell outline.
+// ---------------- SPIRAL LADDER (staircase) as Veda A27 1008 sheet 2 ----------------
+// Layout from the engine (stairLayout): steps every rise, climbing at 60° on the development of the bottom shell OD,
+// starting at 270°; cantilever steps (bracket 6 THK, ISA 50 x 6 frame 800 long, 300 / 200 wide, 2 legs, chq. plate
+// 790 x 290/190 x 5); 40 NB posts on every second step, 32 NB top and 25 NB mid rails, 150 x 6 toe flat.
+function stairDetails(S, dd, report, opts, elev) {
+  const L = dd.stair, P = S.pno.bind(S), n = L.n;
+  S.group(null);   // elevation additions belong to no detail group
+  const sx = (deg, r) => -Math.cos(deg * Math.PI / 180) * r, front = (deg) => Math.cos((deg - 270) * Math.PI / 180);
+  // --- on the main elevation: steps that face the viewer (or stand out past the shell), the top rail ---
+  if (elev) {
+    const { ax, Y, k } = elev, x = (r) => ax + r * k;
+    let run = [];
+    const flush = () => { if (run.length > 1) S.poly(run, false, LW.thin); run = []; };
+    L.steps.forEach((st) => {
+      const rs = st.od / 2, x0 = sx(st.a, rs), x1 = sx(st.a, rs + 850), vis = front(st.a) > 0 || Math.abs(x1) > rs;
+      if (vis) {
+        const xa = front(st.a) > 0 ? x0 : Math.sign(x1) * rs;
+        S.line([x(xa), Y(st.z * 1000)], [x(x1), Y(st.z * 1000)], LW.thin);
+        run.push([x(sx(st.a, rs + 820)), Y(st.z * 1000 + 1000)]);
+      } else flush();
+    });
+    flush();
+    // leader from the step standing furthest out in the lower half, text further out on that side
+    let sm = L.steps[0];
+    for (const st of L.steps.slice(Math.floor(n / 4), Math.ceil(n / 2))) if (Math.abs(sx(st.a, st.od / 2 + 850)) > Math.abs(sx(sm.a, sm.od / 2 + 850))) sm = st;
+    const xo = sx(sm.a, sm.od / 2 + 850), sg = xo < 0 ? -1 : 1, q = [x(xo), Y(sm.z * 1000)];
+    S.leader(q, [q[0] + sg * 16, q[1] + 6], ['SPIRAL LADDER', '(SEE DETAILS)'], TXT.label, sg, [P('st7'), P('st8')]);
+  }
+  // --- STEP PLAN VIEW (1:10) ---
+  S.group('stairplan');
+  {
+    const k = 1 / 10, X = (u) => u * k, V = (v) => v * k;
+    const quad = (u0, h0, u1, h1) => [[X(u0), V(-h0)], [X(u1), V(-h1)], [X(u1), V(h1)], [X(u0), V(h0)]];
+    S.poly(quad(50, 100, 850, 150), true, LW.med);
+    S.poly(quad(56, 94, 844, 144), true, LW.thin, 'hidden');
+    S.poly([[X(50), V(-125)], [X(0), V(-125)], [X(0), V(125)], [X(50), V(125)]], false, LW.med);   // bracket
+    S.arc([X(-800), 0], 800 * k, -12, 12, LW.thin);                                                // shell
+    for (const v of [-55, 55]) S.circle([X(25), V(v)], 0.9, LW.thin);
+    S.circle([X(820), 0], 24 * k, LW.thin);
+    S.line([X(-20), 0], [X(870), 0], LW.thin, 'center');
+    const yb = V(-150) - 5;
+    S.dim([X(50), V(-150)], [X(100), V(-150)], 'h', yb, '50', { noExt: true });
+    S.dim([X(100), V(-150)], [X(800), V(-150)], 'h', yb, '700', { noExt: true });
+    S.dim([X(800), V(-150)], [X(850), V(-150)], 'h', yb, '50', { noExt: true });
+    S.dim([X(50), V(-150)], [X(850), V(-150)], 'h', yb - 6, '800');
+    S.dim([X(0), V(-150)], [X(50), V(-150)], 'h', yb - 6, '50', { noExt: true });
+    S.dim([X(850), V(-150)], [X(850), V(150)], 'v', X(850) + 5, '300');
+    S.dim([X(50), V(-100)], [X(50), V(100)], 'v', X(50) + 5, '200', { noExt: true });
+    S.dim([X(0), V(-125)], [X(0), V(125)], 'v', X(0) - 4, '250', { noExt: true });
+    S.dim([X(25), V(-55)], [X(25), V(55)], 'v', X(25) + 3, '110', { noExt: true });
+    S.leader([X(450), V(125)], [X(300), V(150) + 10], ['ISA 50 X 6 THK'], TXT.label, -1, [P('st2')]);
+    S.leader([X(0), V(-90)], [X(-10), V(-150) - 4], ['BRACKET - 6 THK', '50 W X 350 LG.'], TXT.label, -1, [P('st1')]);
+    S.leader([X(820), V(24)], [X(870), V(150) + 10], ['HAND RAILING'], TXT.label, 1, [P('st10')]);
+    S.title([X(425), yb - 15], 'STEP PLAN VIEW', 4.5);
+  }
+  // --- STEP ELEVATION VIEW and STEP SIDE VIEW (1:10) ---
+  S.group('stairelev');
+  {
+    const k = 1 / 10, X = (u) => u * k, Z = (z) => z * k;
+    S.rect(X(50), Z(-56), X(850), Z(0), LW.med);
+    S.line([X(55), Z(-5)], [X(845), Z(-5)], LW.thin, 'hidden');
+    for (const u of [56, 794]) S.rect(X(u), Z(-255), X(u + 50), Z(-11), LW.med);
+    S.rect(X(0), Z(-55), X(6), Z(-5), LW.med);
+    S.dim([X(50), Z(0)], [X(850), Z(0)], 'h', Z(0) + 8, '800');
+    S.dim([X(55), Z(0)], [X(845), Z(0)], 'h', Z(0) + 4, '790', { noExt: true });
+    S.dim([X(850), Z(-255)], [X(850), Z(0)], 'v', X(850) + 5, '250');
+    S.dim([X(106), Z(-255)], [X(106), Z(-56)], 'v', X(106) + 4, '200', { noExt: true });
+    S.leader([X(81), Z(-150)], [X(160), Z(-290)], ['ISA 50 X 6 THK'], TXT.label, 1, [P('st3')]);
+    S.leader([X(300), Z(0)], [X(200), Z(0) + 14], ['CHQ. PLATE 5 THK'], TXT.label, -1, [P('st7')]);
+    S.title([X(450), Z(-255) - 12], 'STEP ELEVATION VIEW', 4.5);
+    // side view (across the step at the shell end)
+    const x0 = X(1000), W = (v) => x0 + (v + 145) * k;
+    S.rect(W(-145), Z(-50), W(145), Z(0), LW.med);
+    S.rect(W(-145), Z(-255), W(-95), Z(-11), LW.thin);
+    for (const v of [-55, 55]) S.line([W(v), Z(-50)], [W(v), Z(0)], LW.thin, 'center');
+    S.dim([W(-145), Z(0)], [W(145), Z(0)], 'h', Z(0) + 6, '290');
+    S.dim([W(-55), Z(-50)], [W(55), Z(-50)], 'h', Z(-50) - 5, '110', { noExt: true });
+    S.dim([W(145), Z(-50)], [W(145), Z(0)], 'v', W(145) + 4, '50', { noExt: true });
+    S.leader([W(-55), Z(-25)], [W(-145) - 6, Z(-120)], ['Ø18 HOLES', '2 NOS.'], TXT.label, -1, [P('m16bolt'), P('pnut'), P('pwasher')]);
+    S.title([W(0), Z(-255) - 12], 'STEP SIDE VIEW', 4.5);
+  }
+  // --- CHQ. PLATE VIEW (1:10) ---
+  S.group('stairchq');
+  {
+    const k = 1 / 10, X = (u) => u * k, V = (v) => v * k;
+    S.poly([[X(0), V(-145)], [X(790), V(-95)], [X(790), V(95)], [X(0), V(145)]], true, LW.med);
+    const c = [X(380), 0], rr = 2.4, poly = [];
+    for (let j = 0; j < 16; j++) poly.push([c[0] + rr * Math.cos(j * Math.PI / 8), c[1] + rr * Math.sin(j * Math.PI / 8)]);
+    S.circle(c, rr, LW.thin); S.hatch(poly, 45, 0.8); S.hatch(poly, -45, 0.8);
+    S.dim([X(0), V(145)], [X(790), V(95)], 'h', V(145) + 5, '790');
+    S.dim([X(0), V(-145)], [X(0), V(145)], 'v', X(0) - 5, '290');
+    S.dim([X(790), V(-95)], [X(790), V(95)], 'v', X(790) + 5, '190');
+    S.leader([X(600), V(105)], [X(700), V(145) + 10], ['CHQ. PLATE 790 x 290/190 x 5 THK'], TXT.label, 1, [P('st7')]);
+    S.title([X(395), V(-145) - 10], 'CHQ. PLATE VIEW', 4.5);
+  }
+  // --- DEVELOPMENT OF SPIRAL LADDER: steps on the development of the bottom OD (0 at the start angle's 270°) ---
+  S.group('stairdev');
+  {
+    const W = Math.PI * L.devD, H = (L.topEl - L.bottom) * 1000, kD = Math.min(55 / W, 170 / H);
+    const X = (u) => u * kD, Yd = (z) => (z - L.bottom) * 1000 * kD, going = L.riseAdj / Math.tan(L.slope * Math.PI / 180);
+    S.rect(0, 0, X(W), Yd(L.topEl), LW.med);
+    for (let i = 1; i < 4; i++) S.line([X(W * i / 4), 0], [X(W * i / 4), Yd(L.topEl)], LW.thin);
+    const labels = [L.start, L.start + 90, L.start + 180, L.start + 270, L.start + 360].map((a) => fmt(((a % 360) + 360) % 360) + '°');
+    labels.forEach((t, i) => S.text([X(W * i / 4), -4], t, TXT.label, 'C'));
+    L.steps.forEach((st) => {
+      const u = ((((st.a - L.start) % 360) + 360) % 360) / 360 * W, y = Yd(st.z);
+      const u2 = Math.min(W, u + going);
+      S.line([X(u), y], [X(u2), y], LW.med);
+      S.line([X(u), y], [X(u), y - L.riseAdj * kD], LW.thin);
+    });
+    // shell zone joints across the development
+    for (const z of dd.zones) if (z.elBottom > L.bottom + 1e-6 && z.elBottom < L.topEl - 1e-6) S.line([0, Yd(z.elBottom)], [X(W), Yd(z.elBottom)], LW.thin);
+    S.dim([0, 0], [X(W), 0], 'h', -9, fmt(Math.round(W)));
+    S.dim([X(W), 0], [X(W), Yd(L.topEl)], 'v', X(W) + 6, fmt(Math.round(H)));
+    const s1 = L.steps[Math.min(4, n - 1)], u1 = ((((s1.a - L.start) % 360) + 360) % 360) / 360 * W;
+    S.dim([X(u1) + 4, Yd(s1.z) - L.riseAdj * kD], [X(u1) + 4, Yd(s1.z)], 'v', X(u1) + 8, fmt(Math.round(L.riseAdj)) + ' TYP.', { noExt: true });
+    S.text([X(W) / 2, -16], n + ' STEPS @ ' + fmt(Math.round(L.riseAdj)) + ' RISE, ' + L.slope + '° ON DEVELOPMENT OF Ø' + fmt(Math.round(L.devD)) + ' (BOTTOM OD)', TXT.label, 'C');
+    S.text([X(W) / 2, -21], 'START ' + fmt(L.start) + '°, ' + fmt(Math.round(L.sweep)) + '° TO THE TOP STEP, POSTS ON EVERY 2ND STEP (' + L.posts + ' NOS.)', TXT.label, 'C');
+    S.title([X(W) / 2, -29], 'DEVELOPMENT OF SPIRAL LADDER', 4.5);
+  }
+  S.group(null);
+  report.stair = { steps: n, rise: L.riseAdj, dA: L.dA, sweep: L.sweep, posts: L.posts };
+}
+
 function strakeAngle(St, zM, k) { return St.a0 + 360 * k / St.starts + 360 * (zM - St.from) * 1000 / St.pitch; }
 function strakeDetails(S, dd, report, opts, elev) {
   const St = dd.strakes, P = S.pno.bind(S), aL = (opts.angles && opts.angles.ladder) || 0;
   const pcs = St.pieces, zTop = pcs[pcs.length - 1].z1, zBot = pcs[0].z0;
+  S.group(null);   // elevation additions belong to no detail group
   const seen = (d) => Math.cos((d - 270) * Math.PI / 180);     // > 0: faces the viewer at 270°
   // runs of a rail drawn in an elevation: x(d, r) in paper, y(zM) in paper
   const railRuns = (x, y, q, kk, r, rOut, step) => {
@@ -1487,6 +1630,7 @@ function strakeDetails(S, dd, report, opts, elev) {
     S.text([0, -16], '0° = LADDER LINE, DEVELOPED ON SHELL OD', TXT.label, 'L');
     S.title([Math.max(...pcs.map((q) => Math.PI * (q.od0 + q.od1) / 2)) * kD / 2, -23], 'DEVELOPMENT OF HELICAL STRAKES', 4.5);
   }
+  S.group(null);
   report.strakes = { pieces: pcs.length, pitch: St.pitch, width: St.width, t: St.t };
 }
 
@@ -2298,12 +2442,14 @@ function compose(dd, options) {
   mark(opts.angles.samplingPort, 'SAMPLING PORT ' + opts.angles.samplingPort + '°', 14);
   for (const d of [90, 270]) { const p0 = at(d, rOd), p1 = at(d, rOd + 5); S.rect(Math.min(p0[0], p1[0]) - 0.4, Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]) + 0.4, Math.max(p0[1], p1[1]), LW.med); }
   { const p1 = at(90, rOd + 5); S.leader(p1, [p1[0] - 14, p1[1] + 6], ['LIFTING HOOK'], TXT.label, -1); }
+  if (dd.stair) mark(dd.stair.start, 'SPIRAL LADDER START ' + fmt(dd.stair.start) + '°', 34);
   S.title([pc[0], pc[1] - rOd - 36], 'PLAN');
 
   stage2(S, dd, report);
   stage3(S, dd, report, opts, { ax, Y, k });
   if (opts.accessories !== false) stage5(S, dd, report, opts, { ax, Y, k });
   if (dd.strakes) strakeDetails(S, dd, report, opts, { ax, Y, k });
+  if (dd.stair) stairDetails(S, dd, report, opts, { ax, Y, k });
 
   // ---------------- NOTES, DESIGN DATA, DATA FOR FOUNDATION DESIGN (bottom middle) ----------------
   S.group('notes');

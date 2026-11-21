@@ -79,6 +79,7 @@ var Engine = (() => {
     comboShear: () => comboShear,
     compareStrakeOptions: () => compareStrakeOptions,
     strakeLayout: () => strakeLayout,
+    stairLayout: () => stairLayout,
     computeLoads: () => computeLoads,
     countBySeverity: () => countBySeverity,
     curvature: () => curvature,
@@ -8434,6 +8435,32 @@ ${fmt(e.pos.y)}\r
     return { starts: 3, width, t, pitch, from, top, clear: STRAKE_CLEAR, a0: STRAKE_A0, pieces,
       angleAt: (z, k) => STRAKE_A0 + 120 * k + 360 * (z - from) * 1000 / pitch };
   }
+  /* Spiral staircase ("spiral ladder") as Veda A27 1008 sheet 2: cantilever steps bolted to brackets welded on the
+   * shell, one every 250 mm of rise, wound so that the steps climb at 60 deg on the development of the shell at its
+   * bottom OD (A27 1008: 6045 = pi x 1924 for 360 deg); start at 270 deg (A27 1008 plan). Each step: bracket 6 THK bent
+   * 50-250-50 x 50 W, ISA 50 x 6 frame 800 long, 300 wide outside and 200 at the shell, two ISA 50 x 6 legs 244 long,
+   * chequered plate 790 x 290/190 x 5, 2 M16 x 50 bolts. Handrail outside: 40 NB posts 1000 high on every second step,
+   * 32 NB top rail, 25 NB mid rail, 150 x 6 toe flat. Steps from the bottom level up to one rise below the top level
+   * (the top platform is the last step). Plan angles in the Veda sense (0 = ladder line, clockwise seen from above). */
+  const STAIR = { rise: 250, slope: 60, start: 270, bracket: 50, frameL: 800, wOut: 300, wIn: 200, plateL: 790, plateWOut: 290, plateWIn: 190,
+    plateT: 5, ang: 50, angT: 6, legL: 244, brW: 250, brH: 50, brT: 6, postEvery: 2, postH: 1000, midH: 500, toeH: 150, toeT: 6 };
+  function stairLayout(result) {
+    const g = result.input.geometry, top = Math.max(g.staircaseFromEl || 0, g.staircaseToEl || 0), bot = Math.min(g.staircaseFromEl || 0, g.staircaseToEl || 0);
+    if (!(top - bot > 0.5)) return null;
+    const zones = result.zones.slice().sort((p, q) => p.elBottom - q.elBottom);
+    const odAt = (el) => {
+      const z = zones.find((q) => el >= q.elBottom - 1e-9 && el <= q.elTop + 1e-9) || (el < zones[0].elBottom ? zones[0] : zones[zones.length - 1]);
+      const f = (el - z.elBottom) / Math.max(z.elTop - z.elBottom, 1e-9);
+      return z.bottomId + (z.topId - z.bottomId) * f + 2 * z.thickness;
+    };
+    const n = Math.max(1, Math.round((top - bot) * 1000 / STAIR.rise)), rise = (top - bot) * 1000 / n;
+    const devD = odAt(Math.max(bot, zones[0].elBottom));                                 // development diameter (A27 1008: bottom OD 1924)
+    const dA = (rise / Math.tan(STAIR.slope * Math.PI / 180)) / (devD / 2) * 180 / Math.PI;   // deg per step
+    const steps = [];
+    for (let i = 0; i < n; i++) { const z = bot + i * rise / 1000; steps.push({ z, a: STAIR.start + i * dA, od: odAt(z) }); }
+    return { ...STAIR, bottom: bot, topEl: top, n, riseAdj: rise, devD, dA, sweep: dA * (n - 1), steps,
+      posts: steps.filter((q, i) => i % STAIR.postEvery === 0 || i === n - 1).length };
+  }
   function clearanceHole(d) { return d + (d <= 14 ? 1 : d <= 24 ? 2 : 3); }
   function drawingData(result) {
     const i = result.input, g = i.geometry, m = i.materials, b = result.base, bg = b.geometry;
@@ -8444,6 +8471,7 @@ ${fmt(e.pos.y)}\r
       baseElevation: g.baseElevation,
       zones: result.zones.map((z) => ({ index: z.index, elBottom: z.elBottom, elTop: z.elTop, idBottom: z.bottomId, idTop: z.topId, t: z.thickness, type: z.type })),
       flanges: (result.flanges || []).map((f) => ({ el: f.el, od: f.outerDia, id: f.innerDia, t: f.thickness, pcd: f.pcd, n: f.boltCount, bolt: f.boltSize, hole: clearanceHole(f.boltSize) })),
+      stair: stairLayout(result),
       strakes: (() => { const L = strakeLayout(result); if (!L) return null; const { angleAt, ...rest } = L; return rest; })(),
       base: {
         plateOd: bg.basePlateOd, plateId: bg.basePlateId, plateT: bg.basePlateThickness,

@@ -290,6 +290,7 @@ function solidWorksData(cad, asmFile, materialDb, ga) {
   for (const f of cad.flanges || []) lines.push('flange=' + [f.el, f.od, f.id, f.t, f.pcd, f.n, f.hole, f.bolt].map(n).join(';'));
   for (const p of cad.platforms || []) lines.push('platform=' + [p.el, p.id, p.od, p.sweep, p.at || 0].map(n).join(';'));
   if (cad.ladder) lines.push('ladder=' + [cad.ladder.bottom, cad.ladder.top].map(n).join(';'));
+  if (cad.stair) lines.push('stair=' + [cad.stair.bottom, cad.stair.n, cad.stair.rise, cad.stair.a0, cad.stair.dA].map(n).join(';'));   // spiral staircase: bottom EL (m), steps, rise (mm), first step and step angle (deg from the ladder line, clockwise)
   if (cad.strakes) {   // helical strakes: rails, projection, thickness, pitch (mm), start EL (m), angle at the start (deg from the ladder, clockwise)
     lines.push('strakes=' + [cad.strakes.starts, cad.strakes.width, cad.strakes.t, cad.strakes.pitch, cad.strakes.from, cad.strakes.a0].map(n).join(';'));
     for (const q of cad.strakes.pieces) lines.push('strake=' + [q.z0, q.z1, q.od0, q.od1].map(n).join(';'));
@@ -446,7 +447,7 @@ async function buildSolidWorksModel() {
   swBusy = true;
   buildMenu();
   if (win) win.setProgressBar(2);   // Windows taskbar: busy
-  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''}${cad.ladder ? ', the ladder' : ''}, the assembly and the GA drawing... (SOLIDWORKS opens if it is not running; a full chimney takes 10-20 minutes)`);
+  sendPage('busy-note', `Building the chimney in SOLIDWORKS: ${nSec} section parts${cad.base ? ', the base' : ''}${(cad.platforms || []).length ? ', ' + cad.platforms.length + ' platform(s)' : ''}${cad.ladder ? ', the ladder' : ''}${cad.stair ? ', the spiral staircase' : ''}, the assembly and the GA drawing... (SOLIDWORKS opens if it is not running; a full chimney takes 10-20 minutes)`);
   let lines;
   try {
     const db = solidWorksMaterialDb(cad.steelDensity);
@@ -475,7 +476,9 @@ async function buildSolidWorksModel() {
   const kg = (v) => Math.round(v).toLocaleString('en-IN');
   const pct = (a, b) => (b > 0 ? (a - b) / b * 100 : NaN);
   const strPart = parts.find((p) => p.no === 'Strakes');   // swept along helices: SOLIDWORKS approximates the helix, so it is held to 0.5 % not 0.01 %
-  const worst = Math.max(...parts.filter((p) => p !== strPart).map((p) => Math.abs(pct(p.volume, p.expected))));
+  const stPart = parts.find((p) => p.no === 'Staircase');   // rails wound on a tapered shell: held to 1 %
+  const worst = Math.max(...parts.filter((p) => p !== strPart && p !== stPart).map((p) => Math.abs(pct(p.volume, p.expected))));
+  const stOk = !stPart || Math.abs(pct(stPart.volume, stPart.expected)) < 1;
   const strOk = !strPart || Math.abs(pct(strPart.volume, strPart.expected)) < 0.5;
   const strExpKg = strPart ? strPart.expected * rho : 0;
   const exp = expectedSteel(cad);
@@ -496,11 +499,11 @@ async function buildSolidWorksModel() {
   const gaErr = lines.find((l) => l.startsWith('GAERR|'));
   const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
   const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
-  const ok = worst < 0.01 && strOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
+  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',
-    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}${ladPart ? ', the ladder' : ''}${strPart ? ', the helical strakes' : ''}) and every part matches the design.`
+    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}${ladPart ? ', the ladder' : ''}${stPart ? ', the spiral staircase' : ''}${strPart ? ', the helical strakes' : ''}) and every part matches the design.`
       : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
       `Assembly: ${asmLine[1]}`,
@@ -523,6 +526,9 @@ async function buildSolidWorksModel() {
         : gaErr ? ['', 'The GA drawing could not be made: ' + gaErr.slice(6)] : []),
       ...(mfgLine.length ? [`Manufacturing drawing: ${mfgLine[1]} (A0, ${mfgLine[3]} dimensions, ${mfgLine[4]} notes; PDF copy next to it).`]
         : mfgErr ? ['The manufacturing drawing could not be made: ' + mfgErr.slice(7)] : mfgComposeError ? ['The manufacturing drawing could not be composed: ' + mfgComposeError] : []),
+      ...(stPart ? [
+        `Spiral staircase ${kg(stPart.mass)} kg in the model (Veda A27 1008: ${cad.stair.n} steps at ${Math.round(cad.stair.rise)} rise, posts, rails and toe flat) against ${kg(stPart.expected * rho)} kg expected. The calculation allows ${kg(cad.stairLoadKg || 0)} kg (staircase unit weight x height).`
+      ] : []),
       ...(strPart ? [
         `Helical strakes ${kg(strPart.mass)} kg in the model (${cad.strakes.starts} rails ${cad.strakes.width} x ${cad.strakes.t}, pitch ${cad.strakes.pitch}, ${cad.strakes.pieces.length} piece(s) between flanges) against ${kg(strExpKg)} kg for the helical length. The calculation's dead load counts ${kg(cad.strakeLoadKg || 0)} kg (strips taken straight, over the whole top third).`
       ] : []),

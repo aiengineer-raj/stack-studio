@@ -41,11 +41,14 @@ public static class StackToSolidWorks
     public class Ladder { public double Bottom, Top; }
     // Helical strakes: Rails (3), Width (projection), T (thickness), Pitch in mm; From = EL where the winding starts (m);
     // A0 = angle of rail 1 at From (deg from the ladder line, clockwise seen from above); pieces between flange joints.
+    // Spiral staircase (Veda A27 1008): bottom EL (m), steps, rise (mm), first-step angle and angle per step (deg from the ladder line, clockwise from above)
+    public class Stair { public double Bottom, Rise, A0, DA; public int N; }
     public class Strakes { public int Rails; public double Width, T, Pitch, From, A0; public List<double[]> Pieces = new List<double[]>(); }   // piece: z0, z1 (m), od0, od1 (mm)
     public class Data
     {
         public Ladder Ladder;
         public Strakes Strakes;
+        public Stair Stair;
         public BaseChair Base;
         public List<Platform> Platforms = new List<Platform>();
         public string Name = "Stack", MaterialDb = "", Material = "", Asm = "";
@@ -91,6 +94,12 @@ public static class StackToSolidWorks
                 else if (key == "tbspec") d.Ga.TbSpec = val;
                 else if (key == "tblogo") d.Ga.TbLogo = val;
                 else { int sc = val.IndexOf(';'); if (sc > 0) d.Ga.Props.Add(new[] { val.Substring(0, sc), val.Substring(sc + 1) }); }
+            }
+            else if (key == "stair")
+            {
+                if (f.Length != 5) throw new Exception("Bad stair line: " + line);
+                d.Stair = new Stair { Bottom = Num(f[0]), N = (int)Num(f[1]), Rise = Num(f[2]), A0 = Num(f[3]), DA = Num(f[4]) };
+                if (!(d.Stair.N >= 1 && d.Stair.Rise > 0)) throw new Exception("Staircase with impossible size: " + line);
             }
             else if (key == "strakes")
             {
@@ -1455,6 +1464,289 @@ public static class StackToSolidWorks
         return doc;
     }
 
+    // ---------------- Spiral staircase (Veda A27 1008 sheet 2) ----------------
+    // Step (u = out from the shell surface, v = across, + in the climbing direction), mm: bracket 6 THK bent 50-250-50,
+    // 50 high, against the shell (u 0-50); ISA 50 x 6 frame from u 50 (200 wide) to u 850 (300 wide), modelled as its
+    // web (6 x 50 deep) and flange (50 x 6) rings under the plate; chequered plate 790 x 190/290 x 5 on top (u 55-845);
+    // two ISA 50 x 6 legs 244 long hanging at the trailing side, at the shell end and the outer end. 40 NB post 1000
+    // high at u 820 on every second step and the last. Top rail 32 NB at +1000 and mid rail 25 NB at +500 through the
+    // post centres, toe flat 150 x 6 outside the step ends, all wound as helices of the stair pitch.
+    const double SPostOD = 0.0483, SPostT = 0.0032, SMidOD = 0.0337, SMidT = 0.0032, SPostU = 0.820, SOutU = 0.850, SToeH = 0.150, SToeT = 0.006;
+    static double[][] Quad(double u0, double hw0, double u1, double hw1) { return new[] { new[] { u0, -hw0 }, new[] { u1, -hw1 }, new[] { u1, hw1 }, new[] { u0, hw0 } }; }
+    // convex polygon (anticlockwise in u, v) moved inwards by d
+    static double[][] Inset(double[][] q, double d)
+    {
+        int n = q.Length; var lines = new double[n][];
+        for (int i = 0; i < n; i++)
+        {
+            double[] a = q[i], b = q[(i + 1) % n];
+            double dx = b[0] - a[0], dy = b[1] - a[1], L = Math.Sqrt(dx * dx + dy * dy), nx = -dy / L, ny = dx / L;   // left normal = inwards
+            lines[i] = new[] { a[0] + nx * d, a[1] + ny * d, dx, dy };
+        }
+        var r = new double[n][];
+        for (int i = 0; i < n; i++)
+        {
+            double[] l1 = lines[(i + n - 1) % n], l2 = lines[i];
+            double den = l1[2] * l2[3] - l1[3] * l2[2];
+            double t = ((l2[0] - l1[0]) * l2[3] - (l2[1] - l1[1]) * l2[2]) / den;
+            r[i] = new[] { l1[0] + l1[2] * t, l1[1] + l1[3] * t };
+        }
+        return r;
+    }
+    static double[][] StepFrame() { return Quad(0.050, 0.100, 0.850, 0.150); }
+    static double[][] StepPlate() { return Quad(0.055, 0.095, 0.845, 0.145); }
+    static double[][] StepLeg(double u, int sgnU, double hwAt) { double v = -hwAt + 0.006, a = 0.050, t = 0.006; return new[] { new[] { u, v }, new[] { u + sgnU * a, v }, new[] { u + sgnU * a, v + t }, new[] { u + sgnU * t, v + t }, new[] { u + sgnU * t, v + a }, new[] { u, v + a } }; }
+    static double[][] StepBracket() { return new[] { new[] { 0.0, -0.125 }, new[] { 0.050, -0.125 }, new[] { 0.050, -0.119 }, new[] { 0.006, -0.119 }, new[] { 0.006, 0.119 }, new[] { 0.050, 0.119 }, new[] { 0.050, 0.125 }, new[] { 0.0, 0.125 } }; }
+    static double StairPitch(Stair st) { return st.Rise / 1000 * 360 / st.DA; }
+    static double StairAngle(Stair st, double z) { return (st.A0 + st.DA * (z - st.Bottom) * 1000 / st.Rise) * Math.PI / 180; }
+    static double StairTop(Stair st) { return st.Bottom + (st.N - 1) * st.Rise / 1000; }
+    static int StairPosts(Stair st) { int k = 0; for (int i = 0; i < st.N; i++) if (i % 2 == 0 || i == st.N - 1) k++; return k; }
+    static double ShellR(Data d, double z) { double lo = double.MaxValue, hi = double.MinValue; foreach (Zone q in d.Zones) { lo = Math.Min(lo, q.ElBottom); hi = Math.Max(hi, q.ElTop); } return OuterR(d.Zones, Math.Max(lo, Math.Min(hi, z))); }
+    // rail runs between shell zone joints (each one radius change rate), in step elevations
+    static List<double[]> StairRuns(Data d)
+    {
+        Stair st = d.Stair; double a = st.Bottom, b = StairTop(st);
+        var cuts = new List<double> { a };
+        foreach (Zone z in d.Zones) if (z.ElBottom > a + 1e-6 && z.ElBottom < b - 1e-6) cuts.Add(z.ElBottom);
+        cuts.Sort();
+        cuts.Add(b);
+        var r = new List<double[]>();
+        for (int i = 0; i + 1 < cuts.Count; i++) r.Add(new[] { cuts[i], cuts[i + 1] });
+        return r;
+    }
+    static double HelixLen(double h, double rm, double p) { return h * Math.Sqrt(1 + Sq(2 * Math.PI * rm / p)); }
+    public static double StairVolume(Data d)
+    {
+        Stair st = d.Stair; double p = StairPitch(st);
+        double[][] FR = StepFrame(), F6 = Inset(FR, 0.006), F50 = Inset(FR, 0.050);
+        double step = PolyArea(StepPlate()) * 0.005 + (PolyArea(FR) - PolyArea(F6)) * 0.050 + (PolyArea(F6) - PolyArea(F50)) * 0.006
+            + 2 * PolyArea(StepLeg(0.056, 1, 0.1)) * 0.244 + PolyArea(StepBracket()) * 0.050;
+        double v = st.N * step + StairPosts(st) * PipeA(SPostOD, SPostT) * 1.0;
+        foreach (double[] run in StairRuns(d))
+        {
+            double h = run[1] - run[0], rs = (ShellR(d, run[0]) + ShellR(d, run[1])) / 2;
+            v += (PipeA(P32, T32) + PipeA(SMidOD, SMidT)) * HelixLen(h, rs + SPostU, p) + SToeH * SToeT * HelixLen(h, rs + SOutU + SToeT / 2, p);
+        }
+        return v;
+    }
+    static ModelDoc2 BuildStaircase(ISldWorks sw, string template, Data d, string file, out double mass, out double volume)
+    {
+        Stair st = d.Stair;
+        var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
+        List<Feature> planes = Planes(doc);
+        doc.FeatureManager.InsertWeldmentFeature();
+        doc.ClearSelection2(true);
+        if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        Feature axis = Last(doc);
+        axis.Name = "Stack axis";
+        Feature front = planes[0];
+        doc.ClearSelection2(true);
+        front.Select2(false, 0);
+        doc.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(doc.SketchManager);
+        doc.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0); }
+        int up = 0; for (int k = 1; k < 3; k++) if (Math.Abs(fr.Up[k]) > Math.Abs(fr.Up[up])) up = k;
+
+        // ---- step 1 (the lowest), drawn in level sketches in its own position ----
+        double z0 = st.Bottom, th0 = StairAngle(st, z0), r0 = ShellR(d, z0);
+        Func<SketchManager, double[][], double[][]> toSk = delegate (SketchManager sk, double[][] q)
+        {
+            double ar = SketchAngle(sk, At(fr, 1, th0, 0)), at = SketchAngle(sk, At(fr, 1, th0 + Math.PI / 2, 0));
+            var o = new double[q.Length][];
+            for (int i = 0; i < q.Length; i++) o[i] = new[] { (r0 + q[i][0]) * Math.Cos(ar) + q[i][1] * Math.Cos(at), (r0 + q[i][0]) * Math.Sin(ar) + q[i][1] * Math.Sin(at) };
+            return o;
+        };
+        Action<SketchManager, double[][]> poly = delegate (SketchManager sk, double[][] q)
+        {
+            double[][] o = toSk(sk, q);
+            for (int i = 0; i < o.Length; i++) sk.CreateLine(o[i][0], o[i][1], 0, o[(i + 1) % o.Length][0], o[(i + 1) % o.Length][1], 0);
+        };
+        double[][] FR = StepFrame(), F6 = Inset(FR, 0.006), F50 = Inset(FR, 0.050);
+        var parts = new List<string>();
+        Action<Feature> keep = delegate (Feature f) { foreach (Body2 b in BodiesOf(f)) parts.Add(b.Name); };
+        keep(ExtrudeAt(doc, planes[1], z0, 0.005, false, "Step plate", delegate (SketchManager sk) { poly(sk, StepPlate()); }, up));
+        keep(ExtrudeAt(doc, planes[1], z0 - 0.005, 0.050, false, "Step frame web", delegate (SketchManager sk) { poly(sk, FR); poly(sk, F6); }, up));
+        keep(ExtrudeAt(doc, planes[1], z0 - 0.005, 0.006, false, "Step frame flange", delegate (SketchManager sk) { poly(sk, F6); poly(sk, F50); }, up));
+        keep(ExtrudeAt(doc, planes[1], z0 - 0.011, 0.244, false, "Step leg", delegate (SketchManager sk) { poly(sk, StepLeg(0.056, 1, 0.1 + 0.006 * 0.05 / 0.8)); poly(sk, StepLeg(0.844, -1, 0.15 - 0.006 * 0.05 / 0.8)); }, up));
+        keep(ExtrudeAt(doc, planes[1], z0 - 0.005, 0.050, false, "Step bracket", delegate (SketchManager sk) { poly(sk, StepBracket()); }, up));
+        Feature post0 = ExtrudeAt(doc, planes[1], z0, 1.0, true, "Rail post", delegate (SketchManager sk)
+        {
+            double[] c = toSk(sk, new[] { new[] { SPostU, 0.0 } })[0];
+            sk.CreateCircleByRadius(c[0], c[1], 0, SPostOD / 2); sk.CreateCircleByRadius(c[0], c[1], 0, SPostOD / 2 - SPostT);
+        }, up);
+        var postNames = new List<string>(); foreach (Body2 b in BodiesOf(post0)) postNames.Add(b.Name);
+
+        // ---- the other steps: Move/Copy of step 1, rotated about the axis and raised (and moved out on a cone) ----
+        // The rotation sense and whether SOLIDWORKS rotates before or after translating are found on the first copy
+        // (the plate's centre must land where it should) and kept.
+        Func<double, double, double[]> plateCentre = delegate (double z, double th) { return At(fr, ShellR(d, z) + 0.4774, th, z - 0.0025); };
+        int sense = 0, order = 0, tmode = -1; bool orderKnown = false;
+        var known = new HashSet<string>();
+        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false)) known.Add(((Body2)o).Name);
+        Func<List<string>, double, double, double, int, int, int, List<Body2>> copy = null;
+        copy = delegate (List<string> names, double dz, double dth, double dr, int sg, int ord, int tm)
+        {
+            doc.ClearSelection2(true);
+            foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+            { var b = (Body2)o; if (names.Contains(b.Name)) b.Select2(true, null); }
+            // translation: up dz and out dr along the final (ord 0) or first (ord 1) step direction
+            double[] dirR = At(fr, 1, ord == 0 ? th0 + dth : th0, 0), o0 = At(fr, 0, 0, 0);
+            var t = new double[3];
+            for (int k = 0; k < 3; k++) t[k] = fr.Up[k] / Math.Sqrt(Dot(fr.Up, fr.Up)) * dz + (dirR[k] - o0[k]) * dr;
+            var ang = new double[3]; ang[up] = sg * dth * Math.Sign(fr.Up[up]);
+            // translation given as the vector (tm 0), as a unit vector and a distance (tm 1), or both (tm 2)
+            double tl = Math.Sqrt(Dot(t, t)), td = tm == 0 ? 0 : tl;
+            if (tm == 1 && tl > 0) for (int k = 0; k < 3; k++) t[k] /= tl;
+            Feature mc = doc.FeatureManager.InsertMoveCopyBody2(t[0], t[1], t[2], td, o0[0], o0[1], o0[2], ang[0], ang[1], ang[2], true, 1);
+            if (mc == null)   // some versions want the bodies selected with mark 1
+            {
+                doc.ClearSelection2(true);
+                var sd = (SelectData)((SelectionMgr)doc.SelectionManager).CreateSelectData();
+                sd.Mark = 1;
+                foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+                { var b = (Body2)o; if (names.Contains(b.Name)) b.Select2(true, sd); }
+                mc = doc.FeatureManager.InsertMoveCopyBody2(t[0], t[1], t[2], td, o0[0], o0[1], o0[2], ang[0], ang[1], ang[2], true, 1);
+            }
+            var made = new List<Body2>();
+            if (mc == null) return made;
+            foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+            { var b = (Body2)o; if (!known.Contains(b.Name)) made.Add(b); }
+            lastMoveCopy = mc;
+            return made;
+        };
+        double plateVol = PolyArea(StepPlate()) * 0.005;
+        var partVol = new Dictionary<string, double>();
+        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
+        { var b0 = (Body2)o; if (parts.Contains(b0.Name)) partVol[b0.Name] = ((double[])b0.GetMassProperties(1))[3]; }
+        for (int i = 1; i < st.N; i++)
+        {
+            double z = st.Bottom + i * st.Rise / 1000, th = StairAngle(st, z), dth = th - th0, dr = ShellR(d, z) - r0;
+            List<Body2> made = null; bool ok = false;
+            foreach (int sg in sense != 0 ? new[] { sense } : new[] { 1, -1 })
+            {
+                foreach (int ord in orderKnown ? new[] { order } : new[] { 0, 1 })
+                {
+                foreach (int tm in tmode >= 0 ? new[] { tmode } : new[] { 0, 1, 2 })
+                {
+                    made = copy(parts, z - z0, dth, dr, sg, ord, tm);
+                    Body2 pl = null;
+                    foreach (Body2 b in made) { double[] mp = (double[])b.GetMassProperties(1); if (Math.Abs(mp[3] / plateVol - 1) < 1e-3) pl = b; }
+                    if (pl != null)
+                    {
+                        double[] mp = (double[])pl.GetMassProperties(1), want = plateCentre(z, th);
+                        double off = Math.Sqrt(Sq(mp[0] - want[0]) + Sq(mp[1] - want[1]) + Sq(mp[2] - want[2]));
+                        if (off < 0.002) { ok = true; sense = sg; order = ord; tmode = tm; break; }
+                    }
+                    if (lastMoveCopy != null) Delete(doc, lastMoveCopy);
+                    lastMoveCopy = null;
+                }
+                if (ok) break;
+                }
+                if (ok) break;
+            }
+            if (Math.Abs(dr) > 1e-3) orderKnown = true;   // rotate-then-move and move-then-rotate differ only when the step moves out
+            if (!ok) throw new Exception("Could not place step " + (i + 1) + " of the staircase by copying step 1.");
+            foreach (Body2 b in made)
+            {
+                double vol = ((double[])b.GetMassProperties(1))[3];
+                string nm = "Step part";
+                foreach (KeyValuePair<string, double> pv in partVol) if (Math.Abs(pv.Value / vol - 1) < 1e-3) nm = pv.Key.Split('#')[0];
+                try { b.Name = nm + "#" + (i + 1) + "." + (known.Count); } catch (Exception) { }
+                known.Add(b.Name);
+            }
+            if (i % 2 == 0 || i == st.N - 1)
+            {
+                List<Body2> mp2 = copy(postNames, z - z0, dth, dr, sense, order, tmode);
+                if (mp2.Count == 0) throw new Exception("Could not copy the rail post to step " + (i + 1) + ".");
+                foreach (Body2 b in mp2) { try { b.Name = "Rail post#" + (i + 1); } catch (Exception) { } known.Add(b.Name); }
+            }
+        }
+
+        // ---- rails and toe flat: helices through the post centres / outside the step ends, one run per shell zone ----
+        double p = StairPitch(st);
+        int runNo = 0;
+        foreach (double[] run in StairRuns(d))
+        {
+            runNo++;
+            double za = run[0], zb = run[1], ra = ShellR(d, za), rb = ShellR(d, zb), rm = (ra + rb) / 2;
+            var specs = new[] {
+                new { name = "Top rail", dz = 1.0 - P32 / 2, du = SPostU, od = P32, t = T32, toe = false },
+                new { name = "Mid rail", dz = 0.5, du = SPostU, od = SMidOD, t = SMidT, toe = false },
+                new { name = "Toe flat", dz = 0.0, du = SOutU, od = 0.0, t = 0.0, toe = true } };
+            foreach (var sp in specs)
+            {
+                string nm = sp.name + " " + runNo;
+                double rr = rm + sp.du + (sp.toe ? SToeT / 2 : 0), cosA = 2 * Math.PI * rr / Math.Sqrt(p * p + Sq(2 * Math.PI * rr));
+                Feature circ = LevelCircle(doc, planes[1], fr, za + sp.dz, ra + sp.du, nm);
+                Feature hx = MakeHelix(doc, circ, fr, za + sp.dz, zb + sp.dz, ra + sp.du, rb + sp.du, p, StairAngle(st, za), nm + " helix");
+                double th = StairAngle(st, za);
+                OpenAxialSketch(doc, front, axis, fr, th, nm);
+                SketchManager ps = doc.SketchManager;
+                ps.AddToDB = true;
+                if (sp.toe)
+                    PolyModel(ps, new[] { At(fr, ra + sp.du, th, za), At(fr, ra + sp.du + SToeT, th, za), At(fr, ra + sp.du + SToeT, th, za + SToeH / cosA), At(fr, ra + sp.du, th, za + SToeH / cosA) });
+                else
+                    foreach (double R in new[] { sp.od / 2, sp.od / 2 - sp.t })
+                    {
+                        double[] c = ToSketch(ps, At(fr, ra + sp.du, th, za + sp.dz)), mj = ToSketch(ps, At(fr, ra + sp.du, th, za + sp.dz + R / cosA)), mn = ToSketch(ps, At(fr, ra + sp.du + R, th, za + sp.dz));
+                        ps.CreateEllipse(c[0], c[1], 0, mj[0], mj[1], 0, mn[0], mn[1], 0);
+                    }
+                ps.AddToDB = false;
+                Feature prof = CloseSketch(doc, nm + " profile");
+                doc.ClearSelection2(true);
+                prof.Select2(false, 1);
+                hx.Select2(true, 4);
+                Feature sweep = doc.FeatureManager.InsertProtrusionSwept4(false, false, (int)swTwistControlType_e.swTwistControlFollowPath, false, false, 0, 0,
+                    false, 0, 0, 0, 0, false, true, true, 0, true, false, 0, 0);
+                if (sweep == null) throw new Exception("SOLIDWORKS could not sweep the " + nm.ToLower() + " of the staircase.");
+                sweep.Name = nm;
+                foreach (Body2 b in BodiesOf(sweep)) b.Name = sp.name + "#" + runNo;
+                doc.ClearSelection2(true); circ.Select2(false, 0); doc.BlankSketch();
+                doc.ClearSelection2(true); prof.Select2(false, 0); doc.BlankSketch();
+                doc.ClearSelection2(true); hx.Select2(false, 0); doc.BlankRefGeom();
+                doc.ClearSelection2(true);
+            }
+        }
+
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        var info = new Dictionary<string, string[]>();
+        info["Step plate"] = new[] { "Step chequered plate", "790 x 290/190 x 5 THK" };
+        info["Step frame web"] = new[] { "Step frame (ISA 50 x 6, bent) - web", "ISA 50 x 6 x 2200 LG. (cut to suit)" };
+        info["Step frame flange"] = new[] { "Step frame (ISA 50 x 6, bent) - flange", "with the web above" };
+        info["Step leg"] = new[] { "Step leg", "ISA 50 x 6 x 244 LG." };
+        info["Step bracket"] = new[] { "Step bracket", "PL 6 THK, 50 W x 350 LG. (bent 50-250-50)" };
+        info["Rail post"] = new[] { "Rail post", "40 NB (M) x 1000 LG. (IS 1239)" };
+        info["Top rail"] = new[] { "Top rail", "32 NB (M) pipe, wound (IS 1239)" };
+        info["Mid rail"] = new[] { "Middle rail", "25 NB (M) pipe, wound (IS 1239)" };
+        info["Toe flat"] = new[] { "Toe flat", "150 x 6 flat, wound" };
+        DescribeCutList(doc, info, d.Density);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Spiral staircase, " + st.N + " steps at " + Mm(st.Rise) + " rise, EL " + F(st.Bottom, 3) + " to " + F(StairTop(st), 3) + " m, to Veda A27 1008");
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
+        doc.ViewZoomtofit2();
+        var mpp = (MassProperty)doc.Extension.CreateMassProperty();
+        mass = mpp == null ? 0 : mpp.Mass;
+        volume = mpp == null ? 0 : mpp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
+    static Feature lastMoveCopy;
+
     // ---------------- Helical strakes ----------------
     // One part with every rail piece as its own body: each piece is a flat bar standing radially on the shell, swept
     // along a helix of the strake pitch that starts on the shell at the bottom of the piece. The profile is drawn in
@@ -1493,9 +1785,15 @@ public static class StackToSolidWorks
     }
     static Feature StrakeHelix(ModelDoc2 doc, Feature circleSketch, Frame fr, Strakes s, double[] q, int k, string name)
     {
-        double z0 = q[0], z1 = q[1], h = z1 - z0, r0 = q[2] / 2000, r1 = q[3] / 2000, p = s.Pitch / 1000;
+        return MakeHelix(doc, circleSketch, fr, q[0], q[1], q[2] / 2000, q[3] / 2000, s.Pitch / 1000, StrakeAngle(s, q[0], k), name);
+    }
+    // Helix from the circle sketch (radius r0 on the level plane at z0) up to z1, radius r1 there (tapered if different),
+    // pitch p, angle growing from Ex towards En going up, starting at plan angle want (radians). Checked on the curve.
+    static Feature MakeHelix(ModelDoc2 doc, Feature circleSketch, Frame fr, double z0, double z1, double r0, double r1, double p, double want, string name)
+    {
+        double h = z1 - z0;
         bool tapered = Math.Abs(r1 - r0) > 1e-5, outward = r1 > r0;
-        double taper = tapered ? Math.Atan(Math.Abs(r1 - r0) / h) : 0, want = StrakeAngle(s, z0, k);
+        double taper = tapered ? Math.Atan(Math.Abs(r1 - r0) / h) : 0;
         string seen = "";
         foreach (bool rev in new[] { false, true })
             foreach (bool cw in new[] { false, true })
@@ -1535,6 +1833,30 @@ public static class StackToSolidWorks
             }
         throw new Exception("Could not make the helix for " + name + " (SOLIDWORKS gave" + seen + ").");
     }
+    // Sketch with one circle of radius r about the stack axis on a level plane at z (side of the Top plane checked).
+    static Feature LevelCircle(ModelDoc2 doc, Feature top, Frame fr, double z, double r, string name)
+    {
+        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+        {
+            Feature plane = LevelPlane(doc, top, z, flip, name + " plane");
+            doc.ClearSelection2(true);
+            SelectPlane(doc, plane);
+            SketchManager sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            double[] c0 = ToSketch(sk, At(fr, 0, 0, z));
+            if (Math.Abs(c0[2]) < 1e-6)
+            {
+                sk.AddToDB = true;
+                sk.CreateCircleByRadius(c0[0], c0[1], 0, r);
+                sk.AddToDB = false;
+                return CloseSketch(doc, name + " path");
+            }
+            sk.InsertSketch(true);
+            Feature e1 = Last(doc); if (e1 != null && e1.GetTypeName2() == "ProfileFeature") Delete(doc, e1);
+            if (plane != top) Delete(doc, plane);
+        }
+        throw new Exception("Could not make the plane at EL " + F(z, 3) + " for " + name + ".");
+    }
     static ModelDoc2 BuildStrakes(ISldWorks sw, string template, Data d, string file, out double mass, out double volume)
     {
         Strakes s = d.Strakes;
@@ -1566,29 +1888,7 @@ public static class StackToSolidWorks
             for (int k = 0; k < s.Rails; k++)
             {
                 string name = key + " rail " + (k + 1);
-                // circle on a level plane at the bottom of the piece (side of the Top plane checked on the sketch)
-                Feature circ = null;
-                foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
-                {
-                    Feature plane = LevelPlane(doc, planes[1], z0, flip, name + " plane");
-                    doc.ClearSelection2(true);
-                    SelectPlane(doc, plane);
-                    SketchManager sk = doc.SketchManager;
-                    sk.InsertSketch(true);
-                    double[] c0 = ToSketch(sk, At(fr, 0, 0, z0));
-                    if (Math.Abs(c0[2]) < 1e-6)
-                    {
-                        sk.AddToDB = true;
-                        sk.CreateCircleByRadius(c0[0], c0[1], 0, r0);
-                        sk.AddToDB = false;
-                        circ = CloseSketch(doc, name + " path");
-                        break;
-                    }
-                    sk.InsertSketch(true);
-                    Feature e1 = Last(doc); if (e1 != null && e1.GetTypeName2() == "ProfileFeature") Delete(doc, e1);
-                    if (plane != planes[1]) Delete(doc, plane);
-                }
-                if (circ == null) throw new Exception("Could not make the plane at EL " + F(z0, 3) + " for " + name + ".");
+                Feature circ = LevelCircle(doc, planes[1], fr, z0, r0, name);
                 Feature hx = StrakeHelix(doc, circ, fr, s, q, k, name + " helix");
                 // profile in the plane through the axis at the start of the helix
                 double th = StrakeAngle(s, z0, k);
@@ -1975,6 +2275,14 @@ public static class StackToSolidWorks
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Ladder|" + F(d.Ladder.Bottom, 3) + "|" + F(d.Ladder.Top, 3));
         }
 
+        if (d.Stair != null && want("stair"))
+        {
+            string file = Path.Combine(dir, stem + " - Staircase.SLDPRT");
+            double mass, volume;
+            docs.Add(BuildStaircase(sw, partTpl, d, file, out mass, out volume));
+            files.Add(file);
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + StairVolume(d).ToString("R", IC) + "|Staircase|" + F(d.Stair.Bottom, 3) + "|" + F(StairTop(d.Stair) + 1.0, 3));
+        }
         if (d.Strakes != null && d.Strakes.Pieces.Count > 0 && want("strakes"))
         {
             string file = Path.Combine(dir, stem + " - Strakes.SLDPRT");
