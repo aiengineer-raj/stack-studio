@@ -314,9 +314,11 @@ function chairSection(S, c, k, dd, L, plateT, topT, label) {
   S.dim([x(b.plateOd / 2), y(yb)], [x(b.plateOd / 2), y(yg)], 'v', xr, fmt(plateT) + ' THK', { low: true });
   S.dim([x(b.plateOd / 2), y(yb)], [x(b.plateOd / 2), y(yt + topT)], 'v', xr + 7, fmt(plateT + b.gussetH + topT), { noExt: true });
   // fillet welds (A26 1071: 8 for 10 THK gussets, i.e. gusset - 2): top plate and base plate to shell and gussets
-  const wsz = Math.max(6, b.gussetT - 2);
-  S.weld([x(L.rsH) + 0.3, y(yt)], [x(L.rsH) + 10, y(yt + topT) + 9], wsz);
-  S.weld([x(L.rs0) + 0.3, y(yg)], [x(L.rs0) + 10, y(yb) - 9], wsz);
+  if (plateT === b.plateT && topT === b.topT) {          // the chair itself, not the template
+    const wsz = Math.max(6, b.gussetT - 2);
+    S.weld([x(L.rsH) + 0.3, y(yt)], [xr + 20, y(yt + topT) + 8], wsz);
+    S.weld([x(L.rs0) + 0.3, y(yg)], [xr + 20, y(yb) - 8], wsz);
+  }
 }
 
 function stage2(S, dd, report) {
@@ -1603,7 +1605,7 @@ function stage5(S, dd, report, opts, elev) {
       for (const [hx, d] of holes) S.circle([x0 + hx * k, y0 + w / 2], d / 2 * k, LW.thin);
       S.dim([x0, y0 + w], [x0 + L * k, y0 + w], 'h', y0 + w + 4, fmt(L));
       S.text([x0 + L * k + 3, y0 + w / 2 - 1], 'SR. NO. ' + sr + ' - QTY 2', TXT.label, 'L');
-      S.balloon(null, [x0 + L * k + 32, y0 + w / 2], P('la' + sr));
+      S.balloon(null, [x0 + L * k + 42, y0 + w / 2], P('la' + sr));
     };
     // SR 69: bent flat (150 + 110) fixed to the shell
     S.poly([[0, 0], [0, 110 * k], [-w, 110 * k], [-w, -w + 0], [150 * k, -w], [150 * k, 0]], true, LW.med);
@@ -1611,7 +1613,7 @@ function stage5(S, dd, report, opts, elev) {
     S.dim([-w, -w], [150 * k, -w], 'h', -w - 4, '150', { low: true });
     S.dim([-w, -w], [-w, 110 * k], 'v', -w - 4, '110');
     S.text([150 * k + 3, -w / 2 - 1], 'SR. NO. 69 - QTY 2 (260 DEV. LG.)', TXT.label, 'L');
-    S.balloon(null, [150 * k + 60, -w / 2], P('la69'));
+    S.balloon(null, [150 * k + 66, -w / 2], P('la69'));
     flat(0, 40, 380, 70, [[30, 14], [105, 14], [350, 8]]);
     flat(0, 60, 220, 71, [[30, 14], [190, 8]]);
     flat(0, 80, 120, 72, [[30, 8], [90, 8]]);
