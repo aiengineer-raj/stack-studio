@@ -43,12 +43,17 @@ public static class StackToSolidWorks
     // A0 = angle of rail 1 at From (deg from the ladder line, clockwise seen from above); pieces between flange joints.
     // Spiral staircase (Veda A27 1008): bottom EL (m), steps, rise (mm), first-step angle and angle per step (deg from the ladder line, clockwise from above)
     public class Stair { public double Bottom, Rise, A0, DA; public int N; }
+    // Accessory part made of simple pieces (see compose.js accessoryParts): Kind slab / rad / vcyl / rev; angles in deg from
+    // the ladder line, lengths in m. Slab: Poly (r, z) in the plane through the axis at Th, from V0 to V1 across it.
+    public class AccPiece { public string Kind, Name, Desc; public double Th, V0, V1, Z, R0, Len, Od, Id, U, Z0, Z1; public List<double[]> Poly = new List<double[]>(); }
+    public class AccPart { public string Name, Desc; public double Z0, Z1; public List<AccPiece> Pieces = new List<AccPiece>(); }
     public class Strakes { public int Rails; public double Width, T, Pitch, From, A0; public List<double[]> Pieces = new List<double[]>(); }   // piece: z0, z1 (m), od0, od1 (mm)
     public class Data
     {
         public Ladder Ladder;
         public Strakes Strakes;
         public Stair Stair;
+        public List<AccPart> Accessories = new List<AccPart>();
         public BaseChair Base;
         public List<Platform> Platforms = new List<Platform>();
         public string Name = "Stack", MaterialDb = "", Material = "", Asm = "";
@@ -94,6 +99,31 @@ public static class StackToSolidWorks
                 else if (key == "tbspec") d.Ga.TbSpec = val;
                 else if (key == "tblogo") d.Ga.TbLogo = val;
                 else { int sc = val.IndexOf(';'); if (sc > 0) d.Ga.Props.Add(new[] { val.Substring(0, sc), val.Substring(sc + 1) }); }
+            }
+            else if (key.StartsWith("acc"))
+            {
+                Func<string, List<double[]>> poly = delegate (string t)
+                {
+                    var l = new List<double[]>();
+                    foreach (string pr in t.Split('|')) { string[] c = pr.Split(','); if (c.Length == 2) l.Add(new[] { Num(c[0]), Num(c[1]) }); }
+                    return l;
+                };
+                if (key == "accpart")
+                {
+                    if (f.Length != 4) throw new Exception("Bad accessory line: " + line);
+                    d.Accessories.Add(new AccPart { Name = f[0], Desc = f[1], Z0 = Num(f[2]), Z1 = Num(f[3]) });
+                    continue;
+                }
+                AccPart ap = null;
+                foreach (AccPart a in d.Accessories) if (a.Name == f[0]) ap = a;
+                if (ap == null || f.Length < 4) throw new Exception("Accessory piece before its part: " + line);
+                var q = new AccPiece { Name = f[1], Desc = f[2] };
+                if (key == "accslab" && f.Length == 7) { q.Kind = "slab"; q.Th = Num(f[3]); q.V0 = Num(f[4]); q.V1 = Num(f[5]); q.Poly = poly(f[6]); }
+                else if (key == "accrad" && f.Length == 9) { q.Kind = "rad"; q.Th = Num(f[3]); q.Z = Num(f[4]); q.R0 = Num(f[5]); q.Len = Num(f[6]); q.Od = Num(f[7]); q.Id = Num(f[8]); }
+                else if (key == "accvcyl" && f.Length == 9) { q.Kind = "vcyl"; q.Th = Num(f[3]); q.U = Num(f[4]); q.Z0 = Num(f[5]); q.Z1 = Num(f[6]); q.Od = Num(f[7]); q.Id = Num(f[8]); }
+                else if (key == "accrev" && f.Length == 4) { q.Kind = "rev"; q.Poly = poly(f[3]); }
+                else throw new Exception("Bad accessory line: " + line);
+                ap.Pieces.Add(q);
             }
             else if (key == "stair")
             {
@@ -1464,6 +1494,172 @@ public static class StackToSolidWorks
         return doc;
     }
 
+    // ---------------- Accessories (manhole, sampling port, canopy, lightning arrester, aviation lamp, junction boxes) ----------------
+    static double PolyAreaRZ(List<double[]> q, out double rBar)
+    {
+        double a = 0, cr = 0;
+        for (int i = 0; i < q.Count; i++)
+        {
+            double[] p = q[i], n = q[(i + 1) % q.Count];
+            double c = p[0] * n[1] - n[0] * p[1];
+            a += c; cr += (p[0] + n[0]) * c;
+        }
+        rBar = Math.Abs(a) > 1e-15 ? cr / (3 * a) : 0;
+        return Math.Abs(a) / 2;
+    }
+    public static double AccPieceVolume(AccPiece q)
+    {
+        double rb;
+        switch (q.Kind)
+        {
+            case "slab": return PolyAreaRZ(q.Poly, out rb) * (q.V1 - q.V0);
+            case "rad": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * q.Len;
+            case "vcyl": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * (q.Z1 - q.Z0);
+            case "rev": { double a = PolyAreaRZ(q.Poly, out rb); return 2 * Math.PI * Math.Abs(rb) * a; }
+        }
+        return 0;
+    }
+    public static double AccVolume(AccPart a) { double v = 0; foreach (AccPiece q in a.Pieces) v += AccPieceVolume(q); return v; }
+    // Extrude a sketch drawn in the plane through the axis at th, from v0 to v1 across that plane (+ towards th + 90 deg).
+    static Feature ExtrudeAcross(ModelDoc2 doc, Feature sketch, Frame fr, double th, double v0, double v1, string name)
+    {
+        double[] o = At(fr, 0, 0, 0), tdir = Sub(At(fr, 1, th + Math.PI / 2, 0), o);
+        double want = (v0 + v1) / 2, depth = v1 - v0;
+        string tried = "";
+        bool fromPlane = Math.Abs(v0) < 1e-9 || Math.Abs(v1) < 1e-9;
+        foreach (int combo in new[] { 0, 1, 2, 3, 4 })
+        {
+            Feature e;
+            doc.ClearSelection2(true);
+            sketch.Select2(false, 0);
+            if (combo == 4)
+            {
+                if (Math.Abs(v0 + v1) > 1e-9) continue;   // mid-plane only when centred on the plane
+                e = doc.FeatureManager.FeatureExtrusion3(true, false, false, (int)swEndConditions_e.swEndCondMidPlane, 0, depth, 0,
+                    false, false, false, false, 0, 0, false, false, false, false, false, true, true, (int)swStartConditions_e.swStartSketchPlane, 0, false);
+            }
+            else
+            {
+                bool dir = (combo & 1) != 0, flip = (combo & 2) != 0;
+                double off = Math.Min(Math.Abs(v0), Math.Abs(v1));
+                if (Math.Sign(v0) != Math.Sign(v1) && !fromPlane) continue;   // straddles the plane: mid-plane above handles the centred case
+                int start = off < 1e-9 ? (int)swStartConditions_e.swStartSketchPlane : (int)swStartConditions_e.swStartOffset;
+                if (off < 1e-9 && flip) continue;
+                e = doc.FeatureManager.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, depth, 0,
+                    false, false, false, false, 0, 0, false, false, false, false, false, true, true, start, off, flip);
+            }
+            if (e == null) continue;
+            var bx = (double[])BodyOf(e).GetBodyBox();
+            double[] c = Sub(new[] { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 }, o);
+            double got = Dot(c, tdir) / Dot(tdir, tdir);
+            // the box centre of a slab on a curved shell is not exactly mid-width, so allow a few mm
+            if (Math.Abs(got - want) < 0.004 + 0.05 * depth) { e.Name = name; return e; }
+            tried += " " + F(got, 3);
+            Delete(doc, e);
+        }
+        throw new Exception("Could not place " + name + " (" + F(want, 3) + " wanted, got" + tried + ").");
+    }
+    static ModelDoc2 BuildAccessory(ISldWorks sw, string template, Data d, AccPart a, string file, out double mass, out double volume)
+    {
+        var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
+        List<Feature> planes = Planes(doc);
+        doc.FeatureManager.InsertWeldmentFeature();
+        doc.ClearSelection2(true);
+        if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        Feature axis = Last(doc);
+        axis.Name = "Stack axis";
+        Feature front = planes[0];
+        doc.ClearSelection2(true);
+        front.Select2(false, 0);
+        doc.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(doc.SketchManager);
+        doc.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0); }
+        int up = 0; for (int k = 1; k < 3; k++) if (Math.Abs(fr.Up[k]) > Math.Abs(fr.Up[up])) up = k;
+        var info = new Dictionary<string, string[]>();
+        var dummy = new Platform { No = 0 };
+        int no = 0;
+        foreach (AccPiece q in a.Pieces)
+        {
+            no++;
+            double th = q.Th * Math.PI / 180;
+            string nm = q.Name + " " + no;
+            Feature f = null;
+            if (q.Kind == "slab")
+            {
+                OpenAxialSketch(doc, front, axis, fr, th, nm);
+                SketchManager sk = doc.SketchManager;
+                sk.AddToDB = true;
+                var m = new double[q.Poly.Count][];
+                for (int i = 0; i < q.Poly.Count; i++) m[i] = At(fr, q.Poly[i][0], th, q.Poly[i][1]);
+                PolyModel(sk, m);
+                sk.AddToDB = false;
+                Feature sketch = CloseSketch(doc, nm);
+                f = ExtrudeAcross(doc, sketch, fr, th, q.V0, q.V1, nm);
+            }
+            else if (q.Kind == "rad")
+            {
+                double od = q.Od, id = q.Id, z = q.Z;
+                f = RadialMember(doc, front, axis, fr, th, q.R0, q.Len, nm, dummy, delegate (SketchManager sk, Func<double, double, double[]> P)
+                {
+                    double[] c = P(0, z);
+                    sk.CreateCircleByRadius(c[0], c[1], 0, od / 2);
+                    if (id > 0) sk.CreateCircleByRadius(c[0], c[1], 0, id / 2);
+                });
+            }
+            else if (q.Kind == "vcyl")
+            {
+                double u = q.U, od = q.Od, id = q.Id;
+                f = ExtrudeAt(doc, planes[1], q.Z0, q.Z1 - q.Z0, true, nm, delegate (SketchManager s3)
+                {
+                    double ar = SketchAngle(s3, At(fr, 1, th, 0));
+                    s3.CreateCircleByRadius(u * Math.Cos(ar), u * Math.Sin(ar), 0, od / 2);
+                    if (id > 0) s3.CreateCircleByRadius(u * Math.Cos(ar), u * Math.Sin(ar), 0, id / 2);
+                }, up);
+            }
+            else if (q.Kind == "rev")
+            {
+                List<double[]> pl = q.Poly;
+                f = Revolve(doc, front, axis, nm, delegate (SketchManager sk)
+                {
+                    var pts = new double[pl.Count][];
+                    for (int i = 0; i < pl.Count; i++) pts[i] = ToSketch(sk, At(fr, pl[i][0], 0, pl[i][1]));
+                    PolyS(sk, pts);
+                });
+            }
+            if (f == null) throw new Exception("Could not make " + nm + " of the " + a.Name.ToLower() + ".");
+            double want = AccPieceVolume(q), got = 0;
+            foreach (Body2 b in BodiesOf(f)) { b.Name = q.Name + "#" + no; got += ((double[])b.GetMassProperties(1))[3]; }
+            if (want > 0 && Math.Abs(got / want - 1) > 0.01) throw new Exception(nm + " of the " + a.Name.ToLower() + " came out at " + F(got * 1e6, 0) + " cm3 against " + F(want * 1e6, 0) + " cm3.");
+            info[q.Name] = new[] { q.Name, q.Desc };
+        }
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        DescribeCutList(doc, info, d.Density);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", a.Desc);
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
+        doc.ViewZoomtofit2();
+        var mp = (MassProperty)doc.Extension.CreateMassProperty();
+        mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
+
     // ---------------- Spiral staircase (Veda A27 1008 sheet 2) ----------------
     // Step (u = out from the shell surface, v = across, + in the climbing direction), mm: bracket 6 THK bent 50-250-50,
     // 50 high, against the shell (u 0-50); ISA 50 x 6 frame from u 50 (200 wide) to u 850 (300 wide), modelled as its
@@ -2292,6 +2488,15 @@ public static class StackToSolidWorks
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Ladder|" + F(d.Ladder.Bottom, 3) + "|" + F(d.Ladder.Top, 3));
         }
 
+        foreach (AccPart a in d.Accessories)
+        {
+            if (!want("acc") || a.Pieces.Count == 0) continue;
+            string file = Path.Combine(dir, stem + " - " + a.Name + ".SLDPRT");
+            double mass, volume;
+            docs.Add(BuildAccessory(sw, partTpl, d, a, file, out mass, out volume));
+            files.Add(file);
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + AccVolume(a).ToString("R", IC) + "|Acc:" + a.Name + "|" + F(a.Z0, 3) + "|" + F(a.Z1, 3));
+        }
         if (d.Stair != null && want("stair"))
         {
             string file = Path.Combine(dir, stem + " - Staircase.SLDPRT");

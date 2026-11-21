@@ -4085,6 +4085,40 @@
       modelGroup.add(scGroup);
     }
 
+    /* accessories (manhole, sampling port, canopy, lightning arrester, aviation lamp, junction boxes): the same pieces the
+       SOLIDWORKS model and the manufacturing drawing use (accessories.js, window.VedaAccessories) */
+    var VA = window.VedaAccessories, ddA = VA && Engine.drawingData ? Engine.drawingData(r) : null;
+    if (VA && ddA) {
+      var accGroup = new THREE.Group(), accMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.35, roughness: 0.55, side: THREE.DoubleSide });
+      var lampMat = new THREE.MeshStandardMaterial({ color: 0xd23a2a, emissive: 0x551010, roughness: 0.4 });
+      var basis = function (thDeg) {
+        var t = thDeg * Math.PI / 180, R = new THREE.Vector3(Math.cos(t), 0, Math.sin(t)), U = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(-Math.sin(t), 0, Math.cos(t));
+        return new THREE.Matrix4().makeBasis(R, U, T);
+      };
+      VA.accessoryParts(ddA).forEach(function (part) {
+        part.pieces.forEach(function (q) {
+          var g = null, m = /lamp$/i.test(q.name) ? lampMat : accMat;
+          if (q.k === 'slab') {
+            var sh = new THREE.Shape();
+            q.poly.forEach(function (p, i) { if (i) sh.lineTo(p[0], p[1]); else sh.moveTo(p[0], p[1]); });
+            g = new THREE.ExtrudeGeometry(sh, { depth: q.v1 - q.v0, bevelEnabled: false });
+            g.translate(0, 0, q.v0); g.applyMatrix4(basis(q.th));
+          } else if (q.k === 'rad') {
+            g = new THREE.CylinderGeometry(q.od / 2, q.od / 2, q.len, 20);
+            g.rotateZ(-Math.PI / 2); g.translate(q.r0 + q.len / 2, q.z, 0); g.applyMatrix4(basis(q.th));
+          } else if (q.k === 'vcyl') {
+            g = new THREE.CylinderGeometry(q.od / 2, q.od / 2, q.z1 - q.z0, 16);
+            g.translate(q.u, (q.z0 + q.z1) / 2, 0); g.applyMatrix4(basis(q.th));
+          } else if (q.k === 'rev') {
+            g = new THREE.LatheGeometry(q.poly.map(function (p) { return new THREE.Vector2(p[0], p[1]); }).concat([new THREE.Vector2(q.poly[0][0], q.poly[0][1])]), 48);
+          }
+          if (g) accGroup.add(new THREE.Mesh(g, m));
+        });
+      });
+      accGroup.userData = { kind: 'accessory', elBottom: 0, order: 0, radial: 1.0 };
+      modelGroup.add(accGroup);
+    }
+
     /* helical strakes */
     if (r.across.required) {
       var from = H - r.across.topThirdSegments, to = H, w = r.across.strakeWidthMm / 1000;

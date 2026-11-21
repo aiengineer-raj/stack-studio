@@ -291,6 +291,25 @@ function solidWorksData(cad, asmFile, materialDb, ga) {
   for (const p of cad.platforms || []) lines.push('platform=' + [p.el, p.id, p.od, p.sweep, p.at || 0].map(n).join(';'));
   if (cad.ladder) lines.push('ladder=' + [cad.ladder.bottom, cad.ladder.top].map(n).join(';'));
   if (cad.stair) lines.push('stair=' + [cad.stair.bottom, cad.stair.n, cad.stair.rise, cad.stair.a0, cad.stair.dA].map(n).join(';'));   // spiral staircase: bottom EL (m), steps, rise (mm), first step and step angle (deg from the ladder line, clockwise)
+  // accessories (manhole, sampling port, canopy, lightning arrester, aviation lamp, junction boxes) as placed on the
+  // manufacturing drawing (compose.js accessoryParts): one part each, built from slabs, tubes and revolved shapes
+  if (cad.drawing) {
+    try {
+      const { accessoryParts } = require(path.join(path.dirname(solidWorksScript()), 'mfg', 'compose.js'));
+      const tx = (t) => String(t).replace(/[;|\r\n]+/g, ' ');
+      for (const a of accessoryParts(cad.drawing)) {
+        lines.push('accpart=' + [tx(a.part), tx(a.desc), n(a.z0), n(a.z1)].join(';'));
+        for (const q of a.pieces) {
+          const head = [tx(a.part), tx(q.name), tx(q.desc)];
+          const poly = (q.poly || []).map((p) => n(p[0]) + ',' + n(p[1])).join('|');
+          if (q.k === 'slab') lines.push('accslab=' + head.concat([q.th, q.v0, q.v1].map(n), [poly]).join(';'));
+          else if (q.k === 'rad') lines.push('accrad=' + head.concat([q.th, q.z, q.r0, q.len, q.od, q.id].map(n)).join(';'));
+          else if (q.k === 'vcyl') lines.push('accvcyl=' + head.concat([q.th, q.u, q.z0, q.z1, q.od, q.id].map(n)).join(';'));
+          else if (q.k === 'rev') lines.push('accrev=' + head.concat([poly]).join(';'));
+        }
+      }
+    } catch (err) { lines.push('# accessories not sent: ' + String((err && err.message) || err).replace(/[\r\n]+/g, ' ')); }
+  }
   if (cad.strakes) {   // helical strakes: rails, projection, thickness, pitch (mm), start EL (m), angle at the start (deg from the ladder, clockwise)
     lines.push('strakes=' + [cad.strakes.starts, cad.strakes.width, cad.strakes.t, cad.strakes.pitch, cad.strakes.from, cad.strakes.a0].map(n).join(';'));
     for (const q of cad.strakes.pieces) lines.push('strake=' + [q.z0, q.z1, q.od0, q.od1].map(n).join(';'));
@@ -477,6 +496,7 @@ async function buildSolidWorksModel() {
   const pct = (a, b) => (b > 0 ? (a - b) / b * 100 : NaN);
   const strPart = parts.find((p) => p.no === 'Strakes');   // swept along helices: SOLIDWORKS approximates the helix, so it is held to 0.5 % not 0.01 %
   const stPart = parts.find((p) => p.no === 'Staircase');   // rails wound on a tapered shell: held to 1 %
+  const accParts = parts.filter((p) => /^Acc:/.test(p.no));   // accessories: not part of the calculation's steel
   const worst = Math.max(...parts.filter((p) => p !== strPart && p !== stPart).map((p) => Math.abs(pct(p.volume, p.expected))));
   const stOk = !stPart || Math.abs(pct(stPart.volume, stPart.expected)) < 1;
   const strOk = !strPart || Math.abs(pct(strPart.volume, strPart.expected)) < 0.5;
@@ -499,18 +519,18 @@ async function buildSolidWorksModel() {
   const gaErr = lines.find((l) => l.startsWith('GAERR|'));
   const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
   const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
-  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
+  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',
-    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}${ladPart ? ', the ladder' : ''}${stPart ? ', the spiral staircase' : ''}${strPart ? ', the helical strakes' : ''}) and every part matches the design.`
+    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}${ladPart ? ', the ladder' : ''}${stPart ? ', the spiral staircase' : ''}${strPart ? ', the helical strakes' : ''}${accParts.length ? ', ' + accParts.map((p) => p.no.slice(4).toLowerCase()).join(', ') : ''}) and every part matches the design.`
       : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
       `Assembly: ${asmLine[1]}`,
       `SOLIDWORKS: ${last[1] || ''}`,
       '',
       'Section   EL (m)            SOLIDWORKS kg   Expected kg   Difference',
-      ...parts.map((p) => `${/^\d/.test(p.no) ? 'S' + p.no : p.no}        ${p.elB} - ${p.elT}    ${kg(p.mass)}    ${kg(p.expected * rho)}    ${pct(p.volume, p.expected).toFixed(4)} %`),
+      ...parts.map((p) => `${/^\d/.test(p.no) ? 'S' + p.no : p.no.replace(/^Acc:/, '')}        ${p.elB} - ${p.elT}    ${kg(p.mass)}    ${kg(p.expected * rho)}    ${pct(p.volume, p.expected).toFixed(4)} %`),
       '',
       `Assembly mass in SOLIDWORKS: ${kg(asmKg)} kg (${SW_MATERIAL}, ${cad.steelDensity} g/cc)`,
       `Shell ${kg(exp.shell)} kg + flange rings ${kg(exp.rings)} kg (after ${kg(exp.holes)} kg of bolt holes) = ${kg(exp.total)} kg`,

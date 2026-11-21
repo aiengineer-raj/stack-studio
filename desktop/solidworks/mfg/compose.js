@@ -22,6 +22,8 @@
  *   {t:'T', p:[x,y], h, s, a, rot, u}          text; p = baseline anchor, a = 'L'|'C'|'R', rot degrees, u = underline
  */
 'use strict';
+// Accessory sizes, canopy geometry and the accessory pieces for the 3D models live in accessories.js (shared with the page).
+const ACCESSORIES = require('./accessories.js');
 
 const SHEET = { w: 841, h: 1189, margin: 10 };          // A0 portrait, frame 10 mm in from the paper edge
 const SCALES = [10, 15, 20, 25, 30, 35, 40, 50, 60, 75, 100, 125, 150, 200, 250];
@@ -38,8 +40,8 @@ const STD = {
 
 const DEFAULT_OPTS = {
   // Accessory orientation (Veda's usual values, A26 1071 notes 5, 8, 9 and plan); not yet design inputs.
-  angles: { ladder: 0, lightningArrester: 120, samplingPort: 250, manhole: 270 },
-  aviationLamp: 'LED',
+  angles: Object.assign({}, ACCESSORIES.ANGLES),
+  aviationLamp: ACCESSORIES.LAMP,
   painting: ['CHIMNEY WILL BE PAINTED WITH HEAT RESISTANT BLACK BITUMINUS', 'PAINT INTRERNALLY (260°) & HEAT RESISTANT 1 COAT PRIMER ZINC SILICAT',
     'AND 1 COAT ALUMINIUM PAINT (50 TO 70) MICRON DFT EXTERNALLY ,(260°).']
 };
@@ -1294,25 +1296,7 @@ function drawBom(S, bom, x, y0, yMax) {
 }
 
 // ======================= STAGE 5: accessories (Veda standard sizes, from A26 1071 Alt1) =======================
-const ACC = {
-  manhole: { w: 400, h: 500, fw: 562, fh: 662, px: 246, py: 296, t: 12, depth: 150, hole: 18, centre: 410 },   // centre above the top plate (A26 1071: 1180 from FFL)
-  handle: { L: 865, c: 700, leg: 100, R: 40 },
-  sampling: { aboveDeck: 750, od: 216, pcd: 178, bore: 117, n: 4, hole: 18, pipeOd: 114.3, pipeT: 4.5, pipeL: 320, proj: 275, t: 10, gasket: 3 },
-  drain: { less: 30, t: 10, above: 137 },
-  hook: { fromJoint: 450, w: 295, h: 250, t: 16, padH: 300, padW: 80, padT: 10, R: 80, hole: 50, qty: 6 },
-  canopy: { angle: 32, dia: 2, rim: 543 / 850, t: 5, legDown: 220, legs: 4 },
-  insul: { pitch: 1500, first: 600 },
-  jb: { w: 150, d: 100, t: 3, jb1: 1025, jb2: 1050 }
-};
-
-function canopyGeom(dd) {
-  const z = dd.zones.slice().sort((p, q) => q.elTop - p.elTop)[0], id = z.idTop, rs = id / 2 + z.t, C = ACC.canopy;
-  const D = C.dia * id, tg = Math.tan(C.angle * Math.PI / 180), slant = D / 2 / Math.cos(C.angle * Math.PI / 180);
-  const rim = Math.round(C.rim * id), apex = rim + D / 2 * tg;
-  const legL = Math.round(C.legDown + rim + (D / 2 - rs) * tg);
-  const sweep = 360 * (D / 2) / slant;
-  return { id, rs, D, slant: Math.round(slant), rim, apex, legL, cut: 360 - sweep, disc: Math.round(2 * slant) };
-}
+const { ACC, canopyGeom } = ACCESSORIES;
 
 function accessoryBom(add, dd, opts) {
   const notes = [], M = ACC.manhole, Sp = ACC.sampling, H = dd.totalHeight * 1000, zb = dd.zones.slice().sort((p, q) => p.elBottom - q.elBottom)[0];
@@ -2519,4 +2503,5 @@ function compose(dd, options) {
 // Left edge used for the far-left dimension lines of the elevation
 function regionLeft() { return 24; }
 
-module.exports = { compose, expandDim, toText, STD, SHEET, pickScale, outerR };
+const accessoryParts = (dd, options) => ACCESSORIES.accessoryParts(dd, options);
+module.exports = { compose, expandDim, toText, STD, SHEET, pickScale, outerR, accessoryParts };
