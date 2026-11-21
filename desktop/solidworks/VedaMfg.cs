@@ -33,6 +33,7 @@ public static class VedaMfg
             if (!File.Exists(tpl)) throw new Exception("The Veda A0 drawing template could not be made.");
         }
         string[] rows = File.ReadAllLines(s.File);
+        try { File.Copy(s.File, stem + " - MFG data.txt", true); } catch (Exception) { }   // kept for checking the plot
         double W = 841, H = 1189; int scale = 0;
         foreach (string r in rows) if (r.StartsWith("S|")) { string[] p = r.Split('|'); W = D(p[1]); H = D(p[2]); if (p.Length > 4) int.TryParse(p[4], out scale); }
 
@@ -162,14 +163,23 @@ public static class VedaMfg
             if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
                 (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
                 throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
-            try
+            // PDF copy; if the PDF is open in a viewer (locked), save it under a new name instead of losing it
+            string pdf = Path.ChangeExtension(file, ".pdf");
+            for (int n = 0; n < 5; n++)
             {
-                int e2 = 0, w2 = 0;
-                doc.Extension.SaveAs3(Path.ChangeExtension(file, ".pdf"), (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
-                    (int)swSaveAsOptions_e.swSaveAsOptions_Silent | (int)swSaveAsOptions_e.swSaveAsOptions_Copy, null, null, ref e2, ref w2);
+                string tryPdf = n == 0 ? pdf : Path.ChangeExtension(file, null) + " (" + DateTime.Now.ToString("HHmmss") + (n > 1 ? "-" + n : "") + ").pdf";
+                bool ok = false;
+                try
+                {
+                    int e2 = 0, w2 = 0;
+                    ok = doc.Extension.SaveAs3(tryPdf, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent | (int)swSaveAsOptions_e.swSaveAsOptions_Copy, null, null, ref e2, ref w2);
+                    ok = ok && File.Exists(tryPdf) && File.GetLastWriteTime(tryPdf) > DateTime.Now.AddMinutes(-2);
+                }
+                catch (Exception) { }
+                if (ok) { pdf = tryPdf; break; }
             }
-            catch (Exception) { }
-            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts;
+            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf;
         }
         finally
         {

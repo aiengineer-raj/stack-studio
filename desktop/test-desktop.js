@@ -285,6 +285,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('Base design handed to the SOLIDWORKS link', sw.ok && sw.base && sw.base.boltN > 0 && sw.base.plateOd > sw.base.plateId && /^base=/m.test(sw.text),
     sw.ok && sw.base ? sw.base.boltN + ' x M' + sw.base.boltD + ' on PCD ' + sw.base.pcd : '');
   check('SOLIDWORKS link files are present', sw.ok && sw.script);
+  check('Manufacturing drawing has no missing numbers (NaN)', sw.ok && sw.mfg && !sw.mfg.bad, sw.ok && sw.mfg ? sw.mfg.bad || 'none' : '');
   check('Manufacturing drawing composed from the design (A0 sheet items, dimensions)', sw.ok && sw.mfg && sw.mfg.lines > 60 && sw.mfg.dims >= 6,
     sw.ok && sw.mfg ? sw.mfg.lines + ' items, ' + sw.mfg.dims + ' dimensions, elevation 1:' + sw.mfg.scale : 'no drawing data');
   check('GA drawing: Veda A1 template and title block fields handed to the SOLIDWORKS link', sw.ok && /^ga=.*Veda A1\.drwdot$/m.test(sw.gaText) &&

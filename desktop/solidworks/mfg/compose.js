@@ -70,7 +70,11 @@ function expandDim(d) {
 function toText(doc) {
   const f = (v) => (Math.round(v * 1000) / 1000).toString();
   const out = ['S|' + doc.sheet.w + '|' + doc.sheet.h + '|' + doc.sheet.size + '|' + (doc.sheet.scale || 0)];
+  // items with a missing number (NaN) are left out and listed, so one bad value never spoils the sheet
+  for (const n of (doc.report && doc.report.badItems) || []) out.push('R|bad|' + n);
+  if (doc.dd) out.push('R|dd|' + JSON.stringify(doc.dd));
   for (const e of doc.items) {
+    if (!finiteItem(e)) continue;
     if (e.t === 'L') out.push(['L', f(e.a[0]), f(e.a[1]), f(e.b[0]), f(e.b[1]), e.w, e.s].join('|'));
     else if (e.t === 'P') out.push(['P', e.closed ? 1 : 0, e.w, e.s, e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));
     else if (e.t === 'C') out.push(['C', f(e.c[0]), f(e.c[1]), f(e.r), e.w, e.s].join('|'));
@@ -79,6 +83,15 @@ function toText(doc) {
     else if (e.t === 'T') out.push(['T', f(e.p[0]), f(e.p[1]), e.h, e.a, e.rot || 0, e.u ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
   }
   return out.join('\r\n') + '\r\n';
+}
+
+function finiteItem(e) {
+  const nums = [];
+  const P = (p) => { if (p) nums.push(p[0], p[1]); };
+  if (e.t === 'L') { P(e.a); P(e.b); } else if (e.t === 'P' || e.t === 'F') (e.pts || []).forEach(P);
+  else if (e.t === 'C') { P(e.c); nums.push(e.r); } else if (e.t === 'A') { P(e.c); nums.push(e.r, e.a0, e.a1); }
+  else if (e.t === 'T') P(e.p); else if (e.t === 'D') { P(e.p1); P(e.p2); nums.push(e.at); if (e.tp != null) nums.push(e.tp); }
+  return nums.every((v) => Number.isFinite(v));
 }
 
 function fmt(v, dp) {
@@ -1435,6 +1448,7 @@ function stage5(S, dd, report, opts, elev) {
 
 // Extent of one item (sheet mm). Text widths are estimated generously (fonts differ between the preview and SOLIDWORKS).
 function itemBox(e) {
+  if (!finiteItem(e)) return null;
   const xs = [], ys = [], P = (p) => { xs.push(p[0]); ys.push(p[1]); };
   if (e.t === 'L') { P(e.a); P(e.b); }
   else if (e.t === 'P' || e.t === 'F') e.pts.forEach(P);
@@ -1469,6 +1483,13 @@ function moveItem(e, dx, dy) {
 // then the next ones that fit beside it. Spare width is shared out so the cells fill the row; every cell is ruled.
 function arrange(S, regions, report) {
   const pad = 4;
+  report.badItems = [];
+  for (const g of S.groups) {
+    let n = 0; for (let i = g.i0; i < g.i1; i++) if (!finiteItem(S.items[i])) n++;
+    if (n) report.badItems.push(g.name + ':' + n);
+  }
+  let loose = 0; for (const e of S.items) if (!finiteItem(e)) loose++;
+  if (loose) report.badItems.push('total:' + loose);
   const all = S.groups.map((g) => {
     let b = null;
     for (let i = g.i0; i < g.i1; i++) {
@@ -1795,7 +1816,7 @@ function compose(dd, options) {
   if (yBom < yE - 20) regions.push({ x1: xB, y1: yBom, x2: Wt, y2: yE });     // over a short BOM
   arrange(S, regions, report);
 
-  return { sheet: { w: SHEET.w, h: SHEET.h, margin: SHEET.margin, size: 'A0', scale: n }, items: S.items, report };
+  return { sheet: { w: SHEET.w, h: SHEET.h, margin: SHEET.margin, size: 'A0', scale: n }, items: S.items, report, dd };
 }
 
 // Left edge used for the far-left dimension lines of the elevation

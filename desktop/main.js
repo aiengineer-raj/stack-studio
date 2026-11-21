@@ -828,7 +828,8 @@ global.__stackDesktopTest = { blockedRequests, askPage, solidWorksData, gaSettin
     const m = mfgSettings(cad, gaSettings(cad), path.join(app.getPath('temp'), 'ss-mfg-test.txt'));
     if (!m) return null;
     const rows = fs.readFileSync(m.file, 'utf8').split(/\r?\n/).filter(Boolean);
-    return { lines: rows.length, dims: rows.filter((l) => l.startsWith('D|')).length, scale: m.report.scales.elevation };
+    if (process.env.SS_DUMP_DRAWING) fs.writeFileSync(process.env.SS_DUMP_DRAWING, JSON.stringify(cad.drawing));
+    return { lines: rows.length, dims: rows.filter((l) => l.startsWith('D|')).length, scale: m.report.scales.elevation, bad: (m.report.badItems || []).join(' ') };
   }, zonesVolume, expectedSteel, solidWorksMaterialDb, sectionCount,
   readUtf16: (f) => { const b = fs.readFileSync(f); return { bom: b[0] === 0xff && b[1] === 0xfe, text: b.slice(2).toString('utf16le') }; },
   solidWorksFilesPresent: () => [solidWorksScript(), 'StackToSolidWorks.cs', 'VedaTitleBlock.cs', 'VedaGA.cs', 'VedaMfg.cs', 'mfg/compose.js', 'titleblock/veda-titleblock.txt', 'titleblock/veda-logo.jpg'].every((f) => fs.existsSync(path.resolve(path.dirname(solidWorksScript()), f))), state: () => ({ currentPath, savedSig, currentSig, designName, pageReady, dirty: isDirty() }) };
