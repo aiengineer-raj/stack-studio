@@ -1553,52 +1553,68 @@ public static class StackToSolidWorks
 
         // ---- step 1 (the lowest), drawn in level sketches in its own position ----
         double z0 = st.Bottom, th0 = StairAngle(st, z0), r0 = ShellR(d, z0);
-        Func<SketchManager, double[][], double[][]> toSk = delegate (SketchManager sk, double[][] q)
-        {
-            double ar = SketchAngle(sk, At(fr, 1, th0, 0)), at = SketchAngle(sk, At(fr, 1, th0 + Math.PI / 2, 0));
-            var o = new double[q.Length][];
-            for (int i = 0; i < q.Length; i++) o[i] = new[] { (r0 + q[i][0]) * Math.Cos(ar) + q[i][1] * Math.Cos(at), (r0 + q[i][0]) * Math.Sin(ar) + q[i][1] * Math.Sin(at) };
-            return o;
-        };
-        Action<SketchManager, double[][]> poly = delegate (SketchManager sk, double[][] q)
-        {
-            double[][] o = toSk(sk, q);
-            for (int i = 0; i < o.Length; i++) sk.CreateLine(o[i][0], o[i][1], 0, o[(i + 1) % o.Length][0], o[(i + 1) % o.Length][1], 0);
-        };
         double[][] FR = StepFrame(), F6 = Inset(FR, 0.006), F50 = Inset(FR, 0.050);
-        var parts = new List<string>();
-        Action<Feature> keep = delegate (Feature f) { foreach (Body2 b in BodiesOf(f)) parts.Add(b.Name); };
-        keep(ExtrudeAt(doc, planes[1], z0, 0.005, false, "Step plate", delegate (SketchManager sk) { poly(sk, StepPlate()); }, up));
-        keep(ExtrudeAt(doc, planes[1], z0 - 0.005, 0.050, false, "Step frame web", delegate (SketchManager sk) { poly(sk, FR); poly(sk, F6); }, up));
-        keep(ExtrudeAt(doc, planes[1], z0 - 0.005, 0.006, false, "Step frame flange", delegate (SketchManager sk) { poly(sk, F6); poly(sk, F50); }, up));
-        keep(ExtrudeAt(doc, planes[1], z0 - 0.011, 0.244, false, "Step leg", delegate (SketchManager sk) { poly(sk, StepLeg(0.056, 1, 0.1 + 0.006 * 0.05 / 0.8)); poly(sk, StepLeg(0.844, -1, 0.15 - 0.006 * 0.05 / 0.8)); }, up));
-        keep(ExtrudeAt(doc, planes[1], z0 - 0.005, 0.050, false, "Step bracket", delegate (SketchManager sk) { poly(sk, StepBracket()); }, up));
-        Feature post0 = ExtrudeAt(doc, planes[1], z0, 1.0, true, "Rail post", delegate (SketchManager sk)
+        // draw one step (and its post if asked) at elevation z, angle th, shell radius r; returns the body names
+        Func<double, double, double, bool, int, List<string>> drawStep = delegate (double z, double th, double r, bool withPost, int no)
         {
-            double[] c = toSk(sk, new[] { new[] { SPostU, 0.0 } })[0];
-            sk.CreateCircleByRadius(c[0], c[1], 0, SPostOD / 2); sk.CreateCircleByRadius(c[0], c[1], 0, SPostOD / 2 - SPostT);
-        }, up);
-        var postNames = new List<string>(); foreach (Body2 b in BodiesOf(post0)) postNames.Add(b.Name);
+            Func<SketchManager, double[][], double[][]> toSk = delegate (SketchManager sk, double[][] q)
+            {
+                double ar = SketchAngle(sk, At(fr, 1, th, 0)), at = SketchAngle(sk, At(fr, 1, th + Math.PI / 2, 0));
+                var o = new double[q.Length][];
+                for (int i = 0; i < q.Length; i++) o[i] = new[] { (r + q[i][0]) * Math.Cos(ar) + q[i][1] * Math.Cos(at), (r + q[i][0]) * Math.Sin(ar) + q[i][1] * Math.Sin(at) };
+                return o;
+            };
+            Action<SketchManager, double[][]> poly = delegate (SketchManager sk, double[][] q)
+            {
+                double[][] o = toSk(sk, q);
+                for (int i = 0; i < o.Length; i++) sk.CreateLine(o[i][0], o[i][1], 0, o[(i + 1) % o.Length][0], o[(i + 1) % o.Length][1], 0);
+            };
+            var names = new List<string>();
+            Action<Feature> keep = delegate (Feature f) { foreach (Body2 b in BodiesOf(f)) names.Add(b.Name); };
+            string sfx = no > 1 ? " " + no : "";
+            keep(ExtrudeAt(doc, planes[1], z, 0.005, false, "Step plate" + sfx, delegate (SketchManager sk) { poly(sk, StepPlate()); }, up));
+            keep(ExtrudeAt(doc, planes[1], z - 0.005, 0.050, false, "Step frame web" + sfx, delegate (SketchManager sk) { poly(sk, FR); poly(sk, F6); }, up));
+            keep(ExtrudeAt(doc, planes[1], z - 0.005, 0.006, false, "Step frame flange" + sfx, delegate (SketchManager sk) { poly(sk, F6); poly(sk, F50); }, up));
+            keep(ExtrudeAt(doc, planes[1], z - 0.011, 0.244, false, "Step leg" + sfx, delegate (SketchManager sk) { poly(sk, StepLeg(0.056, 1, 0.1 + 0.006 * 0.05 / 0.8)); poly(sk, StepLeg(0.844, -1, 0.15 - 0.006 * 0.05 / 0.8)); }, up));
+            keep(ExtrudeAt(doc, planes[1], z - 0.005, 0.050, false, "Step bracket" + sfx, delegate (SketchManager sk) { poly(sk, StepBracket()); }, up));
+            if (withPost)
+                keep(ExtrudeAt(doc, planes[1], z, 1.0, true, "Rail post" + sfx, delegate (SketchManager sk)
+                {
+                    double[] c = toSk(sk, new[] { new[] { SPostU, 0.0 } })[0];
+                    sk.CreateCircleByRadius(c[0], c[1], 0, SPostOD / 2); sk.CreateCircleByRadius(c[0], c[1], 0, SPostOD / 2 - SPostT);
+                }, up));
+            return names;
+        };
+        List<string> step1 = drawStep(z0, th0, r0, true, 1);
+        var parts = new List<string>(); var postNames = new List<string>();
+        foreach (string nm in step1) (nm.StartsWith("Rail post") ? postNames : parts).Add(nm);
 
         // ---- the other steps: Move/Copy of step 1, rotated about the axis and raised (and moved out on a cone) ----
-        // The rotation sense and whether SOLIDWORKS rotates before or after translating are found on the first copy
-        // (the plate's centre must land where it should) and kept.
-        Func<double, double, double[]> plateCentre = delegate (double z, double th) { return At(fr, ShellR(d, z) + 0.4774, th, z - 0.0025); };
-        int sense = 0, order = 0, tmode = -1; bool orderKnown = false;
+        // The rotation sense, whether SOLIDWORKS rotates before or after translating and how it takes the translation
+        // are found on the first copy (step 1's plate centre, measured, must land where it should) and kept. If no way
+        // works, every step is drawn in its place instead (slower, same result).
+        Body2 plate1 = null;
+        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false)) { var b = (Body2)o; if (b.Name == parts[0]) plate1 = b; }
+        double[] pc1 = (double[])plate1.GetMassProperties(1);
+        double plateVol = pc1[3], pcE = Elev(fr, pc1), pcA = PlanAngle(fr, pc1);
+        double[] pcv = Sub(pc1, fr.O); double pcU = Dot(pcv, fr.Up) / Dot(fr.Up, fr.Up);
+        double pcR = Math.Sqrt(Math.Max(0, Dot(pcv, pcv) - pcU * pcU * Dot(fr.Up, fr.Up)));
+        Func<double, double, double, double[]> plateCentre = delegate (double dz, double dth, double dr) { return At(fr, pcR + dr, pcA + dth, pcE + dz); };
+        int sense = 0, order = 0, tmode = -1; bool orderKnown = false, copyWorks = true;
+        string diag = "";
         var known = new HashSet<string>();
         foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false)) known.Add(((Body2)o).Name);
         Func<List<string>, double, double, double, int, int, int, List<Body2>> copy = null;
         copy = delegate (List<string> names, double dz, double dth, double dr, int sg, int ord, int tm)
         {
             doc.ClearSelection2(true);
+            int sel = 0;
             foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
-            { var b = (Body2)o; if (names.Contains(b.Name)) b.Select2(true, null); }
-            // translation: up dz and out dr along the final (ord 0) or first (ord 1) step direction
+            { var b = (Body2)o; if (names.Contains(b.Name) && b.Select2(true, null)) sel++; }
             double[] dirR = At(fr, 1, ord == 0 ? th0 + dth : th0, 0), o0 = At(fr, 0, 0, 0);
             var t = new double[3];
             for (int k = 0; k < 3; k++) t[k] = fr.Up[k] / Math.Sqrt(Dot(fr.Up, fr.Up)) * dz + (dirR[k] - o0[k]) * dr;
             var ang = new double[3]; ang[up] = sg * dth * Math.Sign(fr.Up[up]);
-            // translation given as the vector (tm 0), as a unit vector and a distance (tm 1), or both (tm 2)
             double tl = Math.Sqrt(Dot(t, t)), td = tm == 0 ? 0 : tl;
             if (tm == 1 && tl > 0) for (int k = 0; k < 3; k++) t[k] /= tl;
             Feature mc = doc.FeatureManager.InsertMoveCopyBody2(t[0], t[1], t[2], td, o0[0], o0[1], o0[2], ang[0], ang[1], ang[2], true, 1);
@@ -1612,57 +1628,57 @@ public static class StackToSolidWorks
                 mc = doc.FeatureManager.InsertMoveCopyBody2(t[0], t[1], t[2], td, o0[0], o0[1], o0[2], ang[0], ang[1], ang[2], true, 1);
             }
             var made = new List<Body2>();
-            if (mc == null) return made;
+            lastMoveCopy = mc;
+            if (mc == null) { diag += " [" + sg + ord + tm + ": no feature, " + sel + " selected]"; return made; }
             foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
             { var b = (Body2)o; if (!known.Contains(b.Name)) made.Add(b); }
-            lastMoveCopy = mc;
             return made;
         };
-        double plateVol = PolyArea(StepPlate()) * 0.005;
-        var partVol = new Dictionary<string, double>();
-        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false))
-        { var b0 = (Body2)o; if (parts.Contains(b0.Name)) partVol[b0.Name] = ((double[])b0.GetMassProperties(1))[3]; }
         for (int i = 1; i < st.N; i++)
         {
             double z = st.Bottom + i * st.Rise / 1000, th = StairAngle(st, z), dth = th - th0, dr = ShellR(d, z) - r0;
+            bool needPost = i % 2 == 0 || i == st.N - 1;
+            if (!copyWorks) { foreach (string nm in drawStep(z, th, ShellR(d, z), needPost, i + 1)) known.Add(nm); continue; }
             List<Body2> made = null; bool ok = false;
             foreach (int sg in sense != 0 ? new[] { sense } : new[] { 1, -1 })
             {
                 foreach (int ord in orderKnown ? new[] { order } : new[] { 0, 1 })
                 {
-                foreach (int tm in tmode >= 0 ? new[] { tmode } : new[] { 0, 1, 2 })
-                {
-                    made = copy(parts, z - z0, dth, dr, sg, ord, tm);
-                    Body2 pl = null;
-                    foreach (Body2 b in made) { double[] mp = (double[])b.GetMassProperties(1); if (Math.Abs(mp[3] / plateVol - 1) < 1e-3) pl = b; }
-                    if (pl != null)
+                    foreach (int tm in tmode >= 0 ? new[] { tmode } : new[] { 0, 1, 2 })
                     {
-                        double[] mp = (double[])pl.GetMassProperties(1), want = plateCentre(z, th);
-                        double off = Math.Sqrt(Sq(mp[0] - want[0]) + Sq(mp[1] - want[1]) + Sq(mp[2] - want[2]));
-                        if (off < 0.002) { ok = true; sense = sg; order = ord; tmode = tm; break; }
+                        made = copy(parts, z - z0, dth, dr, sg, ord, tm);
+                        Body2 pl = null;
+                        foreach (Body2 b in made) { double[] mp = (double[])b.GetMassProperties(1); if (Math.Abs(mp[3] / plateVol - 1) < 1e-3) pl = b; }
+                        if (pl != null)
+                        {
+                            double[] mp = (double[])pl.GetMassProperties(1), want = plateCentre(z - z0, dth, dr);
+                            double off = Math.Sqrt(Sq(mp[0] - want[0]) + Sq(mp[1] - want[1]) + Sq(mp[2] - want[2]));
+                            if (off < 0.002) { ok = true; sense = sg; order = ord; tmode = tm; break; }
+                            diag += " [" + sg + ord + tm + ": off " + F(off * 1000, 0) + " mm]";
+                        }
+                        else if (lastMoveCopy != null) diag += " [" + sg + ord + tm + ": " + made.Count + " new bodies, no plate]";
+                        if (lastMoveCopy != null) Delete(doc, lastMoveCopy);
+                        lastMoveCopy = null;
                     }
-                    if (lastMoveCopy != null) Delete(doc, lastMoveCopy);
-                    lastMoveCopy = null;
+                    if (ok) break;
                 }
                 if (ok) break;
-                }
-                if (ok) break;
+            }
+            if (!ok)
+            {
+                if (sense != 0) throw new Exception("Could not place step " + (i + 1) + " of the staircase by copying step 1:" + diag);
+                copyWorks = false;   // copying does not work here: draw this and every further step in place
+                stairNote = "steps drawn one by one (copying gave" + diag + ")";
+                foreach (string nm in drawStep(z, th, ShellR(d, z), needPost, i + 1)) known.Add(nm);
+                continue;
             }
             if (Math.Abs(dr) > 1e-3) orderKnown = true;   // rotate-then-move and move-then-rotate differ only when the step moves out
-            if (!ok) throw new Exception("Could not place step " + (i + 1) + " of the staircase by copying step 1.");
-            foreach (Body2 b in made)
-            {
-                double vol = ((double[])b.GetMassProperties(1))[3];
-                string nm = "Step part";
-                foreach (KeyValuePair<string, double> pv in partVol) if (Math.Abs(pv.Value / vol - 1) < 1e-3) nm = pv.Key.Split('#')[0];
-                try { b.Name = nm + "#" + (i + 1) + "." + (known.Count); } catch (Exception) { }
-                known.Add(b.Name);
-            }
-            if (i % 2 == 0 || i == st.N - 1)
+            foreach (Body2 b in made) known.Add(b.Name);
+            if (needPost)
             {
                 List<Body2> mp2 = copy(postNames, z - z0, dth, dr, sense, order, tmode);
-                if (mp2.Count == 0) throw new Exception("Could not copy the rail post to step " + (i + 1) + ".");
-                foreach (Body2 b in mp2) { try { b.Name = "Rail post#" + (i + 1); } catch (Exception) { } known.Add(b.Name); }
+                if (mp2.Count == 0) throw new Exception("Could not copy the rail post to step " + (i + 1) + "." + diag);
+                foreach (Body2 b in mp2) known.Add(b.Name);
             }
         }
 
@@ -1746,6 +1762,7 @@ public static class StackToSolidWorks
         return doc;
     }
     static Feature lastMoveCopy;
+    static string stairNote = "";
 
     // ---------------- Helical strakes ----------------
     // One part with every rail piece as its own body: each piece is a flat bar standing radially on the shell, swept
