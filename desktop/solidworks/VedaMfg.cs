@@ -165,6 +165,8 @@ public static class VedaMfg
                 throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
             // PDF copy; if the PDF is open in a viewer (locked), save it under a new name instead of losing it
             string pdf = Path.ChangeExtension(file, ".pdf");
+            bool pdfColour = sw.GetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPDFExportInColor);
+            sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPDFExportInColor, false);   // black lines on paper, as Veda prints
             for (int n = 0; n < 5; n++)
             {
                 string tryPdf = n == 0 ? pdf : Path.ChangeExtension(file, null) + " (" + DateTime.Now.ToString("HHmmss") + (n > 1 ? "-" + n : "") + ").pdf";
@@ -179,6 +181,7 @@ public static class VedaMfg
                 catch (Exception) { }
                 if (ok) { pdf = tryPdf; break; }
             }
+            sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPDFExportInColor, pdfColour);
             return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf;
         }
         finally

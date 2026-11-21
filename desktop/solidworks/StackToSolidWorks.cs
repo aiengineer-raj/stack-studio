@@ -1459,6 +1459,25 @@ public static class StackToSolidWorks
         // the parts it lists, e.g. "base platforms". Absent in normal use.
         string only = System.Environment.GetEnvironmentVariable("STACK_SW_ONLY") ?? "";
         Func<string, bool> want = delegate (string what) { return only.Trim() == "" || only.IndexOf(what, StringComparison.OrdinalIgnoreCase) >= 0; };
+        // Files of an earlier run of the same chimney still open in SOLIDWORKS would block saving: close them first
+        // (they are this tool's own output and are rebuilt next).
+        try
+        {
+            string prefix = Path.Combine(dir, stem);
+            for (int pass = 0; pass < 2; pass++)   // assemblies first release their parts, so go round twice
+            {
+            object[] open = sw.GetDocuments() as object[];
+            if (open != null)
+                foreach (object o in open)
+                {
+                    var od = o as ModelDoc2;
+                    if (od == null) continue;
+                    string pn = od.GetPathName() ?? "";
+                    if (pn.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) sw.CloseDoc(pn);
+                }
+            }
+        }
+        catch (Exception) { }
         // "mfgonly" (test aid): redraw just the A0 manufacturing drawing from the composed sheet, no 3D model
         if (only.IndexOf("mfgonly", StringComparison.OrdinalIgnoreCase) >= 0 && d.Mfg != null)
         {
