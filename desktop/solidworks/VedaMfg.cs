@@ -114,7 +114,19 @@ public static class VedaMfg
             }
             doc.ClearSelection2(true);
 
-            // 2. dimensions: two sketch points, a horizontal or vertical dimension, Veda's text, driven
+            // 2. dimensions: two sketch points, a horizontal or vertical dimension, Veda's text, driven. The points go on
+            //    a hidden layer so no dots show on the sheet or the PDF (the dimensions stay on the normal layer).
+            const string ptLayer = "DIM POINTS";
+            LayerMgr lm = null;
+            try
+            {
+                lm = (LayerMgr)doc.GetLayerManager();
+                if (lm.GetLayer(ptLayer) == null) lm.AddLayer(ptLayer, "Stack Studio dimension anchor points", 0, (int)swLineStyles_e.swLineCONTINUOUS, (int)swLineWeights_e.swLW_THIN);
+                var ly = (Layer)lm.GetLayer(ptLayer);
+                if (ly != null) { ly.Visible = false; ly.Printable = false; }
+                lm.SetCurrentLayer("");
+            }
+            catch (Exception) { lm = null; }
             foreach (string r in rows)
             {
                 if (!r.StartsWith("D|")) continue;
@@ -126,6 +138,7 @@ public static class VedaMfg
                 var pb = (SketchPoint)sm.CreatePoint(g(x2), g(y2), 0);
                 sm.AddToDB = false;
                 if (pa == null || pb == null) continue;
+                if (lm != null) { try { pa.Layer = ptLayer; pb.Layer = ptLayer; } catch (Exception) { } }
                 doc.ClearSelection2(true);
                 pa.Select4(false, null); pb.Select4(true, null);
                 DisplayDimension dim = p[1] == "h"

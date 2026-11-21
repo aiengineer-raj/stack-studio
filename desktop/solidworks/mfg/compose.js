@@ -77,6 +77,7 @@ function toText(doc) {
     if (!finiteItem(e)) continue;
     if (e.t === 'L') out.push(['L', f(e.a[0]), f(e.a[1]), f(e.b[0]), f(e.b[1]), e.w, e.s].join('|'));
     else if (e.t === 'P') out.push(['P', e.closed ? 1 : 0, e.w, e.s, e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));
+    else if (e.t === 'F') out.push(['P', 1, 0.18, 'solid', e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));   // filled heads as outlines
     else if (e.t === 'C') out.push(['C', f(e.c[0]), f(e.c[1]), f(e.r), e.w, e.s].join('|'));
     else if (e.t === 'A') out.push(['A', f(e.c[0]), f(e.c[1]), f(e.r), f(e.a0), f(e.a1), e.w, e.s].join('|'));
     else if (e.t === 'D') out.push(['D', e.dir, f(e.p1[0]), f(e.p1[1]), f(e.p2[0]), f(e.p2[1]), f(e.at), e.h, f(e.tp), e.noExt ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
@@ -144,6 +145,17 @@ class Sheet {
     nums.forEach((n, i) => { const q = [c[0] + i * 2 * r, c[1]]; this.circle(q, r, LW.thin); this.text([q[0], q[1] - 1.1], String(n), 2.5, 'C'); });
   }
 
+  // Fillet weld symbol: arrow at the joint, reference line, triangle on it with the leg size, "TYP" on the tail.
+  weld(target, knee, size) {
+    const side = knee[0] >= target[0] ? 1 : -1, end = [knee[0] + side * 12, knee[1]];
+    this.leader(target, knee, [], TXT.label, side);
+    this.line(knee, end, LW.thin);
+    const tx = knee[0] + side * 5;
+    this.poly([[tx - 1.4, knee[1]], [tx - 1.4, knee[1] + 2.4], [tx + 1.4, knee[1]]], false, LW.thin);
+    this.text([tx - side * 2.6, knee[1] + 0.6], String(size), 2.2, side > 0 ? 'R' : 'L');
+    this.text([end[0] + side * 1, knee[1] - 0.8], 'TYP', 2, side > 0 ? 'L' : 'R');
+  }
+
   title(p, s, h = TXT.title) { this.text(p, s, h, 'C', 0, true); }
 
   // Leader: an open arrow at the target, a line to the shoulder, then the text lines (Veda style: text on a short
@@ -154,11 +166,11 @@ class Sheet {
     this.line(target, shoulder, LW.thin);
     this.line(target, [target[0] + ux * a - uy * w, target[1] + uy * a + ux * w], LW.thin);
     this.line(target, [target[0] + ux * a + uy * w, target[1] + uy * a - ux * w], LW.thin);
-    const width = Math.max(...lines.map((t) => String(t).length)) * h * 0.62;
-    this.line(shoulder, [shoulder[0] + side * width, shoulder[1]], LW.thin);
+    const width = Math.max(0, ...lines.map((t) => String(t).length)) * h * 0.62;
+    if (width > 0) this.line(shoulder, [shoulder[0] + side * width, shoulder[1]], LW.thin);
     lines.forEach((t, i) => this.text([side > 0 ? shoulder[0] + 0.5 : shoulder[0] - 0.5, shoulder[1] + 0.9 - i * (h + 1.6)], t, h, side > 0 ? 'L' : 'R'));
     const ns = (nums || []).filter((v, i, a) => v != null && a.indexOf(v) === i);
-    const wb = Math.max(...lines.map((t) => String(t).length)) * h * 0.74;   // generous: text widths differ between fonts
+    const wb = Math.max(0, ...lines.map((t) => String(t).length)) * h * 0.74;   // generous: text widths differ between fonts
     if (ns.length) this.balloon(null, [side > 0 ? shoulder[0] + wb + 5 : shoulder[0] - wb - 5 - (ns.length - 1) * 6.6, shoulder[1] + 1.8], ns);
   }
 
@@ -301,6 +313,10 @@ function chairSection(S, c, k, dd, L, plateT, topT, label) {
   S.dim([x(b.plateOd / 2), y(yg)], [x(b.plateOd / 2), y(yt)], 'v', xr, fmt(b.gussetH));
   S.dim([x(b.plateOd / 2), y(yb)], [x(b.plateOd / 2), y(yg)], 'v', xr, fmt(plateT) + ' THK', { low: true });
   S.dim([x(b.plateOd / 2), y(yb)], [x(b.plateOd / 2), y(yt + topT)], 'v', xr + 7, fmt(plateT + b.gussetH + topT), { noExt: true });
+  // fillet welds (A26 1071: 8 for 10 THK gussets, i.e. gusset - 2): top plate and base plate to shell and gussets
+  const wsz = Math.max(6, b.gussetT - 2);
+  S.weld([x(L.rsH) + 0.3, y(yt)], [x(L.rsH) + 10, y(yt + topT) + 9], wsz);
+  S.weld([x(L.rs0) + 0.3, y(yg)], [x(L.rs0) + 10, y(yb) - 9], wsz);
 }
 
 function stage2(S, dd, report) {
@@ -665,9 +681,19 @@ function stage3(S, dd, report, opts, elev) {
     const n = pickScale(p.od, 125), k = 1 / n, opening = ladderAt(p);
     report.scales.platform = n;
 
+    // one plan and one cheq. plate layout for every platform that differs (width or shell size), top one first
+    const planPlats = [];
+    for (const q of plats.slice().sort((m, o) => o.el - m.el)) {
+      const Lq = platformLayout(dd, q), key = Math.round(q.od) + '|' + Math.round(Lq.rs) + '|' + (ladderAt(q) ? 1 : 0);
+      const same = planPlats.find((e) => e.key === key);
+      if (same) same.also.push(q.el); else planPlats.push({ p: q, key, also: [] });
+    }
+    for (const PP of planPlats) {
+    const p = PP.p, Lp = platformLayout(dd, p), n = pickScale(p.od, 125), k = 1 / n, opening = ladderAt(p);
+    const elTxt = [p.el].concat(PP.also).sort((m, o) => o - m).map((e) => '+' + fmt(e * 1000)).join(', ');
     // --- PLAN FOR PLATFORM AT +EL ---
     {
-      S.group('pplan');
+      S.group('pplan' + planPlats.indexOf(PP));
       const c = [295, 798];
       const op = opening ? ladderOpening(dd, Lp.rout) : null;
       if (op && op.gap) S.arc(c, Lp.rout * k, math(aL) + op.gap[1], math(aL) + op.gap[0] + 360, LW.med);
@@ -703,13 +729,13 @@ function stage3(S, dd, report, opts, elev) {
       S.leader(rq, [c[0] - Lp.rout * k - 2, c[1] - Lp.rout * k * 0.75], ['CHQ. PLATE ' + PLT.deckT + ' THK'], TXT.label, -1, [S.pno('chq:' + p.el.toFixed(3))]);
       if (op) S.leader(polar(c, k, aL, (op.r0 + Lp.rout) / 2), [c[0] - Lp.rout * k - 2, c[1] + Lp.rout * k * 0.8], ['LADDER NO-1'], TXT.label, -1);
       S.title([c[0], c[1] - Lp.rout * k - 27], 'PLAN FOR PLATFORM', 4.5);
-      S.title([c[0], c[1] - Lp.rout * k - 34], 'AT +' + fmt(p.el * 1000) + ' ELEVATION', 4.5);
+      S.title([c[0], c[1] - Lp.rout * k - 34], 'AT ' + elTxt + ' ELEVATION', 4.5);
       report.stage3.push('plan for platform at +' + fmt(p.el * 1000) + ' (1:' + n + ')' + (plats.length > 1 ? '; the other ' + (plats.length - 1) + ' platform(s) are built the same way and are not drawn separately' : ''));
     }
 
     // --- CHQ. PLATE CUTTING LAYOUT ---
     {
-      S.group('chq');
+      S.group('chq' + planPlats.indexOf(PP));
       const c = [462, 798], R = Lp.rPlate;
       const op = opening ? ladderOpening(dd, R) : null;
       if (op && op.gap) S.arc(c, R * k, math(aL) + op.gap[1], math(aL) + op.gap[0] + 360, LW.med);
@@ -742,7 +768,9 @@ function stage3(S, dd, report, opts, elev) {
       S.text([c[0], c[1] - R * k - 25], 'CHQ. PLATE ' + PLT.deckT + ' THK - 1 NO.', TXT.label, 'C');
       S.balloon(null, [c[0] + 23, c[1] - R * k - 24], S.pno('chq:' + p.el.toFixed(3)));
       S.title([c[0], c[1] - R * k - 33], 'CHQ. PLATE CUTTING LAYOUT', 4.5);
+      if (planPlats.length > 1) S.text([c[0], c[1] - R * k - 39], '(PLATFORM AT ' + elTxt + ')', TXT.label, 'C');
       report.stage3.push('chequered plate cutting layout (plate ' + PLT.plateLess + ' less than the platform OD, hole ' + PLT.holeClear + ' clear of the shell: A26 1071)');
+    }
     }
 
     // --- PLATFORM ELEVATION (section through the platform with the knee braces) ---
@@ -774,6 +802,8 @@ function stage3(S, dd, report, opts, elev) {
       S.circle(mX, 4, LW.thin, 'hidden'); S.text([mX[0] + 5, mX[1] - 6], 'X', 3.2, 'L');
       S.circle(mZ, 4, LW.thin, 'hidden'); S.text([mZ[0] - 6, mZ[1] - 9], 'Z', 3.2, 'R');
       S.angleMark(mX, 10, 0, PLT.brace.angle, PLT.brace.angle + '°');
+      const mY = [X(-Lp.rs) - 1.5, Yv(-PLT.deckT - PLT.chD / 2)];
+      S.circle(mY, 4, LW.thin, 'hidden'); S.text([mY[0] - 5, mY[1] + 5], 'Y', 3.2, 'R');
       S.line(mX, [mX[0] + 12, mX[1]], LW.thin);
       // dimensions
       S.dim([X(-Lp.rs), top - 4], [X(Lp.rs), top - 4], 'h', top + 2, 'Ø' + fmt(Math.round(Lp.rs * 2)) + ' OD', { noExt: true });
@@ -811,6 +841,27 @@ function stage3(S, dd, report, opts, elev) {
       S.leader([xs + 0.5, yc + B.padH / 2 * kk - 2], [xs - 6, yc + 22], ['PAD ' + fmt(B.padT) + ' THK'], TXT.label, -1, [S.pno('pad')]);
       S.text([xs - t * kk - 2, yc - 22], 'CHIMNEY', TXT.label, 'R');
       S.title([xs + 6, 630], 'DETAIL AT- X', 4.5);
+    }
+
+    // --- DETAIL AT Y (radial channel to the shell: cleat centred on the pad, A26 1071), 1:5 ---
+    {
+      S.group('detY');
+      const kk = 1 / 5, xs = 0, yc = 0, t = 8;
+      for (const xx of [xs, xs - t * kk]) S.line([xx, yc - 18], [xx, yc + 18], LW.med);
+      S.rect(xs, yc - B.padH / 2 * kk, xs + B.padT * kk, yc + B.padH / 2 * kk, LW.med);
+      const c1 = xs + B.padT * kk, c2 = c1 + B.cleatW * kk, hx = c2 - B.edge * kk;
+      S.rect(c1, yc - B.cleatH / 2 * kk, c2, yc + B.cleatH / 2 * kk, LW.med);
+      S.circle([hx, yc], B.hole / 2 * kk, LW.thin);
+      S.line([hx - 3, yc], [hx + 3, yc], LW.thin, 'center'); S.line([hx, yc - 3], [hx, yc + 3], LW.thin, 'center');
+      S.dim([xs, yc - B.padH / 2 * kk], [xs, yc + B.padH / 2 * kk], 'v', xs - t * kk - 6, fmt(B.padH));
+      S.dim([c2, yc - B.cleatH / 2 * kk], [c2, yc + B.cleatH / 2 * kk], 'v', c2 + 6, fmt(B.cleatH) + ' (= =)');
+      S.dim([c1, yc - B.cleatH / 2 * kk], [c2, yc - B.cleatH / 2 * kk], 'h', yc - B.padH / 2 * kk - 4, fmt(B.cleatW));
+      S.dim([hx, yc], [c2, yc], 'h', yc - B.padH / 2 * kk - 9, fmt(B.edge), { low: true });
+      S.leader([hx + 1, yc + 1.5], [c2 + 4, yc + 18], ['HOLE-Ø' + fmt(B.hole)], TXT.label, 1, [S.pno('cleatY')]);
+      S.leader([xs + 0.5, yc + B.padH / 2 * kk - 2], [xs - 6, yc + 22], ['PAD ' + fmt(B.padT) + ' THK'], TXT.label, -1, [S.pno('padY')]);
+      S.text([xs - t * kk - 2, yc - 22], 'CHIMNEY', TXT.label, 'R');
+      S.title([xs + 6, yc - 32], 'DETAIL AT- Y', 4.5);
+      S.text([xs + 6, yc - 38], 'RADIALS AT 30°, 90°, 150°, 210°, 270°, 330°', TXT.label, 'C');
     }
 
     // --- DETAIL AT Z (brace cleat under the ring channel), 1:5 ---
@@ -1041,6 +1092,8 @@ function buildBom(dd, opts) {
     add('pad', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', PLT.radials, 120 * 75 * 6 * RHO);
     add('cleatX', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', PLT.radials, 75 * 75 * 6 * RHO);
     add('cleatZ', 'PLATE', '75 x 75 x 8 THK', 'IS 2062', PLT.radials, 75 * 75 * 8 * RHO);
+    add('padY', 'PAD PLATE', '120 x 75 x 6 THK', 'IS 2062', PLT.radials, 120 * 75 * 6 * RHO);
+    add('cleatY', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', PLT.radials, 75 * 75 * 6 * RHO);
     add('pbolt', 'BOLT', 'M16 x 40 LG.', 'IS 1363', 2 * PLT.radials, null);
     add('pnut', 'NUT', 'M16', 'IS 1364', 2 * PLT.radials, null);
     add('pwasher', 'WASHER', 'M16', 'IS 2016', 4 * PLT.radials, null);
@@ -1066,6 +1119,11 @@ function buildBom(dd, opts) {
     for (let e = lb + 150; e <= lt - 150 + 1e-6; e += S0.bracketPitch) { nbk++; bmax = Math.max(bmax, Rl - S0.legL / 2 - outerR(dd.zones, e / 1000)); }
     bmax = upTo(bmax, 5);
     add('bracket', 'ANGLE', 'ISA 75 x 75 x 5 THK x ' + fmt(bmax) + ' LG.', 'IS 808', 2 * nbk, KGM.isa75x5 * bmax / 1000, 'CUT TO SUIT');
+    add('lpad', 'PAD PLATE', '100 x 100 x 6 THK', 'IS 2062', 2 * nbk, 100 * 100 * 6 * RHO);           // view from C (A26 1071)
+    add('lcleat', 'FLAT', '75 x 6 THK x 75 LG.', 'IS 2062', 2 * nbk, 75 * 75 * 6 * RHO);
+    add('lbolt', 'BOLT', 'M16 x 40 LG.', 'IS 1363', 2 * nbk, null);
+    add('lnut', 'NUT', 'M16', 'IS 1364', 2 * nbk, null);
+    if (opts.aviationLamp) add('cablecleat', 'PIPE', '20 NB x (M) x 50 LG.', 'IS 1239(M)', Math.floor((lt - lb) / 600) + 1, pipeKgm(PLT.p20, 2.6) * 0.05);
     const cageBottom = lb + S0.cageStart;
     if (cageBottom < lt - 100) {
       const nh = Math.ceil((lt - cageBottom) / S0.hoopMax) + 1, hoopL = Math.round(2 * S0.hoopLeg + Math.PI * S0.hoopR);
@@ -1107,14 +1165,14 @@ function drawBom(S, bom, x, y0, yMax) {
 
 // ======================= STAGE 5: accessories (Veda standard sizes, from A26 1071 Alt1) =======================
 const ACC = {
-  manhole: { w: 400, h: 500, fw: 562, fh: 662, px: 246, py: 296, t: 12, depth: 150, hole: 18, sill: 300 },
+  manhole: { w: 400, h: 500, fw: 562, fh: 662, px: 246, py: 296, t: 12, depth: 150, hole: 18, centre: 410 },   // centre above the top plate (A26 1071: 1180 from FFL)
   handle: { L: 865, c: 700, leg: 100, R: 40 },
-  sampling: { od: 216, pcd: 178, bore: 117, n: 4, hole: 18, pipeOd: 114.3, pipeT: 4.5, pipeL: 320, proj: 275, t: 10, gasket: 3 },
-  drain: { less: 30, t: 10 },
-  hook: { w: 295, h: 250, t: 16, padH: 300, padW: 80, padT: 10, R: 80, hole: 50, qty: 6 },
+  sampling: { aboveDeck: 750, od: 216, pcd: 178, bore: 117, n: 4, hole: 18, pipeOd: 114.3, pipeT: 4.5, pipeL: 320, proj: 275, t: 10, gasket: 3 },
+  drain: { less: 30, t: 10, above: 137 },
+  hook: { fromJoint: 450, w: 295, h: 250, t: 16, padH: 300, padW: 80, padT: 10, R: 80, hole: 50, qty: 6 },
   canopy: { angle: 32, dia: 2, rim: 543 / 850, t: 5, legDown: 220, legs: 4 },
   insul: { pitch: 1500, first: 600 },
-  jb: { w: 150, d: 100, t: 3 }
+  jb: { w: 150, d: 100, t: 3, jb1: 1025, jb2: 1050 }
 };
 
 function canopyGeom(dd) {
@@ -1131,7 +1189,8 @@ function accessoryBom(add, dd, opts) {
   add('mhcover', 'COVER PLATE', '662 x 562 x 12 THK', 'IS 2062', 1, 662 * 562 * 12 * RHO);
   add('mhside1', 'PLATE', '150 x 400 x 12 THK', 'IS 2062', 2, 150 * 400 * 12 * RHO);
   add('mhside2', 'PLATE', '150 x 662 x 12 THK', 'IS 2062', 2, 150 * 662 * 12 * RHO);
-  add('mhflat', 'FLAT', 'ISF 75 x 12 THK x 1324 LG.', 'IS 2062', 1, 75 * 12 * 1324 * RHO, 'CUT TO SUIT');
+  add('mhflat', 'FLAT', 'ISF 75 x 12 THK x 1324 LG.', 'IS 2062', 1, 75 * 12 * 1324 * RHO, 'CUT TO SUIT');   // SR 32: 2 x 662
+  add('mhflat2', 'FLAT', 'ISF 75 x 12 THK x 400 LG.', 'IS 2062', 2, 75 * 12 * 400 * RHO);                      // SR 32A
   add('m16bolt', 'BOLT', 'M16 x 50 LG.', 'IS 1363', 8 + Sp.n, null);
   add('pnut', 'NUT', 'M16', 'IS 1364', 8 + Sp.n, null);
   add('pwasher', 'WASHER', 'M16', 'IS 2016', 2 * (8 + Sp.n), null);
@@ -1146,8 +1205,9 @@ function accessoryBom(add, dd, opts) {
   add('socket', 'SOCKET', '1 1/2" BSP(F)', '--', 2, null);
   add('plug', 'PLUG', '1 1/2" BSP(M)', '--', 1, null);
   const Hk = ACC.hook;
-  add('hook', 'PLATE', Hk.w + ' x ' + Hk.h + ' x ' + Hk.t + ' THK', 'IS 2062', Hk.qty, Hk.w * Hk.h * Hk.t * RHO);
-  add('hookpad', 'PLATE', Hk.padH + ' x ' + Hk.padW + ' x ' + Hk.padT + ' THK', 'IS 2062', Hk.qty, Hk.padH * Hk.padW * Hk.padT * RHO);
+  const nHook = Math.max(2, 2 * dd.flanges.length);
+  add('hook', 'PLATE', Hk.w + ' x ' + Hk.h + ' x ' + Hk.t + ' THK', 'IS 2062', nHook, Hk.w * Hk.h * Hk.t * RHO);
+  add('hookpad', 'PLATE', Hk.padH + ' x ' + Hk.padW + ' x ' + Hk.padT + ' THK', 'IS 2062', nHook, Hk.padH * Hk.padW * Hk.padT * RHO);
   const cg = canopyGeom(dd);
   add('canopy', 'PLATE', 'Ø' + cg.disc + ' x ' + ACC.canopy.t + ' THK', 'IS 2062', 1, Math.PI / 4 * cg.disc ** 2 * ACC.canopy.t * RHO, 'CUT TO SUIT');
   add('canleg', 'FLAT', '75 x 8 THK x ' + cg.legL + ' LG.', 'IS 2062', ACC.canopy.legs, 75 * 8 * cg.legL * RHO);
@@ -1188,17 +1248,89 @@ function stage5(S, dd, report, opts, elev) {
   const P = S.pno.bind(S), M = ACC.manhole, Sp = ACC.sampling, Hk = ACC.hook;
   const cg = canopyGeom(dd), b = dd.base, zb = dd.zones.slice().sort((p, q) => p.elBottom - q.elBottom)[0];
 
-  // --- on the elevation: canopy, manhole (front, 270°), lightning arrester rod ---
+  // --- on the elevation: canopy, manhole, drain, lifting hooks, flange gussets, sampling port, LA, insulators,
+  //     aviation lamp, junction boxes (positions as on A26 1071 Alt1) ---
   if (elev) {
     const { ax, Y, k } = elev, Ht = dd.totalHeight * 1000, x = (r) => ax + r * k;
+    const tg = Math.tan(ACC.canopy.angle * Math.PI / 180), topPl = b.gussetH + b.topT;   // top of the top plate above EL 0
+    const sx = (deg, r) => -Math.cos(deg * Math.PI / 180) * r;                          // plan angle -> elevation x (view from 270°)
     const yr = Y(Ht + cg.rim), ya = Y(Ht + cg.apex);
     S.poly([[x(-cg.D / 2), yr], [ax, ya], [x(cg.D / 2), yr]], true, LW.med);
-    for (const sg of [-1, 1]) S.line([x(sg * cg.rs), Y(Ht - ACC.canopy.legDown)], [x(sg * cg.rs), Y(Ht + cg.rim + (cg.D / 2 - cg.rs) * Math.tan(ACC.canopy.angle * Math.PI / 180))], LW.thin);
+    for (const sg of [-1, 1]) S.line([x(sg * cg.rs), Y(Ht - ACC.canopy.legDown)], [x(sg * cg.rs), Y(Ht + cg.rim + (cg.D / 2 - cg.rs) * tg)], LW.thin);
     S.balloon([x(cg.D / 4), (yr + ya) / 2], [x(cg.D / 2) + 6, ya], [P('canopy'), P('canleg')]);
-    const ys = Y(b.gussetH + b.topT + M.sill);
-    S.rect(x(-M.w / 2), ys, x(M.w / 2), ys + M.h * k, LW.thin);
-    S.balloon([x(M.w / 2), ys + M.h * k / 2], [x(M.w / 2) + 7, ys + M.h * k / 2 + 9], [P('mhcover')]);
-    report.stage5.push('canopy and manhole on the elevation (manhole sill ' + M.sill + ' above the top plate: assumed)');
+    // manhole (front, 270°): centre 410 above the top plate (A26 1071: 1180 from FFL), section M-M through it
+    const yc = topPl + M.centre;
+    S.rect(x(-M.fw / 2), Y(yc - M.fh / 2), x(M.fw / 2), Y(yc + M.fh / 2), LW.thin);
+    S.rect(x(-M.w / 2), Y(yc - M.h / 2), x(M.w / 2), Y(yc + M.h / 2), LW.thin, 'hidden');
+    const rB = outerR(dd.zones, yc / 1000);
+    for (const sg of [-1, 1]) {
+      const xm = x(sg * (rB + 120));
+      S.line([xm, Y(yc)], [xm, Y(yc) - 5], LW.thin); S.arrow([xm, Y(yc) - 5], [0, -1], 1.6);
+      S.text([xm + sg * 1.5, Y(yc) + 1], 'M', 2.5, sg > 0 ? 'L' : 'R');
+    }
+    S.line([x(-rB - 120), Y(yc)], [x(rB + 120), Y(yc)], LW.thin, 'center');
+    S.balloon([x(M.fw / 2), Y(yc)], [x(rB) + 9, Y(yc) + 10], [P('mhcover')]);
+    // drain nozzle at 180° just above the top plate (A26 1071: 137 above it)
+    const yd = topPl + ACC.drain.above, rD = outerR(dd.zones, yd / 1000);
+    S.rect(x(sx(180, rD)), Y(yd) - 0.6, x(sx(180, rD) + 300), Y(yd) + 0.6, LW.med);
+    S.balloon([x(sx(180, rD) + 300), Y(yd)], [x(rD + 300) + 8, Y(yd) + 6], [P('nipple')]);
+    // lifting hooks 450 above and below each flanged joint, at 90° / 270° (seen edge-on at the front)
+    let firstHook = true;
+    for (const f of dd.flanges) for (const sg of [-1, 1]) {
+      const yh = f.el * 1000 + sg * ACC.hook.fromJoint;
+      if (yh <= topPl || yh >= Ht) continue;
+      S.rect(x(-ACC.hook.t / 2) - 0.4, Y(yh) - ACC.hook.h * k / 2, x(ACC.hook.t / 2) + 0.4, Y(yh) + ACC.hook.h * k / 2, LW.med);
+      if (firstHook) { S.balloon([x(ACC.hook.t / 2) + 0.4, Y(yh)], [x(outerR(dd.zones, yh / 1000)) + 9, Y(yh) + 4], [P('hook'), P('hookpad')]); firstHook = false; }
+    }
+    // flange gussets seen on the front half of each joint (one per bolt space, 150 high above and below the rings)
+    for (const f of dd.flanges) {
+      const y0 = f.el * 1000;
+      for (const side of [-1, 1]) {
+        const rs = outerRAt(dd.zones, f.el, side), yEdge = y0 + side * (STD.flangeGap / 2 + f.t);
+        for (let i = 0; i < f.n; i++) {
+          const a = (i + 0.5) * 360 / f.n;
+          if (Math.sin(a * Math.PI / 180) > -0.05) continue;                // only the near half (around 270°)
+          const xs = sx(a, rs), xo = sx(a, f.od / 2 - 3);
+          S.poly([[x(xs), Y(yEdge + side * 150)], [x(xs), Y(yEdge)], [x(xo), Y(yEdge)]], false, LW.thin);
+        }
+      }
+    }
+    if (dd.flanges.length) {
+      const f = dd.flanges[0], rs = outerRAt(dd.zones, f.el, 1);
+      S.balloon([x(rs), Y(f.el * 1000 + STD.flangeGap / 2 + f.t + 75)], [x(f.od / 2) + 8, Y(f.el * 1000) + 12], [P('fg:' + Math.round(f.od / 2 - rs - 3))]);
+    }
+    // sampling port: 750 above the top platform deck (A26 1071), else 750 below the top
+    const plats = (dd.platforms || []).slice().sort((p, q) => q.el - p.el);
+    const ysp = plats.length ? plats[0].el * 1000 + ACC.sampling.aboveDeck : Ht - ACC.sampling.aboveDeck;
+    if (ysp < Ht) {
+      const rS = outerR(dd.zones, ysp / 1000), xsp = x(sx(opts.angles.samplingPort, rS));
+      S.circle([xsp, Y(ysp)], Sp.od / 2 * k, LW.thin); S.circle([xsp, Y(ysp)], Sp.bore / 2 * k, LW.thin);
+      S.text([xsp + Sp.od / 2 * k + 1, Y(ysp) - 3.5], "'D'", 2.5, 'L');
+      S.balloon([xsp + Sp.od / 2 * k, Y(ysp)], [x(rS) + 10, Y(ysp) + 5], [P('sppipe'), P('spflange')]);
+    }
+    // lightning arrester strip (on its angle) with insulators at 600 then 1500 from the top plate; rod above the top
+    const xla = (v) => x(sx(opts.angles.lightningArrester, outerR(dd.zones, Math.min(v, Ht) / 1000) + 40));
+    S.poly([[xla(topPl), Y(topPl)], [xla(Ht), Y(Ht)], [xla(Ht), Y(Ht + cg.apex + 300)]], false, LW.thin, 'hidden');
+    for (let v = topPl + ACC.insul.first; v < Ht; v += ACC.insul.pitch) S.rect(xla(v) - 0.8, Y(v) - 0.8, xla(v) + 0.8, Y(v) + 0.8, LW.thin);
+    S.balloon([xla(Ht), Y(Ht + cg.apex + 300)], [xla(Ht) + 8, Y(Ht + cg.apex + 300) + 4], [P('la'), P('earth')]);
+    const vI = topPl + ACC.insul.first + ACC.insul.pitch;
+    if (vI < Ht) S.balloon([xla(vI) + 0.8, Y(vI)], [xla(vI) + 8, Y(vI) - 5], [P('insul')]);
+    // aviation lamp on its bracket at the top (view from Z), junction boxes JB-1 near the base and JB-2 at the top platform
+    if (opts.aviationLamp) {
+      const rT = outerR(dd.zones, dd.totalHeight), xl = x(rT + 150);
+      S.line([x(rT), Y(Ht - 300)], [xl, Y(Ht - 300)], LW.thin); S.line([xl, Y(Ht - 300)], [xl, Y(Ht + 100)], LW.thin);
+      S.circle([xl, Y(Ht + 100) + 1.2], 1.2, LW.thin);
+      S.text([xl + 2.2, Y(Ht + 100) + 2.5], 'Z', 2.5, 'L');
+      S.balloon([xl, Y(Ht + 100) + 2.4], [xl + 7, Y(Ht + 100) + 9], [P('lamp')]);
+      const jbs = [['JB-1', topPl + ACC.jb.jb1], ['JB-2', plats.length ? plats[0].el * 1000 + ACC.jb.jb2 : Ht - 500]];
+      for (const [name, v] of jbs) {
+        if (v >= Ht) continue;
+        const rj = outerR(dd.zones, v / 1000), xj = x(sx(opts.angles.ladder + 30, rj));
+        S.rect(xj - 1.5, Y(v) - 1.5, xj + 1.5, Y(v) + 1.5, LW.thin, 'hidden');
+        S.text([xj + 2.5, Y(v) - 1], name + ' @ EL ' + fmt(Math.round(v)), 2.2, 'L');
+      }
+    }
+    report.stage5.push('on the elevation: canopy, manhole (M-M), drain, lifting hooks, flange gussets, sampling port, lightning arrester and insulators, aviation lamp, junction boxes');
   }
 
   // --- DETAILS OF MANHOLE (1:10): front and section ---
@@ -1326,7 +1458,7 @@ function stage5(S, dd, report, opts, elev) {
     S.leader([x0 + w * 0.45, y0 + h * 0.4], [x0 + w * 0.6, y0 - 8], [Hk.t + ' THK'], TXT.label, 1, [P('hook')]);
     S.leader([x0 - Hk.padT * k / 2, y0 - 10], [x0 - 14, y0 - 16], ['PAD ' + Hk.padW + ' x ' + Hk.padT + ' THK'], TXT.label, -1, [P('hookpad')]);
     S.title([x0 + w / 2, y0 - 26], 'LIFTING HOOK DETAIL', 4.5);
-    S.text([x0 + w / 2, y0 - 32], 'QTY :- ' + Hk.qty + ' Nos.', 3.2, 'C');
+    S.text([x0 + w / 2, y0 - 32], 'QTY :- ' + Math.max(2, 2 * dd.flanges.length) + ' Nos. (450 ABOVE & BELOW EACH FLANGE JOINT)', 3.2, 'C');
   }
 
   // --- DETAILS-F (canopy) and CANOPY - DEVELOPMENT OF PLATE ---
@@ -1383,10 +1515,10 @@ function stage5(S, dd, report, opts, elev) {
   }
   S.group('insulators');
   {
-    const x0 = 0, y0 = 0, s = 0.06;                                            // not to scale
+    const x0 = 0, y0 = 0, s = 0.04;                                            // not to scale
     S.rect(x0 - 30, y0, x0 + 30, y0 + 6, LW.med);                              // top plate
-    S.line([x0 + 8, y0 + 6], [x0 + 8, y0 + 120], LW.med);                       // shell
-    S.line([x0 - 2, y0 - 4], [x0 - 2, y0 + 124], LW.thin);                      // earthing strip
+    S.line([x0 + 8, y0 + 6], [x0 + 8, y0 + 90], LW.med);                       // shell
+    S.line([x0 - 2, y0 - 4], [x0 - 2, y0 + 94], LW.thin);                      // earthing strip
     for (const yy of [y0 + 6 + ACC.insul.first * s, y0 + 6 + (ACC.insul.first + ACC.insul.pitch) * s]) {
       S.poly([[x0 + 8, yy - 3], [x0 + 3, yy - 3], [x0 + 3, yy + 3], [x0 + 8, yy + 3]], false, LW.med);
       S.circle([x0 - 2, yy], 1.2, LW.thin);
@@ -1394,9 +1526,9 @@ function stage5(S, dd, report, opts, elev) {
     S.dim([x0 - 2, y0 + 6], [x0 - 2, y0 + 6 + ACC.insul.first * s], 'v', x0 - 12, fmt(ACC.insul.first));
     S.dim([x0 - 2, y0 + 6 + ACC.insul.first * s], [x0 - 2, y0 + 6 + (ACC.insul.first + ACC.insul.pitch) * s], 'v', x0 - 12, fmt(ACC.insul.pitch) + ' TYP.');
     S.leader([x0 + 3, y0 + 6 + ACC.insul.first * s], [x0 + 16, y0 + 52], ['INSULATOR ON ISMC 100 x 50 LG.'], TXT.label, 1, [P('insul'), P('insch')]);
-    S.leader([x0 - 2, y0 + 100], [x0 + 16, y0 + 112], ['EARTH STRIP 25 x 3 G.I.'], TXT.label, 1, [P('earth')]);
+    S.leader([x0 - 2, y0 + 80], [x0 + 16, y0 + 86], ['EARTH STRIP 25 x 3 G.I.'], TXT.label, 1, [P('earth')]);
     S.text([x0 + 34, y0 + 2], 'TOP PLATE', TXT.label, 'L');
-    S.text([x0 + 10, y0 + 124], 'CHIMNEY SHELL', TXT.label, 'L');
+    S.text([x0 + 10, y0 + 94], 'CHIMNEY SHELL', TXT.label, 'L');
     S.title([x0 + 20, y0 - 10], 'INSULATORS TYP. ARRANGEMENT', 4.5);
     report.stage5.push('lightning arrester brackets and insulators (Veda standard)');
   }
@@ -1441,6 +1573,110 @@ function stage5(S, dd, report, opts, elev) {
     }
     report.stage5.push('aviation lamp mounting and junction box plate');
   }
+
+  // --- ELEVATION ARRGT. FOR LIGHTENING ARRESTOR (1:20) and DETAILS OF SR. NO. 69 / 70 / 71 / 72 (1:5) ---
+  S.group('laElev');
+  {
+    const k = 1 / 20, Ht = 0, rT = outerR(dd.zones, dd.totalHeight), xs = 0, Yv = (v) => v * k;
+    S.line([xs, Yv(-1600)], [xs, Yv(0)], LW.med); S.line([xs - 4, Yv(0)], [xs, Yv(0)], LW.med);
+    S.breakMark([xs - 2, Yv(-1600)], [xs + 2, Yv(-1600)]);
+    const rx = xs + 400 * k;
+    for (const v of [-150, -1150]) S.rect(xs, Yv(v) - 0.6, rx + 1, Yv(v) + 0.6, LW.med);          // SR 70 brackets
+    S.line([rx, Yv(-1150 - 100)], [rx, Yv(cg.apex + 300)], LW.med);                                // LA rod
+    S.poly([[rx - 1.2, Yv(cg.apex + 300)], [rx, Yv(cg.apex + 300) + 3], [rx + 1.2, Yv(cg.apex + 300)]], false, LW.med);
+    S.dim([rx, Yv(-1150)], [rx, Yv(-150)], 'v', rx + 6, '1000');
+    S.dim([rx, Yv(0)], [rx, Yv(cg.apex + 300)], 'v', rx + 6, fmt(Math.round(cg.apex + 300)));
+    S.dim([xs, Yv(-150)], [xs, Yv(0)], 'v', xs - 5, '150', { low: true });
+    S.leader([rx, Yv(cg.apex)], [rx + 14, Yv(cg.apex) + 4], ['LIGHTENING ARRESTOR'], TXT.label, 1, [P('la')]);
+    S.leader([xs + 200 * k, Yv(-150)], [rx + 14, Yv(-500)], ['BRACKET SR. NO. 69 - 72'], TXT.label, 1, [P('la69'), P('la70'), P('la71'), P('la72')]);
+    S.leader([rx, Yv(-1400)], [rx + 14, Yv(-1500)], ['EARTH STRIP 25 x 3 G.I.', 'TO EARTH PIT'], TXT.label, 1, [P('earth')]);
+    S.text([xs - 2, Yv(-800)], 'CHIMNEY', TXT.label, 'R');
+    S.text([xs - 2, Yv(0) + 1], 'TOP', TXT.label, 'R');
+    S.title([xs + 20, Yv(-1600) - 10], 'ELEVATION ARRGT. FOR', 4.5);
+    S.title([xs + 20, Yv(-1600) - 17], 'LIGHTENING ARRESTOR', 4.5);
+  }
+  S.group('laSR');
+  {
+    const k = 1 / 5, w = 50 * k;
+    const flat = (x0, y0, L, sr, holes) => {
+      S.rect(x0, y0, x0 + L * k, y0 + w, LW.med);
+      for (const [hx, d] of holes) S.circle([x0 + hx * k, y0 + w / 2], d / 2 * k, LW.thin);
+      S.dim([x0, y0 + w], [x0 + L * k, y0 + w], 'h', y0 + w + 4, fmt(L));
+      S.text([x0 + L * k + 3, y0 + w / 2 - 1], 'SR. NO. ' + sr + ' - QTY 2', TXT.label, 'L');
+      S.balloon(null, [x0 + L * k + 32, y0 + w / 2], P('la' + sr));
+    };
+    // SR 69: bent flat (150 + 110) fixed to the shell
+    S.poly([[0, 0], [0, 110 * k], [-w, 110 * k], [-w, -w + 0], [150 * k, -w], [150 * k, 0]], true, LW.med);
+    S.circle([100 * k, -w / 2], 14 / 2 * k, LW.thin);
+    S.dim([-w, -w], [150 * k, -w], 'h', -w - 4, '150', { low: true });
+    S.dim([-w, -w], [-w, 110 * k], 'v', -w - 4, '110');
+    S.text([150 * k + 3, -w / 2 - 1], 'SR. NO. 69 - QTY 2 (260 DEV. LG.)', TXT.label, 'L');
+    S.balloon(null, [150 * k + 60, -w / 2], P('la69'));
+    flat(0, 40, 380, 70, [[30, 14], [105, 14], [350, 8]]);
+    flat(0, 60, 220, 71, [[30, 14], [190, 8]]);
+    flat(0, 80, 120, 72, [[30, 8], [90, 8]]);
+    S.text([0, 98], 'ALL FLATS 50 x 6 THK, Ø14 / Ø8 HOLES FOR M12 / CLAMP', TXT.label, 'L');
+    S.title([40, -w - 16], 'DETAILS OF SR. NO. 69 / 70 / 71 / 72', 4.5);
+  }
+
+  // --- DETAIL OF SR. NO. 32 / 32A (manhole door flats, 1:5) ---
+  S.group('mhflats');
+  {
+    const k = 1 / 5, w = 75 * k;
+    S.rect(0, 0, 662 * k, w, LW.med);
+    for (const hx of [-296, 0, 296]) S.circle([331 * k + hx * k, w / 2], 5 * k, LW.thin);
+    S.dim([0, w], [662 * k, w], 'h', w + 5, '662');
+    S.dim([331 * k - 296 * k, 0], [331 * k, 0], 'h', -4, '296', { low: true });
+    S.dim([331 * k, 0], [331 * k + 296 * k, 0], 'h', -4, '296', { low: true });
+    S.dim([662 * k, 0], [662 * k, w], 'v', 662 * k + 4, '75');
+    S.leader([331 * k + 296 * k, w / 2], [662 * k + 6, w + 8], ['Ø10 x 3 HOLES'], TXT.label, 1);
+    S.text([331 * k, -12], 'SR. NO. 32 - FLAT 75 x 12 THK - QTY 2', TXT.label, 'C');
+    S.balloon(null, [331 * k + 40, -11], P('mhflat'));
+    const y2 = -42;
+    S.rect(0, y2, 400 * k, y2 + w, LW.med);
+    S.circle([200 * k, y2 + w / 2], 5 * k, LW.thin);
+    S.dim([0, y2 + w], [400 * k, y2 + w], 'h', y2 + w + 5, '400');
+    S.dim([0, y2], [200 * k, y2], 'h', y2 - 4, '200', { low: true });
+    S.leader([200 * k, y2 + w / 2], [400 * k + 6, y2 + w + 6], ['Ø10 HOLE'], TXT.label, 1);
+    S.text([200 * k, y2 - 12], 'SR. NO. 32A - FLAT 75 x 12 THK - QTY 2', TXT.label, 'C');
+    S.balloon(null, [200 * k + 40, y2 - 11], P('mhflat2'));
+    S.title([331 * k, y2 - 22], 'DETAIL OF SR. NO. 32 / 32A', 4.5);
+  }
+
+  // --- VIEW FROM 'C': ladder bracket to the shell (A26 1071), 1:5 ---
+  if (dd.ladder) {
+    S.group('viewC');
+    const k = 1 / 5, rs = 70;
+    S.arc([-rs, 0], rs, -22, 22, LW.med); S.arc([-rs, 0], rs - 6 * k * 5 / 5, -22, 22, LW.thin);
+    S.rect(0, -50 * k, 6 * k, 50 * k, LW.med);                                                   // pad 100 x 100 x 6
+    S.rect(6 * k, -3 * k, 6 * k + 75 * k, 3 * k, LW.med);                                        // cleat 75 x 6
+    const bx = 6 * k + 75 * k;
+    S.poly([[bx - 20 * k, 3 * k], [bx + 250 * k - 75 * k, 3 * k], [bx + 250 * k - 75 * k, 3 * k + 75 * k], [bx + 250 * k - 80 * k, 3 * k + 75 * k], [bx + 250 * k - 80 * k, 3 * k + 5 * k], [bx - 20 * k, 3 * k + 5 * k]], true, LW.med);  // bracket angle
+    S.circle([bx - 10 * k, 3 * k + 2.5 * k], 9 * k, LW.thin);
+    S.dim([0, -50 * k], [6 * k + 250 * k, -50 * k], 'h', -50 * k - 5, '250');
+    S.dim([6 * k, -3 * k], [bx, -3 * k], 'h', -50 * k - 11, '75', { low: true });
+    S.leader([3 * k, 40 * k], [-14, 22], ['PAD 100 x 100 x 6 THK'], TXT.label, -1, [P('lpad')]);
+    S.leader([bx - 10 * k, 3 * k + 2.5 * k], [bx + 14, 24], ['Ø18 HOLE IN FLAT & FLAT', 'CLEAT FOR BOLTING (M16)'], TXT.label, 1, [P('lcleat'), P('lbolt'), P('lnut')]);
+    S.leader([bx + 120 * k, 3 * k + 5 * k], [bx + 30, -6], ['BRACKET ISA 75 x 75 x 5'], TXT.label, 1, [P('bracket')]);
+    S.text([-4, -14], 'C/L OF CHIMNEY ->', TXT.label, 'R');
+    S.title([30, -32], "VIEW FROM 'C' - LADDER BRACKET", 4.5);
+  }
+
+  // --- FOR AVIATION LAMP CABLE SUPPORT DETAILS: 20 NB x 50 LG. cleats on the ladder stile at 600 (1:10) ---
+  if (opts.aviationLamp && dd.ladder) {
+    S.group('cablesup');
+    const k = 1 / 15, L = STD.ladder, x0 = 0, y0 = 0, H = 1500;
+    for (const sg of [-1, 1]) S.rect(x0 + sg * L.rungL / 2 * k, y0, x0 + sg * (L.rungL / 2 + 75) * k, y0 + H * k, LW.med);
+    for (let v = 150; v < H; v += 300) S.rect(x0 - L.rungL / 2 * k, y0 + v * k - 1.3, x0 + L.rungL / 2 * k, y0 + v * k + 1.3, LW.thin);
+    for (const v of [150, 750, 1350]) S.rect(x0 - (L.rungL / 2 + 75) * k - 5, y0 + v * k - 1.3, x0 - (L.rungL / 2 + 75) * k, y0 + v * k + 1.3, LW.med);
+    S.dim([x0 - (L.rungL / 2 + 75) * k - 5, y0 + 150 * k], [x0 - (L.rungL / 2 + 75) * k - 5, y0 + 750 * k], 'v', x0 - (L.rungL / 2 + 75) * k - 10, '600 TYP');
+    S.dim([x0 - L.rungL / 2 * k, y0 + H * k], [x0 + L.rungL / 2 * k, y0 + H * k], 'h', y0 + H * k + 5, fmt(L.rungL) + ' I/S');
+    S.dim([x0 + (L.rungL / 2 + 75) * k, y0 + 150 * k], [x0 + (L.rungL / 2 + 75) * k, y0 + 450 * k], 'v', x0 + (L.rungL / 2 + 75) * k + 6, '300 TYP');
+    S.leader([x0 - (L.rungL / 2 + 75) * k - 3, y0 + 750 * k], [x0 - 34, y0 + 40], ['20 NB PIPE', '50 LG.'], TXT.label, -1, [P('cablecleat')]);
+    S.title([x0, y0 - 9], 'FOR AVIATION LAMP CABLE', 4.5);
+    S.title([x0, y0 - 16], 'SUPPORT DETAILS', 4.5);
+  }
+  report.stage5.push('LA elevation and SR 69-72, SR 32/32A, view from C, aviation lamp cable supports');
   S.group(null);
 }
 
@@ -1481,7 +1717,40 @@ function moveItem(e, dx, dy) {
 
 // Shelf packing: each region is filled row by row from the top; a row takes the tallest detail that still fits,
 // then the next ones that fit beside it. Spare width is shared out so the cells fill the row; every cell is ruled.
+// Shrink one detail about its own centre (geometry, radii and text sizes; text never below 1.8 mm).
+function scaleItems(items, i0, i1, c, f) {
+  const P = (p) => [c[0] + (p[0] - c[0]) * f, c[1] + (p[1] - c[1]) * f];
+  for (let i = i0; i < i1; i++) {
+    const e = items[i];
+    if (e.t === 'L') { e.a = P(e.a); e.b = P(e.b); }
+    else if (e.t === 'P' || e.t === 'F') e.pts = e.pts.map(P);
+    else if (e.t === 'C' || e.t === 'A') { e.c = P(e.c); e.r *= f; }
+    else if (e.t === 'T') { e.p = P(e.p); e.h = Math.max(1.8, e.h * f); }
+    else if (e.t === 'D') {
+      e.p1 = P(e.p1); e.p2 = P(e.p2); e.h = Math.max(1.8, e.h * f);
+      if (e.dir === 'h') { e.at = c[1] + (e.at - c[1]) * f; if (e.tp != null) e.tp = c[0] + (e.tp - c[0]) * f; }
+      else { e.at = c[0] + (e.at - c[0]) * f; if (e.tp != null) e.tp = c[1] + (e.tp - c[1]) * f; }
+    }
+  }
+}
+
 function arrange(S, regions, report) {
+  report.detailShrink = 1;
+  for (const f of [1, 0.92, 0.85, 0.78, 0.72, 0.66]) {
+    if (f < 1) {
+      for (const g of S.groups) {
+        let b = null;
+        for (let i = g.i0; i < g.i1; i++) { const q = itemBox(S.items[i]); if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q; }
+        if (b && g.name !== 'notes') scaleItems(S.items, g.i0, g.i1, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], f / report.detailShrink);
+      }
+      report.detailShrink = f;
+    }
+    if (arrangeOnce(S, regions, report, true)) break;
+  }
+  arrangeOnce(S, regions, report, false);
+}
+
+function arrangeOnce(S, regions, report, trial) {
   const pad = 4;
   report.badItems = [];
   for (const g of S.groups) {
@@ -1507,6 +1776,7 @@ function arrange(S, regions, report) {
     if (!best || lost < best.lost) best = Object.assign(plan, { lost });
     if (!lost) break;
   }
+  if (trial) return best.lost === 0;
   for (const pl of best.places) for (let i = pl.it.g.i0; i < pl.it.g.i1; i++) moveItem(S.items[i], pl.dx, pl.dy);
   for (const R of regions) S.rect(R.x1, R.y1, R.x2, R.y2, LW.med);
   for (const [a, b] of best.rules) S.line(a, b, LW.med);
@@ -1521,21 +1791,38 @@ function arrange(S, regions, report) {
       const reserved = new Set(regions.filter((q) => q !== R).flatMap((q) => q.first || []));
       while (true) {
         const room = yTop - R.y1;
-        const pool = first.filter((it) => left.has(it)).concat([...left].filter((it) => !first.includes(it) && !reserved.has(it.g.name)));
-        const lead = pool.find((it) => it.h <= room + 1e-6 && it.w <= W + 1e-6);
+        const pool = () => first.filter((it) => left.has(it)).concat([...left].filter((it) => !first.includes(it) && !reserved.has(it.g.name)));
+        const lead = pool().find((it) => it.h <= room + 1e-6 && it.w <= W + 1e-6);
         if (!lead) break;
-        const row = [lead]; let used = lead.w; left.delete(lead);
-        for (const it of pool) {
-          if (!left.has(it) || it.h > lead.h + 1e-6 || used + it.w > W + 1e-6) continue;
-          row.push(it); used += it.w; left.delete(it);
+        const rowH = lead.h;
+        // a row is a set of columns; each column stacks details whose heights add up to no more than the row
+        const cols = [];
+        let used = 0;
+        left.delete(lead); cols.push({ w: lead.w, items: [lead], h: lead.h }); used += lead.w;
+        for (const it of pool()) {
+          if (!left.has(it) || it.h > rowH + 1e-6) continue;
+          // try to stack into an existing column first (keeps rows dense), then open a new column
+          let placed = false;
+          for (const c of cols) {
+            if (c.h + it.h <= rowH + 1e-6 && used - c.w + Math.max(c.w, it.w) <= W + 1e-6) {
+              used += Math.max(c.w, it.w) - c.w; c.w = Math.max(c.w, it.w); c.h += it.h; c.items.push(it); left.delete(it); placed = true; break;
+            }
+          }
+          if (!placed && used + it.w <= W + 1e-6) { cols.push({ w: it.w, items: [it], h: it.h }); used += it.w; left.delete(it); }
         }
-        const extra = (W - used) / row.length, rowH = lead.h;
+        const extra = (W - used) / cols.length;
         let x = R.x1;
-        row.forEach((it, j) => {
-          const cw = it.w + extra, cx = x + cw / 2, cy = yTop - rowH / 2;
-          places.push({ it, dx: cx - (it.b[0] + it.b[2]) / 2, dy: cy - (it.b[1] + it.b[3]) / 2 });
+        cols.forEach((c, j) => {
+          const cw = c.w + extra, spare = (rowH - c.h) / c.items.length;
+          let y = yTop;
+          c.items.forEach((it, m) => {
+            const ch = it.h + spare, cx = x + cw / 2, cy = y - ch / 2;
+            places.push({ it, dx: cx - (it.b[0] + it.b[2]) / 2, dy: cy - (it.b[1] + it.b[3]) / 2 });
+            y -= ch;
+            if (m < c.items.length - 1) rules.push([[x, y], [x + cw, y]]);
+          });
           x += cw;
-          if (j < row.length - 1) rules.push([[x, yTop], [x, yTop - rowH]]);
+          if (j < cols.length - 1) rules.push([[x, yTop], [x, yTop - rowH]]);
         });
         yTop -= rowH;
         if (yTop > R.y1 + 0.5) rules.push([[R.x1, yTop], [R.x2, yTop]]);
@@ -1647,7 +1934,7 @@ function compose(dd, options) {
     const ym = Y((z.elBottom + z.elTop) * 500), xc = X(rMax) + 12;
     S.text([xc - 0.6, ym], fmt((z.elTop - z.elBottom) * 1000) + ' X ' + fmt(z.t) + ' THK', TXT.label, 'C', 90);
     S.text([xc + 3.4, ym], 'BOTTOM ID ' + fmt(z.idBottom) + ' x TOP ID ' + fmt(z.idTop), TXT.label, 'C', 90);
-    const eb = z.elBottom + (z.elTop - z.elBottom) * 0.22;
+    const eb = z.elBottom + (z.elTop - z.elBottom) * 0.55;
     S.balloon([X(outerR(zones, eb)), Y(eb * 1000)], [X(rMax) + 4.5, Y(eb * 1000) + 5], S.pno('shell:' + z.index));
   }
   S.dim([X(rTop), Y(0)], [X(rTop), Y(H)], 'v', xAll, fmt(H), { noExt: true });
@@ -1748,6 +2035,8 @@ function compose(dd, options) {
   mark(opts.angles.lightningArrester, 'LIGHTNING ARRESTOR *' + opts.angles.lightningArrester + '°');
   mark(opts.angles.manhole, 'MANHOLE ' + opts.angles.manhole + '°', 24);
   mark(opts.angles.samplingPort, 'SAMPLING PORT ' + opts.angles.samplingPort + '°', 14);
+  for (const d of [90, 270]) { const p0 = at(d, rOd), p1 = at(d, rOd + 5); S.rect(Math.min(p0[0], p1[0]) - 0.4, Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]) + 0.4, Math.max(p0[1], p1[1]), LW.med); }
+  { const p1 = at(90, rOd + 5); S.leader(p1, [p1[0] - 14, p1[1] + 6], ['LIFTING HOOK'], TXT.label, -1); }
   S.title([pc[0], pc[1] - rOd - 36], 'PLAN');
 
   stage2(S, dd, report);
