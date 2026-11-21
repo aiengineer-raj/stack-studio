@@ -1498,7 +1498,7 @@ public static class StackToSolidWorks
     // Every piece is its own part file, modelled in its real place for its first use; further uses of the same part are
     // the same file turned about the stack axis and/or moved up it (Inst). Plates are sheet metal (flat patterns for
     // cutting and rolling); bolts are plain parts. Each sub-assembly holds its pieces fixed in place (fully defined).
-    public class Inst { public string File; public double Rot, Dz; public Inst(string f, double rot, double dz) { File = f; Rot = rot; Dz = dz; } }
+    public class Inst { public string File; public double Rot, Dz, Ta, Tb; public Inst(string f, double rot, double dz) { File = f; Rot = rot; Dz = dz; } }   // Ta, Tb: further move along Ex and En
     static List<string> sheetNotes = new List<string>();   // pieces SOLIDWORKS would not make in sheet metal (made solid instead)
     const double SeamGap = 0.0002;   // the rolled shell plates' longitudinal seam (0.2 mm, so the sheet metal profile is open)
     const double SeamAt = Math.PI / 2;   // seam at 90 deg
@@ -1751,7 +1751,7 @@ public static class StackToSolidWorks
             };
             double[] X = rot(new[] { 1.0, 0, 0 }), Y = rot(new[] { 0, 1.0, 0 }), Z = rot(new[] { 0, 0, 1.0 });
             var m = (MathTransform)mathUtil.ComposeTransform((MathVector)mathUtil.CreateVector(X), (MathVector)mathUtil.CreateVector(Y), (MathVector)mathUtil.CreateVector(Z),
-                (MathVector)mathUtil.CreateVector(new[] { up[0] * inst[i].Dz, up[1] * inst[i].Dz, up[2] * inst[i].Dz }), 1.0);
+                (MathVector)mathUtil.CreateVector(new[] { up[0] * inst[i].Dz + ex[0] * inst[i].Ta + en[0] * inst[i].Tb, up[1] * inst[i].Dz + ex[1] * inst[i].Ta + en[1] * inst[i].Tb, up[2] * inst[i].Dz + ex[2] * inst[i].Ta + en[2] * inst[i].Tb }), 1.0);
             var arr = (double[])m.ArrayData;
             for (int k = 0; k < 16; k++) xf[16 * i + k] = k < arr.Length ? arr[k] : 0;
             cs[i] = ""; files[i] = inst[i].File;
@@ -1793,6 +1793,138 @@ public static class StackToSolidWorks
         foreach (Flange fl in new[] { s.Bottom, s.Top }) if (fl != null) v += RingVolume(fl);
         return v;
     }
+    // ---- Splitting a many-body part into separate parts and a sub-assembly ----
+    // Used for the platforms, ladder, staircase, strakes and accessories, which are first modelled as one many-body
+    // part (each body checked). Every body becomes its own part (its solid copied in, no link back); bodies that are the
+    // same piece turned about the stack axis and moved (same name, same volume, matching extreme points) share one part
+    // file used several times. Flat plates are turned into sheet metal where SOLIDWORKS can (flat pattern); rolled and
+    // section pieces stay solid parts (structural). The many-body part is closed and removed afterwards.
+    static Frame DocFrame(ModelDoc2 doc)
+    {
+        List<Feature> pl = Planes(doc);
+        doc.ClearSelection2(true);
+        pl[0].Select2(false, 0);
+        doc.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(doc.SketchManager);
+        doc.SketchManager.InsertSketch(true);
+        Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0);
+        return fr;
+    }
+    static double[] Ext(Body2 b, double[] dir) { double x, y, z; b.GetExtremePoint(dir[0], dir[1], dir[2], out x, out y, out z); return new[] { x, y, z }; }
+    // turn a model vector about the stack axis by a (Ex towards En)
+    static double[] TurnV(Frame fr, double[] v, double a)
+    {
+        double[] ex = Unit(fr.Ex), en = Unit(fr.En), up = Unit(fr.Up);
+        double p = Dot(v, ex), q = Dot(v, en), r = Dot(v, up), c = Math.Cos(a), sn = Math.Sin(a);
+        double p2 = p * c - q * sn, q2 = p * sn + q * c;
+        return new[] { p2 * ex[0] + q2 * en[0] + r * up[0], p2 * ex[1] + q2 * en[1] + r * up[1], p2 * ex[2] + q2 * en[2] + r * up[2] };
+    }
+    static double[] TurnP(Frame fr, double[] pt, double a) { double[] v = TurnV(fr, Sub(pt, fr.O), a); return new[] { fr.O[0] + v[0], fr.O[1] + v[1], fr.O[2] + v[2] }; }
+    static bool TryMakeSheet(ModelDoc2 doc, Body2 b, string name)
+    {
+        // a flat plate: the largest face is planar and volume / area is a plate thickness
+        Face2 big = null; double area = 0;
+        foreach (object o in (object[])b.GetFaces()) { var f = (Face2)o; double a = f.GetArea(); if (a > area) { area = a; big = f; } }
+        if (big == null || !((Surface)big.GetSurface()).IsPlane()) return false;
+        double[] n0 = (double[])((Surface)big.GetSurface()).PlaneParams;
+        bool twin = false;
+        foreach (object o in (object[])b.GetFaces())
+        {
+            var f = (Face2)o; if (f == big) continue;
+            var sf = (Surface)f.GetSurface(); if (!sf.IsPlane()) continue;
+            double[] n1 = (double[])sf.PlaneParams;
+            if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] > -0.9999) continue;
+            if (Math.Abs(f.GetArea() / area - 1) < 0.01) { twin = true; break; }
+        }
+        if (!twin) return false;   // a section (channel, angle, pipe) or a formed piece: stays a solid structural part
+        double t = ((double[])b.GetMassProperties(1))[3] / area;
+        if (t > 0.04 || t < 0.0015) return false;
+        t = Math.Round(t * 2000) / 2000;   // nearest 0.5 mm
+        try
+        {
+            doc.ClearSelection2(true);
+            ((Entity)big).Select4(false, null);
+            return doc.FeatureManager.InsertConvertToSheetMetal2(t, false, false, t, 0.0001, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0.5, 0, 0.5, false);
+        }
+        catch (Exception) { return false; }
+    }
+    static List<Inst> SplitBodies(ISldWorks sw, string template, Data d, ModelDoc2 multi, string multiFile, string dir, string prefix, Dictionary<string, string[]> info, List<ModelDoc2> docs)
+    {
+        Frame fr = DocFrame(multi);
+        var bodies = new List<Body2>();
+        foreach (object o in (object[])((PartDoc)multi).GetBodies2((int)swBodyType_e.swSolidBody, false)) bodies.Add((Body2)o);
+        var masters = new List<object[]>();   // body, file, key
+        var inst = new List<Inst>();
+        double[] probe = Unit(new[] { 0.37, 0.61, 0.70 }), probe2 = Unit(new[] { -0.52, 0.18, 0.83 });
+        foreach (Body2 b in bodies)
+        {
+            string key = b.Name; int h = key.IndexOf('#'); if (h > 0) key = key.Substring(0, h);
+            key = System.Text.RegularExpressions.Regex.Replace(key.Trim(), @"\s\d+$", "");
+            if (key == "") key = "Piece";
+            double[] mp = (double[])b.GetMassProperties(1);
+            double[] c = new[] { mp[0], mp[1], mp[2] };
+            Inst found = null;
+            foreach (object[] m in masters)
+            {
+                if ((string)m[2] != key) continue;
+                var b0 = (Body2)m[0];
+                double[] m0 = (double[])b0.GetMassProperties(1);
+                if (Math.Abs(m0[3] / mp[3] - 1) > 1e-6) continue;
+                double a = PlanAngle(fr, c) - PlanAngle(fr, new[] { m0[0], m0[1], m0[2] });
+                // check orientation on two extreme points, turned
+                bool ok = true;
+                double[] tr = null;
+                foreach (double[] dv in new[] { probe, probe2 })
+                {
+                    double[] p0 = TurnP(fr, Ext(b0, TurnV(fr, dv, -a)), a), p1 = Ext(b, dv);
+                    double[] dd = Sub(p1, p0);
+                    if (tr == null) tr = dd;
+                    else if (Math.Sqrt(Dot(Sub(dd, tr), Sub(dd, tr))) > 5e-4) ok = false;
+                }
+                double[] c0t = TurnP(fr, new[] { m0[0], m0[1], m0[2] }, a), dc = Sub(c, c0t);
+                if (!ok || Math.Sqrt(Dot(Sub(dc, tr), Sub(dc, tr))) > 5e-4) continue;
+                found = new Inst((string)m[1], a, Dot(dc, Unit(fr.Up)));
+                found.Ta = Dot(dc, Unit(fr.Ex)); found.Tb = Dot(dc, Unit(fr.En));
+                break;
+            }
+            if (found != null) { inst.Add(found); continue; }
+            // a new part from this body
+            int same = 0;
+            foreach (object[] m in masters) if ((string)m[2] == key) same++;
+            string label = same == 0 ? key : key + " " + (same + 1);
+            string file = Path.Combine(dir, prefix + " - " + label + ".SLDPRT");
+            NewPartCtx pc = NewPart(sw, template);
+            var copy = (Body2)b.Copy();
+            Feature imp = ((PartDoc)pc.Doc).CreateFeatureFromBody3(copy, false, 1) as Feature;
+            if (imp == null) throw new Exception("SOLIDWORKS could not copy " + label + " into its own part.");
+            imp.Name = label;
+            foreach (Body2 nb in BodiesOf(imp)) nb.Name = label;
+            bool sheet = false;
+            foreach (Body2 nb in BodiesOf(imp)) sheet = TryMakeSheet(pc.Doc, nb, label);
+            string desc = info != null && info.ContainsKey(key) ? info[key][0] : key;
+            string size = info != null && info.ContainsKey(key) ? info[key][1] : "";
+            double vol;
+            FinishPart(sw, pc.Doc, d, file, desc, size, out vol);
+            if (Math.Abs(vol / mp[3] - 1) > (sheet ? 1e-3 : 1e-4)) throw new Exception(label + " changed volume when copied into its own part (" + F(vol * 1e6, 1) + " against " + F(mp[3] * 1e6, 1) + " cm3).");
+            docs.Add(pc.Doc);
+            masters.Add(new object[] { b, file, key });
+            inst.Add(new Inst(file, 0, 0));
+        }
+        return inst;
+    }
+    // Builds the many-body part with `build`, splits it into parts and a sub-assembly at `asmFile`; returns the sub-assembly mass.
+    static double AsSubAssembly(ISldWorks sw, string partTpl, string asmTpl, Data d, string multiFile, string asmFile, string desc, string prefix,
+        Dictionary<string, string[]> info, List<ModelDoc2> docs, ModelDoc2 multi)
+    {
+        List<Inst> inst = SplitBodies(sw, partTpl, d, multi, multiFile, Path.GetDirectoryName(asmFile), prefix, info, docs);
+        double mass;
+        docs.Add(BuildSubAssembly(sw, asmTpl, inst, asmFile, desc, d, out mass));
+        // only now, with the sub-assembly saved, is the many-body part closed and removed
+        try { sw.CloseDoc(multi.GetTitle()); } catch (Exception) { }
+        try { File.Delete(multiFile); } catch (Exception) { }
+        return mass;
+    }
+
     // ---- base as parts: base plate, top plate, one gusset, one foundation bolt, one anchor plate (each used N times) ----
     static double BoltA0(Frame fr, SketchManager sk, BaseChair b) { return SketchAngle(sk, At(fr, 1.0, 0, 0)) + Math.PI / b.BoltN; }
     static List<Inst> BuildBaseParts(ISldWorks sw, string template, Data d, string dir, string stem, List<ModelDoc2> docs)
@@ -2837,6 +2969,26 @@ public static class StackToSolidWorks
         // Shell sections: each zone a rolled sheet-metal plate, each flange joint one ring part used twice (top of the
         // lower section, turned upside down by moving it down its thickness; bottom of the upper), one sub-assembly per section.
         sheetNotes.Clear();
+        // A many-body part (platform, ladder, accessory, staircase, strakes) turned into separate parts and a sub-assembly.
+        // If SOLIDWORKS refuses, the many-body part is kept and the summary says so.
+        Func<ModelDoc2, string, string, double, double> split = delegate (ModelDoc2 multi, string multiFile, string desc, double massIn)
+        {
+            string asmFile = Path.ChangeExtension(multiFile, ".SLDASM");
+            string pre = Path.GetFileNameWithoutExtension(multiFile);
+            try
+            {
+                double m = AsSubAssembly(sw, partTpl, asmTpl, d, multiFile, asmFile, desc, pre, null, docs, multi);
+                files.Add(asmFile);
+                return m;
+            }
+            catch (Exception ex)
+            {
+                sheetNotes.Add(pre + " kept as one part (" + ex.Message + ")");
+                docs.Add(multi);
+                files.Add(multiFile);
+                return massIn;
+            }
+        };
         var flangeFiles = new Dictionary<string, string>();
         Func<Flange, string> flangePart = delegate (Flange fl)
         {
@@ -2886,8 +3038,10 @@ public static class StackToSolidWorks
             if (!want("platforms")) continue;
             string file = Path.Combine(dir, stem + " - P" + pl.No + ".SLDPRT");
             double mass, volume;
-            docs.Add(BuildPlatform(sw, partTpl, d, pl, file, out mass, out volume));
-            files.Add(file);
+            ModelDoc2 md = BuildPlatform(sw, partTpl, d, pl, file, out mass, out volume);
+            mass = split(md, file, "Platform P" + pl.No + " at EL " + F(pl.El, 3) + " m", mass);
+            volume = mass / d.Density;
+            file = files[files.Count - 1];
             double ev = 0; foreach (double v in PlatformVolumes(d, pl)) ev += v;
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|P" + pl.No + "|" + F(pl.El - DeckT - ChD, 3) + "|" + F(pl.El + RailH, 3));
         }
@@ -2896,8 +3050,10 @@ public static class StackToSolidWorks
         {
             string file = Path.Combine(dir, stem + " - Ladder.SLDPRT");
             double mass, volume;
-            docs.Add(BuildLadder(sw, partTpl, d, file, out mass, out volume));
-            files.Add(file);
+            ModelDoc2 md = BuildLadder(sw, partTpl, d, file, out mass, out volume);
+            mass = split(md, file, "Cage ladder, EL " + F(d.Ladder.Bottom, 3) + " to " + F(d.Ladder.Top, 3) + " m", mass);
+            volume = mass / d.Density;
+            file = files[files.Count - 1];
             double ev = 0; foreach (double v in LadderVolumes(d)) ev += v;
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Ladder|" + F(d.Ladder.Bottom, 3) + "|" + F(d.Ladder.Top, 3));
         }
@@ -2907,24 +3063,29 @@ public static class StackToSolidWorks
             if (!want("acc") || a.Pieces.Count == 0) continue;
             string file = Path.Combine(dir, stem + " - " + a.Name + ".SLDPRT");
             double mass, volume;
-            docs.Add(BuildAccessory(sw, partTpl, d, a, file, out mass, out volume));
-            files.Add(file);
+            ModelDoc2 md = BuildAccessory(sw, partTpl, d, a, file, out mass, out volume);
+            if (a.Pieces.Count > 1) { mass = split(md, file, a.Name, mass); volume = mass / d.Density; file = files[files.Count - 1]; }
+            else { docs.Add(md); files.Add(file); }
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + AccVolume(a).ToString("R", IC) + "|Acc:" + a.Name + "|" + F(a.Z0, 3) + "|" + F(a.Z1, 3));
         }
         if (d.Stair != null && want("stair"))
         {
             string file = Path.Combine(dir, stem + " - Staircase.SLDPRT");
             double mass, volume;
-            docs.Add(BuildStaircase(sw, partTpl, d, file, out mass, out volume));
-            files.Add(file);
+            ModelDoc2 md = BuildStaircase(sw, partTpl, d, file, out mass, out volume);
+            mass = split(md, file, "Spiral staircase, EL " + F(d.Stair.Bottom, 3) + " m up", mass);
+            volume = mass / d.Density;
+            file = files[files.Count - 1];
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + StairVolume(d).ToString("R", IC) + "|Staircase|" + F(d.Stair.Bottom, 3) + "|" + F(StairTop(d.Stair) + 1.0, 3));
         }
         if (d.Strakes != null && d.Strakes.Pieces.Count > 0 && want("strakes"))
         {
             string file = Path.Combine(dir, stem + " - Strakes.SLDPRT");
             double mass, volume;
-            docs.Add(BuildStrakes(sw, partTpl, d, file, out mass, out volume));
-            files.Add(file);
+            ModelDoc2 md = BuildStrakes(sw, partTpl, d, file, out mass, out volume);
+            mass = split(md, file, "Helical strakes", mass);
+            volume = mass / d.Density;
+            file = files[files.Count - 1];
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + StrakeVolume(d).ToString("R", IC) + "|Strakes|" + F(d.Strakes.Pieces[0][0], 3) + "|" + F(d.Strakes.Pieces[d.Strakes.Pieces.Count - 1][1], 3));
         }
 

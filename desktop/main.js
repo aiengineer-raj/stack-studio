@@ -447,17 +447,20 @@ async function buildSolidWorksModel() {
   const asmFile = /\.sldasm$/i.test(pick.filePath) ? pick.filePath : pick.filePath + '.SLDASM';
   const asmStem = path.join(path.dirname(asmFile), path.basename(asmFile).replace(/\.sldasm$/i, ''));
   const nSec = sectionCount(cad);
+  // every part, sub-assembly and drawing this chimney writes is named "<assembly name> - ...": list those already there
   const existing = [];
-  for (let i = 1; i <= nSec; i++) if (fs.existsSync(`${asmStem} - S${i}.SLDPRT`)) existing.push(path.basename(`${asmStem} - S${i}.SLDPRT`));
-  if (cad.base && fs.existsSync(`${asmStem} - Base.SLDPRT`)) existing.push(path.basename(`${asmStem} - Base.SLDPRT`));
-  (cad.platforms || []).forEach((p, i) => { if (fs.existsSync(`${asmStem} - P${i + 1}.SLDPRT`)) existing.push(path.basename(`${asmStem} - P${i + 1}.SLDPRT`)); });
-  if (cad.ladder && fs.existsSync(`${asmStem} - Ladder.SLDPRT`)) existing.push(path.basename(`${asmStem} - Ladder.SLDPRT`));
-  if (fs.existsSync(`${asmStem} - GA.SLDDRW`)) existing.push(path.basename(`${asmStem} - GA.SLDDRW`));
+  const stemBase = path.basename(asmStem).toLowerCase() + ' - ';
+  try {
+    for (const f of fs.readdirSync(path.dirname(asmFile)))
+      if (f.toLowerCase().startsWith(stemBase) && /\.(sldprt|sldasm|slddrw)$/i.test(f)) existing.push(f);
+  } catch (e) { /* folder unreadable: SOLIDWORKS reports it */ }
+  if (fs.existsSync(asmFile)) existing.unshift(path.basename(asmFile));
+  existing.sort();
   if (existing.length) {
     const r = await dialog.showMessageBox(win, {
       type: 'warning', title: 'Stack Studio', buttons: ['Replace', 'Cancel'], defaultId: 1, cancelId: 1,
-      message: 'Files with these names already exist in that folder. Replace them?',
-      detail: existing.join('\n') + '\n\nClose them in SOLIDWORKS first if they are open.'
+      message: 'Files of this chimney already exist in that folder. Replace them?',
+      detail: (existing.length > 25 ? existing.slice(0, 25).join('\n') + `\n... and ${existing.length - 25} more` : existing.join('\n')) + '\n\nAny change you made to these parts, sub-assemblies or drawings in SOLIDWORKS will be lost: save them under another name or pick another folder to keep them. Close them in SOLIDWORKS first if they are open.'
     });
     if (r.response !== 0) return;
   }
@@ -528,7 +531,7 @@ async function buildSolidWorksModel() {
       : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
       `Assembly: ${asmLine[1]}`,
-      'Shell sections and the base are sub-assemblies of separate parts (sheet-metal plates with flat patterns; bolts plain), each fixed in place.',
+      'Every section, the base, each platform, the ladder, the staircase, the strakes and each accessory is a sub-assembly of separate parts (flat plates in sheet metal with flat patterns; sections, pipes and formed pieces as solid parts; identical pieces share one part file), each fixed in place.',
       ...(smNote ? [smNote.slice(5)] : []),
       `SOLIDWORKS: ${last[1] || ''}`,
       '',
