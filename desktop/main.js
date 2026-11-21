@@ -519,7 +519,8 @@ async function buildSolidWorksModel() {
   const gaErr = lines.find((l) => l.startsWith('GAERR|'));
   const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
   const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
-  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
+  const smNote = lines.find((l) => l.startsWith('NOTE|'));
+  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.02;   // 0.02 %: the rolled shell plates leave a 0.2 mm seam
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',
@@ -527,6 +528,8 @@ async function buildSolidWorksModel() {
       : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
       `Assembly: ${asmLine[1]}`,
+      'Shell sections and the base are sub-assemblies of separate parts (sheet-metal plates with flat patterns; bolts plain), each fixed in place.',
+      ...(smNote ? [smNote.slice(5)] : []),
       `SOLIDWORKS: ${last[1] || ''}`,
       '',
       'Section   EL (m)            SOLIDWORKS kg   Expected kg   Difference',

@@ -1494,6 +1494,393 @@ public static class StackToSolidWorks
         return doc;
     }
 
+    // ======================= Separate parts and sub-assemblies (shell sections and base) =======================
+    // Every piece is its own part file, modelled in its real place for its first use; further uses of the same part are
+    // the same file turned about the stack axis and/or moved up it (Inst). Plates are sheet metal (flat patterns for
+    // cutting and rolling); bolts are plain parts. Each sub-assembly holds its pieces fixed in place (fully defined).
+    public class Inst { public string File; public double Rot, Dz; public Inst(string f, double rot, double dz) { File = f; Rot = rot; Dz = dz; } }
+    static List<string> sheetNotes = new List<string>();   // pieces SOLIDWORKS would not make in sheet metal (made solid instead)
+    const double SeamGap = 0.0002;   // the rolled shell plates' longitudinal seam (0.2 mm, so the sheet metal profile is open)
+    const double SeamAt = Math.PI / 2;   // seam at 90 deg
+
+    class NewPartCtx { public ModelDoc2 Doc; public List<Feature> Planes; public Feature Axis; public Frame Fr; public int Up; }
+    static NewPartCtx NewPart(ISldWorks sw, string template)
+    {
+        var c = new NewPartCtx();
+        c.Doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (c.Doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(c.Doc, true);
+        c.Planes = Planes(c.Doc);
+        c.Doc.ClearSelection2(true);
+        if (!c.Planes[0].Select2(false, 0) || !c.Planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!c.Doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        c.Axis = Last(c.Doc);
+        c.Axis.Name = "Stack axis";
+        c.Doc.ClearSelection2(true);
+        c.Planes[0].Select2(false, 0);
+        c.Doc.SketchManager.InsertSketch(true);
+        c.Fr = ReadFrame(c.Doc.SketchManager);
+        c.Doc.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(c.Doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(c.Doc, e0); }
+        c.Up = 0; for (int k = 1; k < 3; k++) if (Math.Abs(c.Fr.Up[k]) > Math.Abs(c.Fr.Up[c.Up])) c.Up = k;
+        return c;
+    }
+    static void TryFullyDefine(SketchManager sk)
+    {
+        try { sk.FullyDefineSketch(true, true, 1023, true, 1, null, 1, null, 1, 1); } catch (Exception) { }
+    }
+    static double FinishPart(ISldWorks sw, ModelDoc2 doc, Data d, string file, string desc, string size, out double volume)
+    {
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", desc);
+        Prop(pp, "Size", size);
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
+        doc.ViewZoomtofit2();
+        var mp = (MassProperty)doc.Extension.CreateMassProperty();
+        double mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return mass;
+    }
+    // Level sketch at elevation y (side of the Top plane checked), left open; returns the plane.
+    static Feature OpenLevelSketch(ModelDoc2 doc, Feature top, Frame fr, double y, string name)
+    {
+        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+        {
+            Feature plane = LevelPlane(doc, top, y, flip, name + " plane");
+            doc.ClearSelection2(true);
+            SelectPlane(doc, plane);
+            SketchManager sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            if (sk.ActiveSketch != null && Math.Abs(ToSketch(sk, At(fr, 0, 0, y))[2]) < 1e-6) return plane;
+            if (sk.ActiveSketch != null) { sk.InsertSketch(true); Feature e1 = Last(doc); if (e1 != null && e1.GetTypeName2() == "ProfileFeature") Delete(doc, e1); }
+            if (plane != top) Delete(doc, plane);
+        }
+        throw new Exception("Could not make the plane at EL " + F(y, 3) + " for " + name + ".");
+    }
+    static double[] BoxOf(Feature f) { Body2 b = BodyOf(f); return b == null ? null : (double[])b.GetBodyBox(); }
+    static bool UpRange(double[] box, int up, double lo, double hi) { return box != null && Math.Abs(box[up] - lo) < 5e-4 && Math.Abs(box[up + 3] - hi) < 5e-4; }
+    // Flat sheet metal plate from a closed profile in a level sketch at y, t thick up or down. Falls back to a solid
+    // extrusion if SOLIDWORKS will not make it in sheet metal (noted).
+    static Feature SheetPlateAt(NewPartCtx c, double y, double t, bool goesUp, string name, Action<SketchManager> draw)
+    {
+        ModelDoc2 doc = c.Doc;
+        double lo = goesUp ? y : y - t, hi = goesUp ? y + t : y;
+        OpenLevelSketch(doc, c.Planes[1], c.Fr, y, name);
+        SketchManager sk = doc.SketchManager;
+        sk.AddToDB = true; draw(sk); sk.AddToDB = false;
+        TryFullyDefine(sk);
+        Feature sketch = CloseSketch(doc, name);
+        string seen = "";
+        foreach (bool rev in new[] { false, true })
+        {
+            doc.ClearSelection2(true);
+            sketch.Select2(false, 0);
+            Feature f = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, rev, t, t, 0, rev, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
+                0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+            if (f == null) { seen += " [no feature]"; continue; }
+            if (UpRange(BoxOf(f), c.Up, lo, hi)) { f.Name = name; foreach (Body2 b in BodiesOf(f)) b.Name = name; return f; }
+            seen += " [wrong side]";
+            Delete(doc, f);
+            // a deleted sheet-metal feature can leave its sheet-metal folder features; clear them
+            ClearSheetMetalLeftovers(doc);
+        }
+        sheetNotes.Add(name + " solid (sheet metal:" + seen + ")");
+        foreach (bool dir in new[] { false, true })
+        {
+            doc.ClearSelection2(true);
+            sketch.Select2(false, 0);
+            Feature e = doc.FeatureManager.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, t, 0,
+                false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
+            if (e == null) continue;
+            if (UpRange(BoxOf(e), c.Up, lo, hi)) { e.Name = name; foreach (Body2 b in BodiesOf(e)) b.Name = name; return e; }
+            Delete(doc, e);
+        }
+        throw new Exception("Could not make " + name + ".");
+    }
+    static void ClearSheetMetalLeftovers(ModelDoc2 doc)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            Feature l = Last(doc);
+            if (l == null) return;
+            string tn = l.GetTypeName2();
+            if (tn == "SheetMetal" || tn == "FlatPattern" || tn == "FlatPatternFolder" || tn == "SMBaseFlange" || tn == "TemplateSheetMetal") Delete(doc, l);
+            else return;
+        }
+    }
+    // Rolled shell plate of one zone: sheet metal from an open circle (seam gap SeamGap at SeamAt) at the zone's ID,
+    // thickness outwards; a cylinder is a base flange, a cone a lofted bend between the two ends.
+    static double ZoneVolume(Zone z)
+    {
+        double rib = z.IdBottom / 2000.0, rit = z.IdTop / 2000.0, h = z.ElTop - z.ElBottom;
+        double tn = z.T / 1000.0 * Math.Sqrt(1 + Math.Pow((rib - rit) / h, 2));
+        // frustum shell = outer frustum - inner frustum (horizontal thickness tn)
+        Func<double, double, double> fr = delegate (double a, double b) { return Math.PI * h / 3 * (a * a + a * b + b * b); };
+        return fr(rib + tn, rit + tn) - fr(rib, rit);
+    }
+    static double GapAngle(Zone z) { return SeamGap / (Math.Min(z.IdBottom, z.IdTop) / 2000.0); }
+    public static double ZonePlateVolume(Zone z) { return ZoneVolume(z) * (1 - GapAngle(z) / (2 * Math.PI)); }
+    static void SeamArc(SketchManager sk, Frame fr, double r, double y, double gap)
+    {
+        double[] a = ToSketch(sk, At(fr, r, SeamAt + gap / 2, y)), b = ToSketch(sk, At(fr, r, SeamAt + 2 * Math.PI - gap / 2, y)), m = ToSketch(sk, At(fr, r, SeamAt + Math.PI, y));
+        if (sk.Create3PointArc(a[0], a[1], 0, b[0], b[1], 0, m[0], m[1], 0) == null) throw new Exception("Could not draw the shell plate arc.");
+    }
+    static ModelDoc2 BuildShellPlate(ISldWorks sw, string template, Data d, Zone z, string name, string file, out double mass, out double volume)
+    {
+        NewPartCtx c = NewPart(sw, template);
+        ModelDoc2 doc = c.Doc;
+        double rib = z.IdBottom / 2000.0, rit = z.IdTop / 2000.0, t = z.T / 1000.0, h = z.ElTop - z.ElBottom, gap = GapAngle(z);
+        double want = ZonePlateVolume(z);
+        bool cyl = Math.Abs(rib - rit) < 1e-7;
+        Feature made = null; string seen = "";
+        if (cyl)
+        {
+            OpenLevelSketch(doc, c.Planes[1], c.Fr, z.ElBottom, name);
+            SketchManager sk = doc.SketchManager;
+            sk.AddToDB = true; SeamArc(sk, c.Fr, rib, z.ElBottom, gap); sk.AddToDB = false;
+            TryFullyDefine(sk);
+            Feature sketch = CloseSketch(doc, name);
+            foreach (bool thick in new[] { false, true })
+                foreach (bool flip in new[] { false, true })
+                {
+                    if (made != null) break;
+                    doc.ClearSelection2(true);
+                    sketch.Select2(false, 0);
+                    Feature f = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, thick, t, h, 0, flip, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
+                        0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+                    if (f == null) { seen += " [no feature]"; continue; }
+                    double v = ((double[])BodyOf(f).GetMassProperties(1))[3];
+                    if (UpRange(BoxOf(f), c.Up, z.ElBottom, z.ElTop) && Math.Abs(v / want - 1) < 2e-4) { made = f; break; }
+                    seen += " [" + F(v / want, 4) + "]";
+                    Delete(doc, f); ClearSheetMetalLeftovers(doc);
+                }
+        }
+        else
+        {
+            OpenLevelSketch(doc, c.Planes[1], c.Fr, z.ElBottom, name + " bottom");
+            SketchManager sk = doc.SketchManager;
+            sk.AddToDB = true; SeamArc(sk, c.Fr, rib, z.ElBottom, gap); sk.AddToDB = false;
+            TryFullyDefine(sk);
+            Feature s1 = CloseSketch(doc, name + " bottom");
+            OpenLevelSketch(doc, c.Planes[1], c.Fr, z.ElTop, name + " top");
+            sk = doc.SketchManager;
+            sk.AddToDB = true; SeamArc(sk, c.Fr, rit, z.ElTop, gap); sk.AddToDB = false;
+            TryFullyDefine(sk);
+            Feature s2 = CloseSketch(doc, name + " top");
+            foreach (int dirType in new[] { 0, 1 })
+                foreach (int mark in new[] { 1, 0 })
+                {
+                    if (made != null) break;
+                    doc.ClearSelection2(true);
+                    s1.Select2(false, mark); s2.Select2(true, mark);
+                    Feature f = doc.FeatureManager.InsertSheetMetalLoftedBend2(dirType, t, true, t, false, (int)swLoftedBendFacetOptions_e.swChordTolerance, 0.0005, 4, 0.1, 0.1);
+                    if (f == null) { seen += " [no loft " + dirType + mark + "]"; continue; }
+                    Body2 b = BodyOf(f);
+                    double v = b == null ? 0 : ((double[])b.GetMassProperties(1))[3];
+                    if (UpRange(BoxOf(f), c.Up, z.ElBottom, z.ElTop) && Math.Abs(v / want - 1) < 2e-3) { made = f; break; }
+                    seen += " [" + F(v / want, 4) + "]";
+                    Delete(doc, f); ClearSheetMetalLeftovers(doc);
+                }
+        }
+        if (made == null)
+        {
+            // solid fallback: the zone revolved (still its own part); noted
+            sheetNotes.Add(name + " solid (sheet metal:" + seen + ")");
+            var zl = new List<Zone> { z };
+            List<double[]> poly = Profile(zl);
+            made = Revolve(doc, c.Planes[0], c.Axis, name, delegate (SketchManager sk2)
+            {
+                var pts = new double[poly.Count][];
+                for (int i = 0; i < poly.Count; i++) pts[i] = ToSketch(sk2, At(c.Fr, poly[i][0], 0, poly[i][1]));
+                PolyS(sk2, pts);
+            });
+        }
+        made.Name = name;
+        foreach (Body2 b in BodiesOf(made)) b.Name = name;
+        string size = "ID " + Mm(z.IdBottom) + (cyl ? "" : " / " + Mm(z.IdTop)) + " x " + Mm(z.T) + " THK x " + Mm(h * 1000) + " HT";
+        mass = FinishPart(sw, doc, d, file, "Shell plate, EL " + F(z.ElBottom, 3) + " to " + F(z.ElTop, 3) + " m (" + (cyl ? "rolled" : "cone, rolled") + ")", size, out volume);
+        return doc;
+    }
+    static ModelDoc2 BuildFlangePart(ISldWorks sw, string template, Data d, Flange fl, string file, out double mass, out double volume)
+    {
+        NewPartCtx c = NewPart(sw, template);
+        double[] refPt = At(c.Fr, 1, 0, 0);
+        SheetPlateAt(c, fl.El, fl.T / 1000.0, true, FlangeName(fl), delegate (SketchManager sk) { Annulus(sk, fl.Od, fl.Id, fl.N, fl.Pcd, fl.Hole, SketchAngle(sk, refPt) + Math.PI / fl.N); });
+        mass = FinishPart(sw, c.Doc, d, file, "Flange ring (one of a pair at EL " + F(fl.El, 3) + " m)", FlangeSize(fl), out volume);
+        return c.Doc;
+    }
+    // Sub-assembly of fixed components. Each Inst turned about the stack axis by Rot (Ex towards En) and raised by Dz.
+    static ModelDoc2 BuildSubAssembly(ISldWorks sw, string asmTpl, List<Inst> inst, string file, string desc, Data d, out double mass)
+    {
+        var asm = (ModelDoc2)sw.NewDocument(asmTpl, 0, 0, 0);
+        if (asm == null) throw new Exception("SOLIDWORKS could not create a new assembly from " + asmTpl);
+        var ad = (AssemblyDoc)asm;
+        // the stack frame in assembly space: read from a sketch on the assembly's Front plane, as in the parts
+        List<Feature> ap = Planes(asm);
+        asm.ClearSelection2(true);
+        ap[0].Select2(false, 0);
+        asm.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(asm.SketchManager);
+        asm.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(asm); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(asm, e0); }
+        double[] ex = Unit(fr.Ex), up = Unit(fr.Up), en = Unit(fr.En);
+        var xf = new double[16 * inst.Count];
+        var cs = new string[inst.Count];
+        var files = new string[inst.Count];
+        for (int i = 0; i < inst.Count; i++)
+        {
+            double co = Math.Cos(inst[i].Rot), si = Math.Sin(inst[i].Rot);
+            Func<double[], double[]> rot = delegate (double[] v)
+            {
+                double a = Dot(v, ex), b = Dot(v, en), cc = Dot(v, up);
+                double a2 = a * co - b * si, b2 = a * si + b * co;
+                return new[] { a2 * ex[0] + b2 * en[0] + cc * up[0], a2 * ex[1] + b2 * en[1] + cc * up[1], a2 * ex[2] + b2 * en[2] + cc * up[2] };
+            };
+            double[] X = rot(new[] { 1.0, 0, 0 }), Y = rot(new[] { 0, 1.0, 0 }), Z = rot(new[] { 0, 0, 1.0 });
+            var m = (MathTransform)mathUtil.ComposeTransform((MathVector)mathUtil.CreateVector(X), (MathVector)mathUtil.CreateVector(Y), (MathVector)mathUtil.CreateVector(Z),
+                (MathVector)mathUtil.CreateVector(new[] { up[0] * inst[i].Dz, up[1] * inst[i].Dz, up[2] * inst[i].Dz }), 1.0);
+            var arr = (double[])m.ArrayData;
+            for (int k = 0; k < 16; k++) xf[16 * i + k] = k < arr.Length ? arr[k] : 0;
+            cs[i] = ""; files[i] = inst[i].File;
+        }
+        var comps = (object[])ad.AddComponents3(files, xf, cs);
+        if (comps == null || comps.Length != inst.Count) throw new Exception("SOLIDWORKS could not add the parts to " + Path.GetFileName(file) + ".");
+        // check the placing on the turned components: each must sit where its transform says
+        for (int i = 0; i < inst.Count; i++)
+        {
+            var comp = (Component2)comps[i];
+            var t = (double[])comp.Transform2.ArrayData;
+            for (int k = 0; k < 12; k++) if (Math.Abs(t[k] - xf[16 * i + k]) > 1e-6) throw new Exception("SOLIDWORKS placed " + Path.GetFileName(inst[i].File) + " differently from what was asked.");
+        }
+        asm.ClearSelection2(true);
+        foreach (object o in comps) ((Component2)o).Select4(true, null, false);
+        ad.FixComponent();
+        asm.ClearSelection2(true);
+        CustomPropertyManager pp = asm.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", desc);
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Made by", "Stack Studio");
+        asm.ForceRebuild3(false);
+        asm.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        asm.ViewZoomtofit2();
+        var amp = (MassProperty)asm.Extension.CreateMassProperty();
+        mass = amp == null ? 0 : amp.Mass;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!asm.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + ").");
+        return asm;
+    }
+    static double[] Unit(double[] v) { double l = Math.Sqrt(Dot(v, v)); return new[] { v[0] / l, v[1] / l, v[2] / l }; }
+    // Expected volume of a section built as parts: zone plates (seam gap left out) and its flange rings.
+    public static double SectionPartsVolume(Section s)
+    {
+        double v = 0;
+        foreach (Zone z in s.Zones) v += ZonePlateVolume(z);
+        foreach (Flange fl in new[] { s.Bottom, s.Top }) if (fl != null) v += RingVolume(fl);
+        return v;
+    }
+    // ---- base as parts: base plate, top plate, one gusset, one foundation bolt, one anchor plate (each used N times) ----
+    static double BoltA0(Frame fr, SketchManager sk, BaseChair b) { return SketchAngle(sk, At(fr, 1.0, 0, 0)) + Math.PI / b.BoltN; }
+    static List<Inst> BuildBaseParts(ISldWorks sw, string template, Data d, string dir, string stem, List<ModelDoc2> docs)
+    {
+        BaseChair b = d.Base; BaseLayout L = Layout(d);
+        var inst = new List<Inst>();
+        double vol;
+        string f;
+        // base plate (EL 0 down) and top plate
+        {
+            NewPartCtx c = NewPart(sw, template);
+            SheetPlateAt(c, 0, b.PlateT / 1000.0, false, "Base plate", delegate (SketchManager sk) { Annulus(sk, b.PlateOd, b.PlateId, b.BoltN, b.Pcd, b.Hole, BoltA0(c.Fr, sk, b)); });
+            f = Path.Combine(dir, stem + " - Base plate.SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Base plate", "OD " + Mm(b.PlateOd) + " / ID " + Mm(b.PlateId) + " x " + Mm(b.PlateT) + " THK, " + b.BoltN + " holes dia " + Mm(b.Hole) + " on PCD " + Mm(b.Pcd), out vol);
+            docs.Add(c.Doc); inst.Add(new Inst(f, 0, 0));
+        }
+        {
+            NewPartCtx c = NewPart(sw, template);
+            SheetPlateAt(c, L.ElTopPlate, b.TopT / 1000.0, true, "Top plate", delegate (SketchManager sk) { Annulus(sk, b.TopOd, L.TopId, b.BoltN, b.Pcd, b.Hole, BoltA0(c.Fr, sk, b)); });
+            f = Path.Combine(dir, stem + " - Top plate.SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Top plate (chair)", "OD " + Mm(b.TopOd) + " / ID " + Mm(L.TopId) + " x " + Mm(b.TopT) + " THK, " + b.BoltN + " holes dia " + Mm(b.Hole) + " on PCD " + Mm(b.Pcd), out vol);
+            docs.Add(c.Doc); inst.Add(new Inst(f, 0, 0));
+        }
+        // gusset at 0 deg: plate in the plane through the axis, thickness centred on it
+        {
+            NewPartCtx c = NewPart(sw, template);
+            ModelDoc2 doc = c.Doc;
+            doc.ClearSelection2(true);
+            c.Planes[0].Select2(false, 0);
+            SketchManager sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            sk.AddToDB = true;
+            PolyModel(sk, new[] { At(c.Fr, L.GussetIn0, 0, 0), At(c.Fr, L.GussetOut, 0, 0), At(c.Fr, L.GussetOut, 0, L.ElTopPlate), At(c.Fr, L.GussetInH, 0, L.ElTopPlate) });
+            sk.AddToDB = false;
+            TryFullyDefine(sk);
+            Feature gsk = CloseSketch(doc, "Gusset");
+            double t = b.GussetT / 1000.0;
+            Feature g = null;
+            doc.ClearSelection2(true);
+            gsk.Select2(false, 0);
+            g = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, false, t, t, t, false, (int)swEndConditions_e.swEndCondMidPlane, (int)swEndConditions_e.swEndCondBlind,
+                0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+            if (g != null)
+            {
+                var bx = BoxOf(g);
+                double[] cen = Sub(new[] { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 }, c.Fr.O);
+                if (Math.Abs(Dot(cen, Unit(c.Fr.En))) > 1e-4) { Delete(doc, g); ClearSheetMetalLeftovers(doc); g = null; }
+            }
+            if (g == null)
+            {
+                sheetNotes.Add("Gusset solid (sheet metal mid-plane not accepted)");
+                g = ExtrudeMid(doc, gsk, t, "Gusset");
+            }
+            g.Name = "Gusset"; foreach (Body2 bb in BodiesOf(g)) bb.Name = "Gusset";
+            f = Path.Combine(dir, stem + " - Gusset.SLDPRT");
+            FinishPart(sw, doc, d, f, "Gusset (chair)", Mm((L.GussetOut - L.GussetIn0) * 1000) + " (bottom) / " + Mm((L.GussetOut - L.GussetInH) * 1000) + " (top) x " + Mm(b.GussetH) + " high x " + Mm(b.GussetT) + " THK", out vol);
+            docs.Add(doc);
+            for (int k = 0; k < b.GussetN; k++) inst.Add(new Inst(f, 2 * Math.PI * k / b.GussetN, 0));
+        }
+        // foundation bolt (plain part) and anchor plate (sheet metal) at the first bolt, used at every bolt
+        {
+            NewPartCtx c = NewPart(sw, template);
+            ExtrudeAt(c.Doc, c.Planes[1], L.ElBoltBottom, b.BoltL / 1000.0, true, "Foundation bolt", delegate (SketchManager s2)
+            {
+                double a0 = BoltA0(c.Fr, s2, b);
+                s2.CreateCircleByRadius(b.Pcd / 2000.0 * Math.Cos(a0), b.Pcd / 2000.0 * Math.Sin(a0), 0, b.BoltD / 2000.0);
+            }, c.Up);
+            f = Path.Combine(dir, stem + " - Foundation bolt.SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Foundation bolt", "M" + Mm(b.BoltD) + " x " + Mm(b.BoltL) + " LG", out vol);
+            docs.Add(c.Doc);
+            for (int k = 0; k < b.BoltN; k++) inst.Add(new Inst(f, 2 * Math.PI * k / b.BoltN, 0));
+        }
+        {
+            NewPartCtx c = NewPart(sw, template);
+            SheetPlateAt(c, L.ElBoltBottom, b.AnchorT / 1000.0, true, "Anchor plate", delegate (SketchManager s2)
+            {
+                double a0 = BoltA0(c.Fr, s2, b), h = b.AnchorSide / 2000.0, rp = b.Pcd / 2000.0;
+                Rotated(s2, a0, new[] { new[] { rp - h, -h }, new[] { rp + h, -h }, new[] { rp + h, h }, new[] { rp - h, h } });
+                s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, b.BoltD / 2000.0);
+            });
+            f = Path.Combine(dir, stem + " - Anchor plate.SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Anchor plate", Mm(b.AnchorSide) + " x " + Mm(b.AnchorSide) + " x " + Mm(b.AnchorT) + " THK, centre hole dia " + Mm(b.BoltD), out vol);
+            docs.Add(c.Doc);
+            for (int k = 0; k < b.BoltN; k++) inst.Add(new Inst(f, 2 * Math.PI * k / b.BoltN, 0));
+        }
+        return inst;
+    }
+
     // ---------------- Accessories (manhole, sampling port, canopy, lightning arrester, aviation lamp, junction boxes) ----------------
     static double PolyAreaRZ(List<double[]> q, out double rBar)
     {
@@ -2447,24 +2834,51 @@ public static class StackToSolidWorks
         }
         var files = new List<string>();
         var docs = new List<ModelDoc2>();
+        // Shell sections: each zone a rolled sheet-metal plate, each flange joint one ring part used twice (top of the
+        // lower section, turned upside down by moving it down its thickness; bottom of the upper), one sub-assembly per section.
+        sheetNotes.Clear();
+        var flangeFiles = new Dictionary<string, string>();
+        Func<Flange, string> flangePart = delegate (Flange fl)
+        {
+            string key = F(fl.El, 3);
+            if (flangeFiles.ContainsKey(key)) return flangeFiles[key];
+            string ff = Path.Combine(dir, stem + " - Flange EL " + key + ".SLDPRT");
+            double fm, fv;
+            docs.Add(BuildFlangePart(sw, partTpl, d, fl, ff, out fm, out fv));
+            flangeFiles[key] = ff;
+            return ff;
+        };
         foreach (Section s in sections)
         {
             if (!want("sections")) continue;
-            string file = Path.Combine(dir, stem + " - S" + s.No + ".SLDPRT");
-            double mass, volume;
-            docs.Add(BuildSection(sw, partTpl, d, s, file, out mass, out volume));
+            var inst = new List<Inst>();
+            int zn = 0;
+            foreach (Zone z in s.Zones)
+            {
+                zn++;
+                string zf = Path.Combine(dir, stem + " - S" + s.No + " plate " + zn + ".SLDPRT");
+                double zm, zv;
+                docs.Add(BuildShellPlate(sw, partTpl, d, z, "Shell plate S" + s.No + "-" + zn, zf, out zm, out zv));
+                inst.Add(new Inst(zf, 0, 0));
+            }
+            if (s.Bottom != null) inst.Add(new Inst(flangePart(s.Bottom), 0, 0));
+            if (s.Top != null) inst.Add(new Inst(flangePart(s.Top), 0, -s.Top.T / 1000.0));
+            string file = Path.Combine(dir, stem + " - S" + s.No + ".SLDASM");
+            double mass;
+            docs.Add(BuildSubAssembly(sw, asmTpl, inst, file, "Chimney shell section " + s.No + ", EL " + F(s.ElBottom, 3) + " to " + F(s.ElTop, 3) + " m", d, out mass));
             files.Add(file);
-            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ExpectedVolume(s).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + SectionPartsVolume(s).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
         }
 
         if (d.Base != null && want("base"))
         {
-            string file = Path.Combine(dir, stem + " - Base.SLDPRT");
-            double mass, volume;
-            docs.Add(BuildBase(sw, partTpl, d, file, out mass, out volume));
+            List<Inst> bi = BuildBaseParts(sw, partTpl, d, dir, stem, docs);
+            string file = Path.Combine(dir, stem + " - Base.SLDASM");
+            double mass;
+            docs.Add(BuildSubAssembly(sw, asmTpl, bi, file, "Chimney base: base plate, chair (gussets, top plate), foundation bolts and anchor plates", d, out mass));
             files.Add(file);
             double ev = 0; foreach (double v in BaseVolumes(d)) ev += v;
-            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Base|" + F(Layout(d).ElBoltBottom, 3) + "|" + F(Layout(d).ElBoltTop, 3));
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Base|" + F(Layout(d).ElBoltBottom, 3) + "|" + F(Layout(d).ElBoltTop, 3));
         }
 
         foreach (Platform pl in d.Platforms)
@@ -2559,6 +2973,7 @@ public static class StackToSolidWorks
             try { output.AppendLine(VedaMfg.Build(sw, Path.Combine(dir, stem), d.Mfg)); }
             catch (Exception ex) { output.AppendLine("MFGERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
         }
+        if (sheetNotes.Count > 0) output.AppendLine("NOTE|Not in sheet metal: " + string.Join("; ", sheetNotes.ToArray()));
         output.Append("OK|" + sw.RevisionNumber());
         return output.ToString();
     }
