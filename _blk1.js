@@ -78,6 +78,7 @@ var Engine = (() => {
     comboMoment: () => comboMoment,
     comboShear: () => comboShear,
     compareStrakeOptions: () => compareStrakeOptions,
+    strakeLayout: () => strakeLayout,
     computeLoads: () => computeLoads,
     countBySeverity: () => countBySeverity,
     curvature: () => curvature,
@@ -8399,6 +8400,40 @@ ${fmt(e.pos.y)}\r
    * Used by the desktop SOLIDWORKS link (page -> main process) and by the offline drawing tests. No new numbers are
    * made here: each value is a design input or a result already shown in the report. */
   // Bolt hole as in the SOLIDWORKS model: IS 800:2007 Table 19 standard clearance (the same rule as shellForCad)
+  /* Helical strakes as fabricated (Veda practice, 600 x 30 m and 700 x 30 m chimney drawings): 3 rails wound equally
+   * spaced, projection = the design's strake width, thickness = the strake thickness allowance, pitch = 5 x the
+   * top diameter (Veda: 3000 for 600, 3500 for 700; IS 6533-2 Annex A-2.2 pitch 5D), rounded to 50 mm. The rails stop
+   * STRAKE_CLEAR short of each flange joint (bolting access) and of the top. Lengths in mm, elevations in m.
+   * Rail k at elevation z sits at STRAKE_A0 + k*120 + 360 (z - from) / pitch degrees from the ladder line, clockwise seen
+   * from above (the Veda plan sense, as part platforms). */
+  const STRAKE_CLEAR = 150, STRAKE_A0 = 0;
+  function strakeLayout(result) {
+    const a = result.across;
+    if (!a || !a.required || !(a.topThirdSegments > 0)) return null;
+    const zones = result.zones.slice().sort((p, q) => p.elBottom - q.elBottom);
+    const top = zones[zones.length - 1].elTop, from = Math.max(zones[0].elBottom, top - a.topThirdSegments);
+    const odAt = (el) => {
+      const z = zones.find((q) => el >= q.elBottom - 1e-9 && el <= q.elTop + 1e-9) || (el < zones[0].elBottom ? zones[0] : zones[zones.length - 1]);
+      const f = (el - z.elBottom) / Math.max(z.elTop - z.elBottom, 1e-9);
+      return z.bottomId + (z.topId - z.bottomId) * f + 2 * z.thickness;
+    };
+    const dTop = zones[zones.length - 1].topId;
+    const pitch = Math.round(5 * dTop / 50) * 50;
+    const width = a.strakeWidthMm, t = result.input.allowances.strakeThickness;
+    const joints = (result.flanges || []).map((f) => f.el).filter((e) => e > from + 1e-6 && e < top - 1e-6).sort((x, y) => x - y);
+    const bounds = [from].concat(joints, [top]), pieces = [], c = STRAKE_CLEAR / 1000;
+    for (let i = 0; i + 1 < bounds.length; i++) {
+      const z0 = bounds[i] + (i > 0 ? c : 0), z1 = bounds[i + 1] - c;
+      if (z1 - z0 < 1) continue;   // no rail under 1 m (a short stub below a flange is left plain)
+      const od0 = odAt(z0), od1 = odAt(z1), h = (z1 - z0) * 1000, dm = (od0 + od1) / 2;
+      pieces.push({ z0, z1, od0, od1,
+        lengthAtShell: h * Math.sqrt(1 + (Math.PI * dm / pitch) ** 2),             // cut length of each rail (welded edge)
+        lengthMid: h * Math.sqrt(1 + (Math.PI * (dm + width) / pitch) ** 2) });  // for the weight
+    }
+    if (!pieces.length) return null;
+    return { starts: 3, width, t, pitch, from, top, clear: STRAKE_CLEAR, a0: STRAKE_A0, pieces,
+      angleAt: (z, k) => STRAKE_A0 + 120 * k + 360 * (z - from) * 1000 / pitch };
+  }
   function clearanceHole(d) { return d + (d <= 14 ? 1 : d <= 24 ? 2 : 3); }
   function drawingData(result) {
     const i = result.input, g = i.geometry, m = i.materials, b = result.base, bg = b.geometry;
@@ -8409,6 +8444,7 @@ ${fmt(e.pos.y)}\r
       baseElevation: g.baseElevation,
       zones: result.zones.map((z) => ({ index: z.index, elBottom: z.elBottom, elTop: z.elTop, idBottom: z.bottomId, idTop: z.topId, t: z.thickness, type: z.type })),
       flanges: (result.flanges || []).map((f) => ({ el: f.el, od: f.outerDia, id: f.innerDia, t: f.thickness, pcd: f.pcd, n: f.boltCount, bolt: f.boltSize, hole: clearanceHole(f.boltSize) })),
+      strakes: (() => { const L = strakeLayout(result); if (!L) return null; const { angleAt, ...rest } = L; return rest; })(),
       base: {
         plateOd: bg.basePlateOd, plateId: bg.basePlateId, plateT: bg.basePlateThickness,
         topOd: bg.topPlateOd, topId: bg.topPlateId, topT: bg.topPlateThickness,

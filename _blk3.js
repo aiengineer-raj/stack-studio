@@ -4118,11 +4118,13 @@
         var rb = (seg.idBottom + 2 * seg.thickness) / 2000, rt = (seg.idTop + 2 * seg.thickness) / 2000;
         return rb + (rt - rb) * t;
       };
-      var pitch = 5 * (rAt((from + to) / 2) * 2);
-      for (var k = 0; k < 3; k++) {
+      var SL = Engine.strakeLayout ? Engine.strakeLayout(r) : null;
+      var pitch = SL ? SL.pitch / 1000 : 5 * (rAt((from + to) / 2) * 2);
+      var runs = SL ? SL.pieces.map(function (q) { return [q.z0, q.z1]; }) : [[from, to]];
+      for (var k = 0; k < 3; k++) runs.forEach(function (run) {
         var pts = [];
-        for (var yy = from; yy <= to; yy += 0.1) {
-          var ang = ((yy - from) / pitch) * Math.PI * 2 + (k * Math.PI * 2) / 3;
+        for (var yy = run[0]; yy <= run[1] + 1e-9; yy += 0.1) {
+          var ang = SL ? SL.angleAt(yy, k) * Math.PI / 180 : ((yy - from) / pitch) * Math.PI * 2 + (k * Math.PI * 2) / 3;   // clockwise from the ladder (+x) seen from above
           var rr = rAt(yy) + w / 2;
           pts.push(new THREE.Vector3(Math.cos(ang) * rr, yy, Math.sin(ang) * rr));
         }
@@ -4135,7 +4137,7 @@
           tube.userData = { kind: 'strake', elBottom: from, order: 0, radial: 1.0 };
           modelGroup.add(tube);
         }
-      }
+      });
     }
 
     /* base assembly */
@@ -6400,6 +6402,7 @@
           };
         }),
         platformUnitWeight: result.input.allowances.platformUnitWeight,
+        strakes: Engine.strakeLayout ? (function (L) { if (!L) return null; return { starts: L.starts, width: L.width, t: L.t, pitch: L.pitch, from: L.from, a0: L.a0, pieces: L.pieces }; })(Engine.strakeLayout(result)) : null,
         ladder: (function (g) {
           var a = Number(g.ladderFromEl) || 0, b = Number(g.ladderToEl) || 0;
           return Math.abs(a - b) > 0.5 && !(result.tower) ? { bottom: Math.min(a, b), top: Math.max(a, b) } : null;

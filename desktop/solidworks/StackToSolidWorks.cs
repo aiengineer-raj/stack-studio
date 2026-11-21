@@ -39,9 +39,13 @@ public static class StackToSolidWorks
     }
     public class Platform { public int No; public double El, Id, Od, Sweep, At; }   // At: centre of a part platform, deg on the plan (0 = ladder side)
     public class Ladder { public double Bottom, Top; }
+    // Helical strakes: Rails (3), Width (projection), T (thickness), Pitch in mm; From = EL where the winding starts (m);
+    // A0 = angle of rail 1 at From (deg from the ladder line, clockwise seen from above); pieces between flange joints.
+    public class Strakes { public int Rails; public double Width, T, Pitch, From, A0; public List<double[]> Pieces = new List<double[]>(); }   // piece: z0, z1 (m), od0, od1 (mm)
     public class Data
     {
         public Ladder Ladder;
+        public Strakes Strakes;
         public BaseChair Base;
         public List<Platform> Platforms = new List<Platform>();
         public string Name = "Stack", MaterialDb = "", Material = "", Asm = "";
@@ -87,6 +91,19 @@ public static class StackToSolidWorks
                 else if (key == "tbspec") d.Ga.TbSpec = val;
                 else if (key == "tblogo") d.Ga.TbLogo = val;
                 else { int sc = val.IndexOf(';'); if (sc > 0) d.Ga.Props.Add(new[] { val.Substring(0, sc), val.Substring(sc + 1) }); }
+            }
+            else if (key == "strakes")
+            {
+                if (f.Length != 6) throw new Exception("Bad strakes line: " + line);
+                d.Strakes = new Strakes { Rails = (int)Num(f[0]), Width = Num(f[1]), T = Num(f[2]), Pitch = Num(f[3]), From = Num(f[4]), A0 = Num(f[5]) };
+                if (!(d.Strakes.Rails >= 1 && d.Strakes.Width > 0 && d.Strakes.T > 0 && d.Strakes.Pitch > 0)) throw new Exception("Strakes with impossible size: " + line);
+            }
+            else if (key == "strake")
+            {
+                if (f.Length != 4 || d.Strakes == null) throw new Exception("Bad strake line (needs a strakes= line first): " + line);
+                var q = new[] { Num(f[0]), Num(f[1]), Num(f[2]), Num(f[3]) };
+                if (!(q[1] > q[0] && q[2] > 0 && q[3] > 0)) throw new Exception("Strake piece with impossible size: " + line);
+                d.Strakes.Pieces.Add(q);
             }
             else if (key == "ladder")
             {
@@ -1438,6 +1455,193 @@ public static class StackToSolidWorks
         return doc;
     }
 
+    // ---------------- Helical strakes ----------------
+    // One part with every rail piece as its own body: each piece is a flat bar standing radially on the shell, swept
+    // along a helix of the strake pitch that starts on the shell at the bottom of the piece. The profile is drawn in
+    // the plane through the axis, w wide and t / cos(helix angle at mid-width) high, so the bar's true thickness is t;
+    // its volume is then w t L exactly (L = centre-line length), which is what the check compares against.
+    static double StrakeAngle(Strakes s, double z, int k)   // radians from Ex towards En
+    {
+        return (s.A0 + 360.0 * k / s.Rails + 360.0 * (z - s.From) * 1000 / s.Pitch) * Math.PI / 180;
+    }
+    static double StrakePieceVolume(Strakes s, double[] q)
+    {
+        double h = q[1] - q[0], rm = (q[2] + q[3]) / 4000 + s.Width / 2000, p = s.Pitch / 1000;
+        return s.Width / 1000 * s.T / 1000 * h * Math.Sqrt(1 + Sq(2 * Math.PI * rm / p));
+    }
+    public static double StrakeVolume(Data d)
+    {
+        double v = 0;
+        foreach (double[] q in d.Strakes.Pieces) v += d.Strakes.Rails * StrakePieceVolume(d.Strakes, q);
+        return v;
+    }
+    static double Dot(double[] a, double[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    static double Elev(Frame fr, double[] m) { double[] v = Sub(m, fr.O); return Dot(v, fr.Up) / Dot(fr.Up, fr.Up); }
+    static double PlanAngle(Frame fr, double[] m) { double[] v = Sub(m, fr.O); return Math.Atan2(Dot(v, fr.En) / Dot(fr.En, fr.En), Dot(v, fr.Ex) / Dot(fr.Ex, fr.Ex)); }
+    static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a <= -Math.PI) a += 2 * Math.PI; return a; }
+    // Start, middle and end points of a helix feature, in model coordinates.
+    static double[][] HelixPoints(Feature hx)
+    {
+        var rc = hx.GetSpecificFeature2() as ReferenceCurve;
+        if (rc == null) return null;
+        var e = rc.GetFirstSegment() as Edge;
+        if (e == null) return null;
+        var cp = (double[])e.GetCurveParams2();
+        var c = (Curve)e.GetCurve();
+        var mid = (double[])c.Evaluate2((cp[6] + cp[7]) / 2, 0);
+        return new[] { new[] { cp[0], cp[1], cp[2] }, new[] { mid[0], mid[1], mid[2] }, new[] { cp[3], cp[4], cp[5] } };
+    }
+    static Feature StrakeHelix(ModelDoc2 doc, Feature circleSketch, Frame fr, Strakes s, double[] q, int k, string name)
+    {
+        double z0 = q[0], z1 = q[1], h = z1 - z0, r0 = q[2] / 2000, r1 = q[3] / 2000, p = s.Pitch / 1000;
+        bool tapered = Math.Abs(r1 - r0) > 1e-5, outward = r1 > r0;
+        double taper = tapered ? Math.Atan(Math.Abs(r1 - r0) / h) : 0, want = StrakeAngle(s, z0, k);
+        string seen = "";
+        foreach (bool rev in new[] { false, true })
+            foreach (bool cw in new[] { false, true })
+            {
+                // pass 0 at start angle 0 and pass 1 at 0.5 show how the start angle moves the helix (units and sense);
+                // pass 2 puts it where it is wanted
+                double sa = 0, phi0 = 0, ratio = 0;
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    doc.ClearSelection2(true);
+                    circleSketch.Select2(false, 0);
+                    doc.InsertHelix(rev, cw, tapered, outward, (int)swHelixDefinedBy_e.swHelixDefinedByHeightAndPitch, h, p, 0, taper, sa);
+                    Feature hx = Last(doc);
+                    if (hx == null || hx == circleSketch || hx.GetTypeName2() == "ProfileFeature") { seen += " [no helix]"; break; }
+                    double[][] pts = HelixPoints(hx);
+                    if (pts == null) { Delete(doc, hx); seen += " [no curve]"; break; }
+                    int lo = Elev(fr, pts[0]) <= Elev(fr, pts[2]) ? 0 : 2;
+                    double zl = Elev(fr, pts[lo]), zh = Elev(fr, pts[2 - lo]);
+                    if (Math.Abs(zl - z0) > 1e-4 || Math.Abs(zh - z1) > 1e-4) { Delete(doc, hx); seen += " [EL " + F(zl, 3) + "-" + F(zh, 3) + "]"; break; }
+                    // handedness: going up, the angle must grow (Ex towards En) at 2 pi per pitch
+                    double zm = Elev(fr, pts[1]), phi = PlanAngle(fr, pts[lo]);
+                    double turn = Wrap(PlanAngle(fr, pts[1]) - phi), wantTurn = Wrap(2 * Math.PI * (zm - z0) / p);
+                    if (Math.Abs(Wrap(turn - wantTurn)) > 0.02) { Delete(doc, hx); seen += " [hand]"; break; }
+                    double off = Wrap(want - phi);
+                    if (Math.Abs(off) < 2e-3) { hx.Name = name; return hx; }
+                    Delete(doc, hx);
+                    if (pass == 0) { phi0 = phi; sa = 0.5; }
+                    else if (pass == 1)
+                    {
+                        ratio = Wrap(phi - phi0) / 0.5;   // about +-1 if radians, +-0.0175 if degrees
+                        if (Math.Abs(ratio) < 1e-4) { seen += " [start angle has no effect]"; break; }
+                        sa = Wrap(want - phi0) / ratio;
+                        if (sa < 0) sa += 2 * Math.PI / Math.Abs(ratio);
+                    }
+                    else seen += " [start " + F(phi * 180 / Math.PI, 1) + " deg, wanted " + F(want * 180 / Math.PI, 1) + "]";
+                }
+            }
+        throw new Exception("Could not make the helix for " + name + " (SOLIDWORKS gave" + seen + ").");
+    }
+    static ModelDoc2 BuildStrakes(ISldWorks sw, string template, Data d, string file, out double mass, out double volume)
+    {
+        Strakes s = d.Strakes;
+        var doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
+        if (doc == null) throw new Exception("SOLIDWORKS could not create a new part from " + template);
+        Quiet(doc, true);
+        List<Feature> planes = Planes(doc);
+        doc.FeatureManager.InsertWeldmentFeature();
+        doc.ClearSelection2(true);
+        if (!planes[0].Select2(false, 0) || !planes[2].Select2(true, 0)) throw new Exception("Could not select the Front and Right planes.");
+        if (!doc.InsertAxis2(true)) throw new Exception("Could not create the stack axis.");
+        Feature axis = Last(doc);
+        axis.Name = "Stack axis";
+        Feature front = planes[0];
+        doc.ClearSelection2(true);
+        front.Select2(false, 0);
+        doc.SketchManager.InsertSketch(true);
+        Frame fr = ReadFrame(doc.SketchManager);
+        doc.SketchManager.InsertSketch(true);
+        { Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0); }
+        var info = new Dictionary<string, string[]>();
+        double p = s.Pitch / 1000, w = s.Width / 1000;
+        for (int j = 0; j < s.Pieces.Count; j++)
+        {
+            double[] q = s.Pieces[j];
+            double z0 = q[0], r0 = q[2] / 2000, rm = (q[2] + q[3]) / 4000 + w / 2;
+            double cosA = 2 * Math.PI * rm / Math.Sqrt(p * p + Sq(2 * Math.PI * rm)), tv = s.T / 1000 / cosA;
+            string key = "Strake " + (j + 1);
+            for (int k = 0; k < s.Rails; k++)
+            {
+                string name = key + " rail " + (k + 1);
+                // circle on a level plane at the bottom of the piece (side of the Top plane checked on the sketch)
+                Feature circ = null;
+                foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+                {
+                    Feature plane = LevelPlane(doc, planes[1], z0, flip, name + " plane");
+                    doc.ClearSelection2(true);
+                    SelectPlane(doc, plane);
+                    SketchManager sk = doc.SketchManager;
+                    sk.InsertSketch(true);
+                    double[] c0 = ToSketch(sk, At(fr, 0, 0, z0));
+                    if (Math.Abs(c0[2]) < 1e-6)
+                    {
+                        sk.AddToDB = true;
+                        sk.CreateCircleByRadius(c0[0], c0[1], 0, r0);
+                        sk.AddToDB = false;
+                        circ = CloseSketch(doc, name + " path");
+                        break;
+                    }
+                    sk.InsertSketch(true);
+                    Feature e1 = Last(doc); if (e1 != null && e1.GetTypeName2() == "ProfileFeature") Delete(doc, e1);
+                    if (plane != planes[1]) Delete(doc, plane);
+                }
+                if (circ == null) throw new Exception("Could not make the plane at EL " + F(z0, 3) + " for " + name + ".");
+                Feature hx = StrakeHelix(doc, circ, fr, s, q, k, name + " helix");
+                // profile in the plane through the axis at the start of the helix
+                double th = StrakeAngle(s, z0, k);
+                OpenAxialSketch(doc, front, axis, fr, th, name);
+                SketchManager ps = doc.SketchManager;
+                ps.AddToDB = true;
+                PolyModel(ps, new[] { At(fr, r0, th, z0 - tv / 2), At(fr, r0 + w, th, z0 - tv / 2), At(fr, r0 + w, th, z0 + tv / 2), At(fr, r0, th, z0 + tv / 2) });
+                ps.AddToDB = false;
+                Feature prof = CloseSketch(doc, name + " profile");
+                doc.ClearSelection2(true);
+                prof.Select2(false, 1);
+                hx.Select2(true, 4);
+                Feature sweep = doc.FeatureManager.InsertProtrusionSwept4(false, false, (int)swTwistControlType_e.swTwistControlFollowPath, false, false, 0, 0,
+                    false, 0, 0, 0, 0, false, true, true, 0, true, false, 0, 0);
+                if (sweep == null) throw new Exception("SOLIDWORKS could not sweep " + name + " along its helix.");
+                sweep.Name = name;
+                double want = StrakePieceVolume(s, q), got = 0;
+                foreach (Body2 b in BodiesOf(sweep)) { b.Name = key + "#" + (k + 1); got += ((double[])b.GetMassProperties(1))[3]; }
+                if (Math.Abs(got / want - 1) > 0.02) throw new Exception(name + " came out at " + F(got * 1e6, 0) + " cm3 against " + F(want * 1e6, 0) + " cm3 wanted.");
+                // keep the helper curves out of sight: the path circle, the helix and the profile sketch
+                doc.ClearSelection2(true); circ.Select2(false, 0); doc.BlankSketch();
+                doc.ClearSelection2(true); prof.Select2(false, 0); doc.BlankSketch();
+                doc.ClearSelection2(true); hx.Select2(false, 0); doc.BlankRefGeom();
+                doc.ClearSelection2(true);
+            }
+            double L = (q[1] - q[0]) * 1000 * Math.Sqrt(1 + Sq(Math.PI * (q[2] + q[3]) / 2 / s.Pitch));
+            info[key] = new[] { "Helical strake, EL " + F(q[0], 3) + " to " + F(q[1], 3) + " m (" + s.Rails + " rails)",
+                "FLAT " + Mm(s.Width) + " x " + Mm(s.T) + " THK x " + F(L, 0) + " LG. (along the shell), pitch " + Mm(s.Pitch) };
+        }
+        string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
+        SetMaterial(sw, (PartDoc)doc, cfg, d);
+        DescribeCutList(doc, info, d.Density);
+        CustomPropertyManager pp = doc.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Helical strakes, " + s.Rails + " rails " + Mm(s.Width) + " x " + Mm(s.T) + ", pitch " + Mm(s.Pitch) + ", IS 6533-2 Annex A");
+        Prop(pp, "Design", d.Name);
+        Prop(pp, "Material", d.Material);
+        Prop(pp, "Made by", "Stack Studio");
+        doc.ForceRebuild3(false);
+        doc.ClearSelection2(true);
+        doc.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        Quiet(doc, false);
+        doc.ViewZoomtofit2();
+        var mp = (MassProperty)doc.Extension.CreateMassProperty();
+        mass = mp == null ? 0 : mp.Mass;
+        volume = mp == null ? 0 : mp.Volume;
+        Prop(pp, "Weight", F(mass, 1) + " kg");
+        int errors = 0, warnings = 0;
+        if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+            (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
+        return doc;
+    }
+
     // ---------------- Cage ladder ----------------
     // Veda standard A23 1067: stiles ISA 75 x 75 x 5; rungs 20 NB(M) x 450 LG at 300; brackets ISA 75 x 75 x 5 x 300 LG
     // to the shell at 1500 (each stile); cage hoops ISF 50 x 6 x 1950 LG, cage verticals ISF 50 x 6 (3 nos).
@@ -1769,6 +1973,15 @@ public static class StackToSolidWorks
             files.Add(file);
             double ev = 0; foreach (double v in LadderVolumes(d)) ev += v;
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Ladder|" + F(d.Ladder.Bottom, 3) + "|" + F(d.Ladder.Top, 3));
+        }
+
+        if (d.Strakes != null && d.Strakes.Pieces.Count > 0 && want("strakes"))
+        {
+            string file = Path.Combine(dir, stem + " - Strakes.SLDPRT");
+            double mass, volume;
+            docs.Add(BuildStrakes(sw, partTpl, d, file, out mass, out volume));
+            files.Add(file);
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + StrakeVolume(d).ToString("R", IC) + "|Strakes|" + F(d.Strakes.Pieces[0][0], 3) + "|" + F(d.Strakes.Pieces[d.Strakes.Pieces.Count - 1][1], 3));
         }
 
         // Assembly: every section at the assembly origin (parts are modelled at their real elevations), all fixed.

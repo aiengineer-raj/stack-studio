@@ -290,6 +290,10 @@ function solidWorksData(cad, asmFile, materialDb, ga) {
   for (const f of cad.flanges || []) lines.push('flange=' + [f.el, f.od, f.id, f.t, f.pcd, f.n, f.hole, f.bolt].map(n).join(';'));
   for (const p of cad.platforms || []) lines.push('platform=' + [p.el, p.id, p.od, p.sweep, p.at || 0].map(n).join(';'));
   if (cad.ladder) lines.push('ladder=' + [cad.ladder.bottom, cad.ladder.top].map(n).join(';'));
+  if (cad.strakes) {   // helical strakes: rails, projection, thickness, pitch (mm), start EL (m), angle at the start (deg from the ladder, clockwise)
+    lines.push('strakes=' + [cad.strakes.starts, cad.strakes.width, cad.strakes.t, cad.strakes.pitch, cad.strakes.from, cad.strakes.a0].map(n).join(';'));
+    for (const q of cad.strakes.pieces) lines.push('strake=' + [q.z0, q.z1, q.od0, q.od1].map(n).join(';'));
+  }
   const b = cad.base;
   if (b) lines.push('base=' + [b.plateOd, b.plateId, b.plateT, b.topOd, b.topId, b.topT, b.gussetH, b.gussetT, b.gussetN,
     b.boltD, b.boltN, b.pcd, b.boltL, b.boltProj, b.anchorSide, b.anchorT, b.hole].map(n).join(';'));
@@ -470,7 +474,10 @@ async function buildSolidWorksModel() {
   const rho = cad.steelDensity * 1000;
   const kg = (v) => Math.round(v).toLocaleString('en-IN');
   const pct = (a, b) => (b > 0 ? (a - b) / b * 100 : NaN);
-  const worst = Math.max(...parts.map((p) => Math.abs(pct(p.volume, p.expected))));
+  const strPart = parts.find((p) => p.no === 'Strakes');   // swept along helices: SOLIDWORKS approximates the helix, so it is held to 0.5 % not 0.01 %
+  const worst = Math.max(...parts.filter((p) => p !== strPart).map((p) => Math.abs(pct(p.volume, p.expected))));
+  const strOk = !strPart || Math.abs(pct(strPart.volume, strPart.expected)) < 0.5;
+  const strExpKg = strPart ? strPart.expected * rho : 0;
   const exp = expectedSteel(cad);
   const shellBom = (cad.bom || []).filter((x) => /^(Shell zone|Flange)/.test(x.item));
   const baseBom = (cad.bom || []).filter((x) => /^(Base plate|Top plate|Gusset|Foundation bolt|Anchor plate)/.test(x.item));
@@ -489,11 +496,11 @@ async function buildSolidWorksModel() {
   const gaErr = lines.find((l) => l.startsWith('GAERR|'));
   const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
   const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
-  const ok = worst < 0.01 && Math.abs(pct(asmKg, exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
+  const ok = worst < 0.01 && strOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.01;
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',
-    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}${ladPart ? ', the ladder' : ''}) and every part matches the design.`
+    message: ok ? `The chimney is built in SOLIDWORKS (${parts.filter((p) => /^\d/.test(p.no)).length} sections${basePart ? ', the base' : ''}${platParts.length ? ', ' + platParts.length + ' platform(s)' : ''}${ladPart ? ', the ladder' : ''}${strPart ? ', the helical strakes' : ''}) and every part matches the design.`
       : 'The chimney is built in SOLIDWORKS, but some part masses do not match the design. Check the model.',
     detail: [
       `Assembly: ${asmLine[1]}`,
@@ -516,6 +523,9 @@ async function buildSolidWorksModel() {
         : gaErr ? ['', 'The GA drawing could not be made: ' + gaErr.slice(6)] : []),
       ...(mfgLine.length ? [`Manufacturing drawing: ${mfgLine[1]} (A0, ${mfgLine[3]} dimensions, ${mfgLine[4]} notes; PDF copy next to it).`]
         : mfgErr ? ['The manufacturing drawing could not be made: ' + mfgErr.slice(7)] : mfgComposeError ? ['The manufacturing drawing could not be composed: ' + mfgComposeError] : []),
+      ...(strPart ? [
+        `Helical strakes ${kg(strPart.mass)} kg in the model (${cad.strakes.starts} rails ${cad.strakes.width} x ${cad.strakes.t}, pitch ${cad.strakes.pitch}, ${cad.strakes.pieces.length} piece(s) between flanges) against ${kg(strExpKg)} kg for the helical length. The calculation's dead load counts ${kg((cad.bom || []).filter((x) => /^Helical strakes/.test(x.item)).reduce((s, x) => s + x.totalMass, 0))} kg (strips taken straight).`
+      ] : []),
       ...(ladPart ? [
         `Ladder ${kg(ladPart.mass)} kg in the model (Veda standard A23 1067 members) against ${kg(ladBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation.`
       ] : [])

@@ -1180,6 +1180,10 @@ function buildBom(dd, opts) {
 
   // accessories (stage 5)
   if (opts.accessories !== false) notes.push(...accessoryBom(add, dd, opts));
+  if (dd.strakes) dd.strakes.pieces.forEach((q, j) => {   // cut length along the shell (welded edge); weight on the mid-width length
+    add('strake:' + j, 'FLAT (HELICAL STRAKE)', 'ISF ' + fmt(dd.strakes.width) + ' x ' + fmt(dd.strakes.t) + ' THK x ' + fmt(Math.round(q.lengthAtShell)) + ' LG.', 'IS 2062', dd.strakes.starts,
+      dd.strakes.width * dd.strakes.t * q.lengthMid * RHO, 'BEND TO SUIT');
+  });
 
   // platforms (members as the 3D model; knee braces, cleats and deck plate as A26 1071)
   let ringM = 0, topM = 0, midM = 0, toeM = 0;
@@ -1349,6 +1353,141 @@ function accessoryBom(add, dd, opts) {
   notes.push('accessories: Veda standard sizes copied from A26 1071 Alt1 (manhole 400 x 500, sampling port 100 NB, lifting hooks 6 nos, LA brackets, aviation lamp kit)');
   notes.push('earth strip H + 8 m, cable H + 12 m, drain plate OD = bottom ID - 30, canopy Ø = 2 x top ID at 32° with the rim ' + cg.rim + ' above the top (A26 1071 proportions): rules to confirm');
   return notes;
+}
+
+// ---------------- HELICAL STRAKES (as the Veda 600 x 30 m / 700 x 30 m chimney drawings) ----------------
+// Layout from the engine (strakeLayout): rails, projection, thickness, pitch, start EL, pieces between flange joints
+// (stopped 150 clear of each flange and of the top). Rail k at EL z: a0 + 120 k + 360 (z - from) / pitch degrees from
+// the ladder line, clockwise seen from above. On the elevation (seen from 270°) a rail is drawn where it faces the
+// viewer or stands out past the shell outline.
+function strakeAngle(St, zM, k) { return St.a0 + 360 * k / St.starts + 360 * (zM - St.from) * 1000 / St.pitch; }
+function strakeDetails(S, dd, report, opts, elev) {
+  const St = dd.strakes, P = S.pno.bind(S), aL = (opts.angles && opts.angles.ladder) || 0;
+  const pcs = St.pieces, zTop = pcs[pcs.length - 1].z1, zBot = pcs[0].z0;
+  const seen = (d) => Math.cos((d - 270) * Math.PI / 180);     // > 0: faces the viewer at 270°
+  // runs of a rail drawn in an elevation: x(d, r) in paper, y(zM) in paper
+  const railRuns = (x, y, q, kk, r, rOut, step) => {
+    const runs = []; let cur = null;
+    for (let z = q.z0; z <= q.z1 + 1e-9; z += step) {
+      const zz = Math.min(z, q.z1), d = aL + strakeAngle(St, zz, kk), rr = r(zz), xo = -Math.cos(d * Math.PI / 180) * (rr + St.width);
+      const vis = seen(d) > 0 || Math.abs(xo) > rr + 1e-6;
+      if (vis) { if (!cur) runs.push(cur = []); cur.push([x(xo), y(zz)]); } else cur = null;
+    }
+    return runs.filter((r2) => r2.length > 1);
+  };
+  // --- on the main elevation ---
+  if (elev) {
+    const { ax, Y, k } = elev, step = St.pitch / 1000 / 36;
+    pcs.forEach((q, j) => { for (let kk = 0; kk < St.starts; kk++)
+      for (const run of railRuns((xx) => ax + xx * k, (zz) => Y(zz * 1000), q, kk, (zz) => outerR(dd.zones, zz), 0, step)) S.poly(run, false, LW.thin); });
+    const zl = (pcs[0].z0 + pcs[0].z1) / 2, rl = outerR(dd.zones, zl) + St.width;
+    S.balloon([ax - rl * k, Y(zl * 1000)], [ax - rl * k - 12, Y(zl * 1000) + 8], pcs.map((q, j) => P('strake:' + j)));
+  }
+  // --- HELICAL STRAKES DATA and SECTION N-N ---
+  const zN = (pcs[0].z0 + pcs[0].z1) / 2, rN = outerR(dd.zones, zN);
+  S.group('strakesec');
+  {
+    const notes = ['1) NO. OF RAILS - ' + St.starts + ' ; WOUND EQUALLY SPACED', '2) PROJECTION OF STRAKE - ' + fmt(St.width) + ' mm',
+      '3) THICKNESS OF STRAKE - ' + fmt(St.t) + ' mm', '4) PITCH OF STRAKE - ' + fmt(St.pitch) + ' mm',
+      '5) STOPPED ' + fmt(St.clear || 150) + ' CLEAR OF FLANGES & TOP',
+      '6) RAIL 1 AT ' + fmt(Math.round(((St.a0 % 360) + 360) % 360)) + '° FROM LADDER LINE AT EL +' + fmt(Math.round(St.from * 1000))];
+    S.text([0, 0], 'HELICAL STRAKES DATA:-', TXT.label + 0.5, 'L');
+    notes.forEach((t, i) => S.text([0, -5.5 * (i + 1)], t, TXT.label, 'L'));
+    const kS = 46 / (2 * (rN + St.width)), c = [24, -48 - (rN + St.width) * kS];
+    const dir = (d) => [-Math.cos(d * Math.PI / 180), Math.sin(d * Math.PI / 180)];   // plan: 0° left, 90° up
+    const pt = (d, r, s2 = 0) => { const u = dir(d); return [c[0] + (u[0] * r - u[1] * s2) * kS, c[1] + (u[1] * r + u[0] * s2) * kS]; };
+    S.circle(c, rN * kS, LW.med);
+    S.circle(c, (rN - (dd.zones.find((z) => zN >= z.elBottom && zN <= z.elTop) || dd.zones[0]).t) * kS, LW.thin);
+    const angs = [];
+    for (let kk = 0; kk < St.starts; kk++) {
+      const d = aL + strakeAngle(St, zN, kk), th = Math.max(St.t, 0.7 / kS) / 2; angs.push(d);
+      S.poly([pt(d, rN, -th), pt(d, rN + St.width, -th), pt(d, rN + St.width, th), pt(d, rN, th)], true, LW.med);
+    }
+    S.line([c[0] - (rN + St.width) * kS - 3, c[1]], [c[0] + (rN + St.width) * kS + 3, c[1]], LW.thin, 'center');
+    S.line([c[0], c[1] - (rN + St.width) * kS - 3], [c[0], c[1] + (rN + St.width) * kS + 3], LW.thin, 'center');
+    const m = (d) => 180 - d;
+    for (let kk = 0; kk < St.starts; kk++) {
+      const a0 = m(angs[(kk + 1) % St.starts]);
+      S.angleMark(c, (rN + St.width) * kS + 2.5, a0, a0 + 360 / St.starts, fmt(360 / St.starts) + '°');
+    }
+    const q0 = pt(angs[0], rN + St.width / 2);
+    S.leader(q0, [c[0] + (rN + St.width) * kS + 8, c[1] + (rN + St.width) * kS * 0.7], ['STRAKE ' + fmt(St.width) + ' x ' + fmt(St.t) + ' THK'], TXT.label, 1, pcs.map((q, j) => P('strake:' + j)));
+    S.title([c[0], c[1] - (rN + St.width) * kS - 9], 'SECTION N - N', 4.5);
+    S.text([c[0], c[1] - (rN + St.width) * kS - 15], '(AT EL +' + fmt(Math.round(zN * 1000)) + ')', TXT.label, 'C');
+  }
+  // --- VIEW FOR HELICAL STRAKES ---
+  S.group('strakeview');
+  {
+    const z0 = St.from, z1 = zTop + (St.clear || 150) / 1000, rMax = Math.max(...pcs.map((q) => Math.max(q.od0, q.od1) / 2)) + St.width;
+    const kV = Math.min(150 / ((z1 - z0) * 1000), 40 / (2 * rMax)), X = (xx) => xx * kV, Yv = (zz) => (zz - z0) * 1000 * kV;
+    // shell outline (zones crossing the straked length) and flange joints
+    const N = 60;
+    for (const sg of [-1, 1]) {
+      const pts = [];
+      for (let i = 0; i <= N; i++) { const zz = z0 + (z1 - z0) * i / N; pts.push([X(sg * outerR(dd.zones, zz)), Yv(zz)]); }
+      S.poly(pts, false, LW.med);
+    }
+    S.line([X(-outerR(dd.zones, z1)), Yv(z1)], [X(outerR(dd.zones, z1)), Yv(z1)], LW.med);
+    S.line([0, Yv(z0) - 4], [0, Yv(z1) + 4], LW.thin, 'center');
+    for (const f of dd.flanges || []) if (f.el > z0 && f.el < z1) {
+      S.rect(X(-f.od / 2), Yv(f.el) - Math.max(0.5, f.t * kV), X(f.od / 2), Yv(f.el) + Math.max(0.5, f.t * kV), LW.med);
+    }
+    for (const q of pcs) for (let kk = 0; kk < St.starts; kk++)
+      for (const run of railRuns(X, Yv, q, kk, (zz) => outerR(dd.zones, zz), 0, St.pitch / 1000 / 48)) S.poly(run, false, LW.med);
+    // dimensions: pieces and clearances on the right, pitch and overall on the left
+    const xr = X(rMax) + 5;
+    let prev = z0;
+    pcs.forEach((q, j) => {
+      if (q.z0 - prev > 1e-6) S.dim([xr, Yv(prev)], [xr, Yv(q.z0)], 'v', xr + 2, fmt(Math.round((q.z0 - prev) * 1000)), { noExt: true });
+      S.dim([xr, Yv(q.z0)], [xr, Yv(q.z1)], 'v', xr + 2, fmt(Math.round((q.z1 - q.z0) * 1000)), { noExt: true });
+      prev = q.z1;
+    });
+    S.dim([xr, Yv(z0)], [xr, Yv(z1)], 'v', xr + 9, fmt(Math.round((z1 - z0) * 1000)));
+    const xl = X(-rMax) - 4, pz = Math.min(z0 + St.pitch / 1000, pcs[0].z1);
+    S.dim([xl, Yv(z0)], [xl, Yv(z0 + St.pitch / 1000)], 'v', xl - 3, fmt(St.pitch) + ' PITCH', { noExt: true });
+    for (const sg of [-1, 1]) {
+      const xs = X(sg * (rMax + 2));
+      S.line([xs, Yv(zN)], [xs + sg * 4, Yv(zN)], LW.med);
+      S.text([xs + sg * 5, Yv(zN) - 1.2], 'N', TXT.label, sg < 0 ? 'R' : 'L');
+    }
+    S.text([X(-rMax) - 2, Yv(z0) - 3], 'EL +' + fmt(Math.round(z0 * 1000)), TXT.label, 'R');
+    const lz = (pcs[0].z0 + pcs[0].z1) / 2;
+    S.leader([X(outerR(dd.zones, lz) + St.width / 2), Yv(lz)], [xr + 16, Yv(lz) + 12], ['HELICAL', 'STRAKES'], TXT.label, 1, pcs.map((q, j) => P('strake:' + j)));
+    S.title([0, Yv(z0) - 10], 'VIEW FOR HELICAL STRAKES', 4.5);
+  }
+  // --- DEVELOPMENT OF HELICAL STRAKES (on the shell OD; 0 = ladder line, running clockwise seen from above) ---
+  S.group('strakedev');
+  {
+    const Wmax = Math.max(...pcs.map((q) => Math.PI * (q.od0 + q.od1) / 2)), Htot = pcs.reduce((s2, q) => s2 + (q.z1 - q.z0) * 1000, 0);
+    const kD = Math.min(60 / Wmax, 150 / Htot);
+    let yb = 0;
+    pcs.forEach((q, j) => {
+      const W = Math.PI * (q.od0 + q.od1) / 2, h = (q.z1 - q.z0) * 1000, w = W * kD, hh = h * kD;
+      S.rect(0, yb, w, yb + hh, LW.med);
+      for (let i = 1; i < St.starts; i++) S.line([w * i / St.starts, yb], [w * i / St.starts, yb + hh], LW.thin, 'center');
+      for (let kk = 0; kk < St.starts; kk++) {
+        // the rail is a straight line on the development: across W for every pitch of height
+        let z = q.z0;
+        while (z < q.z1 - 1e-9) {
+          const a = ((strakeAngle(St, z, kk) % 360) + 360) % 360, u = a / 360 * W;
+          const toEdge = (W - u) / W * St.pitch / 1000, z2 = Math.min(q.z1, z + toEdge);
+          const u2 = u + (z2 - z) * 1000 / St.pitch * W;
+          S.line([u * kD, yb + (z - q.z0) * 1000 * kD], [Math.min(u2, W) * kD, yb + (z2 - q.z0) * 1000 * kD], LW.med);
+          z = z2 + 1e-9;
+        }
+      }
+      S.dim([w, yb], [w, yb + hh], 'v', w + 5, fmt(Math.round(h)), { noExt: true });
+      if (j === 0) {
+        for (let i = 0; i < St.starts; i++) S.dim([w * i / St.starts, yb], [w * (i + 1) / St.starts, yb], 'h', yb - 4, fmt(Math.round(W / St.starts)), { noExt: true });
+        S.dim([0, yb], [w, yb], 'h', yb - 9, fmt(Math.round(W)));
+      }
+      S.balloon([w * 0.5, yb + hh * 0.5], [w + 14, yb + hh * 0.5], [P('strake:' + j)]);
+      yb += hh + 6;
+    });
+    S.text([0, -16], '0° = LADDER LINE, DEVELOPED ON SHELL OD', TXT.label, 'L');
+    S.title([Math.max(...pcs.map((q) => Math.PI * (q.od0 + q.od1) / 2)) * kD / 2, -23], 'DEVELOPMENT OF HELICAL STRAKES', 4.5);
+  }
+  report.strakes = { pieces: pcs.length, pitch: St.pitch, width: St.width, t: St.t };
 }
 
 function stage5(S, dd, report, opts, elev) {
@@ -2164,6 +2303,7 @@ function compose(dd, options) {
   stage2(S, dd, report);
   stage3(S, dd, report, opts, { ax, Y, k });
   if (opts.accessories !== false) stage5(S, dd, report, opts, { ax, Y, k });
+  if (dd.strakes) strakeDetails(S, dd, report, opts, { ax, Y, k });
 
   // ---------------- NOTES, DESIGN DATA, DATA FOR FOUNDATION DESIGN (bottom middle) ----------------
   S.group('notes');
