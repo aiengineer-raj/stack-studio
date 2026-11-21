@@ -36,6 +36,7 @@ public static class VedaMfg
         double W = 841, H = 1189; int scale = 0;
         foreach (string r in rows) if (r.StartsWith("S|")) { string[] p = r.Split('|'); W = D(p[1]); H = D(p[2]); if (p.Length > 4) int.TryParse(p[4], out scale); }
 
+        try { sw.CloseDoc(stem + " - MFG.SLDDRW"); } catch (Exception) { }   // an earlier copy left open would block the save
         var doc = (ModelDoc2)sw.NewDocument(tpl, (int)swDwgPaperSizes_e.swDwgPapersUserDefined, W / 1000, H / 1000);
         if (doc == null) throw new Exception("SOLIDWORKS could not start a drawing from " + tpl + ".");
         var dd = (DrawingDoc)doc;
@@ -44,7 +45,12 @@ public static class VedaMfg
         int nLines = 0, nTexts = 0, nDims = 0;
         try
         {
-            if (scale > 0) ((Sheet)dd.GetCurrentSheet()).SetScale(1, scale, false, false);   // title block SCALE = the elevation's scale
+            var sheet = (Sheet)dd.GetCurrentSheet();
+            if (scale > 0) sheet.SetScale(1, scale, false, false);   // title block SCALE = the elevation's scale
+            // Sketch geometry on a sheet is held in model size: SOLIDWORKS shows it shrunk by the sheet scale, so
+            // sketch coordinates are multiplied by the scale (annotations - notes, dimension texts - are in paper size).
+            double f = 1;
+            try { var pr = sheet.GetProperties2() as double[]; if (pr != null && pr.Length > 3 && pr[2] > 0 && pr[3] > 0) f = pr[3] / pr[2]; } catch (Exception) { }
             dd.EditSheet();
             doc.ClearSelection2(true);
             var sm = doc.SketchManager;
@@ -56,7 +62,8 @@ public static class VedaMfg
                 if (!groups.ContainsKey(key)) groups[key] = new List<SketchSegment>();
                 groups[key].Add(seg); nLines++;
             };
-            Func<double, double> m = delegate (double mm) { return mm / 1000; };
+            Func<double, double> m = delegate (double mm) { return mm / 1000; };          // paper position (annotations)
+            Func<double, double> g = delegate (double mm) { return mm * f / 1000; };      // sketch geometry
 
             // 1. geometry
             sm.AddToDB = true; sm.DisplayWhenAdded = false;
@@ -66,7 +73,7 @@ public static class VedaMfg
                 switch (p[0])
                 {
                     case "L":
-                        keep((SketchSegment)sm.CreateLine(m(D(p[1])), m(D(p[2])), 0, m(D(p[3])), m(D(p[4])), 0), p[5], p[6]);
+                        keep((SketchSegment)sm.CreateLine(g(D(p[1])), g(D(p[2])), 0, g(D(p[3])), g(D(p[4])), 0), p[5], p[6]);
                         break;
                     case "P":
                         {
@@ -78,18 +85,18 @@ public static class VedaMfg
                             {
                                 double[] a = xy[i], b = xy[(i + 1) % xy.Count];
                                 if (Math.Abs(a[0] - b[0]) < 1e-6 && Math.Abs(a[1] - b[1]) < 1e-6) continue;
-                                keep((SketchSegment)sm.CreateLine(m(a[0]), m(a[1]), 0, m(b[0]), m(b[1]), 0), p[2], p[3]);
+                                keep((SketchSegment)sm.CreateLine(g(a[0]), g(a[1]), 0, g(b[0]), g(b[1]), 0), p[2], p[3]);
                             }
                             break;
                         }
                     case "C":
-                        keep((SketchSegment)sm.CreateCircleByRadius(m(D(p[1])), m(D(p[2])), 0, m(D(p[3]))), p[4], p[5]);
+                        keep((SketchSegment)sm.CreateCircleByRadius(g(D(p[1])), g(D(p[2])), 0, g(D(p[3]))), p[4], p[5]);
                         break;
                     case "A":
                         {
                             double cx = D(p[1]), cy = D(p[2]), rr = D(p[3]), a0 = D(p[4]) * Math.PI / 180, a1 = D(p[5]) * Math.PI / 180;
-                            keep((SketchSegment)sm.CreateArc(m(cx), m(cy), 0, m(cx + rr * Math.Cos(a0)), m(cy + rr * Math.Sin(a0)), 0,
-                                m(cx + rr * Math.Cos(a1)), m(cy + rr * Math.Sin(a1)), 0, 1), p[6], p[7]);
+                            keep((SketchSegment)sm.CreateArc(g(cx), g(cy), 0, g(cx + rr * Math.Cos(a0)), g(cy + rr * Math.Sin(a0)), 0,
+                                g(cx + rr * Math.Cos(a1)), g(cy + rr * Math.Sin(a1)), 0, 1), p[6], p[7]);
                             break;
                         }
                 }
@@ -114,8 +121,8 @@ public static class VedaMfg
                 double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]), tp = D(p[8]);
                 string text = string.Join("|", p, 10, p.Length - 10);
                 sm.AddToDB = true;
-                var pa = (SketchPoint)sm.CreatePoint(m(x1), m(y1), 0);
-                var pb = (SketchPoint)sm.CreatePoint(m(x2), m(y2), 0);
+                var pa = (SketchPoint)sm.CreatePoint(g(x1), g(y1), 0);
+                var pb = (SketchPoint)sm.CreatePoint(g(x2), g(y2), 0);
                 sm.AddToDB = false;
                 if (pa == null || pb == null) continue;
                 doc.ClearSelection2(true);

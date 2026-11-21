@@ -1459,6 +1459,13 @@ public static class StackToSolidWorks
         // the parts it lists, e.g. "base platforms". Absent in normal use.
         string only = System.Environment.GetEnvironmentVariable("STACK_SW_ONLY") ?? "";
         Func<string, bool> want = delegate (string what) { return only.Trim() == "" || only.IndexOf(what, StringComparison.OrdinalIgnoreCase) >= 0; };
+        // "mfgonly" (test aid): redraw just the A0 manufacturing drawing from the composed sheet, no 3D model
+        if (only.IndexOf("mfgonly", StringComparison.OrdinalIgnoreCase) >= 0 && d.Mfg != null)
+        {
+            output.AppendLine(VedaMfg.Build(sw, Path.Combine(dir, stem), d.Mfg));
+            output.AppendLine("OK|mfg only");
+            return output.ToString();
+        }
         var files = new List<string>();
         var docs = new List<ModelDoc2>();
         foreach (Section s in sections)
