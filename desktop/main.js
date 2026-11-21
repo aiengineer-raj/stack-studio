@@ -524,7 +524,7 @@ async function buildSolidWorksModel() {
       ...(mfgLine.length ? [`Manufacturing drawing: ${mfgLine[1]} (A0, ${mfgLine[3]} dimensions, ${mfgLine[4]} notes; PDF copy next to it).`]
         : mfgErr ? ['The manufacturing drawing could not be made: ' + mfgErr.slice(7)] : mfgComposeError ? ['The manufacturing drawing could not be composed: ' + mfgComposeError] : []),
       ...(strPart ? [
-        `Helical strakes ${kg(strPart.mass)} kg in the model (${cad.strakes.starts} rails ${cad.strakes.width} x ${cad.strakes.t}, pitch ${cad.strakes.pitch}, ${cad.strakes.pieces.length} piece(s) between flanges) against ${kg(strExpKg)} kg for the helical length. The calculation's dead load counts ${kg((cad.bom || []).filter((x) => /^Helical strakes/.test(x.item)).reduce((s, x) => s + x.totalMass, 0))} kg (strips taken straight).`
+        `Helical strakes ${kg(strPart.mass)} kg in the model (${cad.strakes.starts} rails ${cad.strakes.width} x ${cad.strakes.t}, pitch ${cad.strakes.pitch}, ${cad.strakes.pieces.length} piece(s) between flanges) against ${kg(strExpKg)} kg for the helical length. The calculation's dead load counts ${kg(cad.strakeLoadKg || 0)} kg (strips taken straight, over the whole top third).`
       ] : []),
       ...(ladPart ? [
         `Ladder ${kg(ladPart.mass)} kg in the model (Veda standard A23 1067 members) against ${kg(ladBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation.`

@@ -18722,6 +18722,7 @@ var COURSE_GAP = 0.38;
           };
         }),
         platformUnitWeight: result.input.allowances.platformUnitWeight,
+        strakeLoadKg: result.loads.reduce(function (s, l) { return s + (l.strakes || 0); }, 0),   // strakes in the dead load (strips taken straight)
         strakes: Engine.strakeLayout ? (function (L) { if (!L) return null; return { starts: L.starts, width: L.width, t: L.t, pitch: L.pitch, from: L.from, a0: L.a0, pieces: L.pieces }; })(Engine.strakeLayout(result)) : null,
         ladder: (function (g) {
           var a = Number(g.ladderFromEl) || 0, b = Number(g.ladderToEl) || 0;
