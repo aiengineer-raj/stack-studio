@@ -377,17 +377,29 @@ function expectedSteel(cad) {
 }
 
 function runSolidWorksScript(dataFile, extraArgs) {
+  // spawn, not execFile: when the script starts SOLIDWORKS itself, SOLIDWORKS inherits the output pipe and keeps it
+  // open after the script ends, so waiting for the pipe to close would wait until SOLIDWORKS is shut. The script's
+  // own exit is what counts.
   return new Promise((resolve) => {
-    const { execFile } = require('child_process');
+    const { spawn } = require('child_process');
     const args = extraArgs || ['-DataFile', dataFile];
-    execFile('powershell.exe',
+    let out = '', errText = '', done = false, timer = null;
+    const child = spawn('powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), ...args],
-      { windowsHide: true, timeout: 60 * 60 * 1000, maxBuffer: 1 << 20 },
-      (err, stdout, stderr) => {
-        const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE|DWG|GAERR|MFG|MFGERR)\|/.test(l));
-        if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
-        else resolve(['ERROR|' + ((err && err.killed) ? 'SOLIDWORKS did not finish within 60 minutes.' : String(stderr || (err && err.message) || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
-      });
+      { windowsHide: true });
+    const finish = (why) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const lines = String(out).split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(OK|ERROR|PART|ASM|FILE|DWG|GAERR|MFG|MFGERR|NOTE)\|/.test(l));
+      if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
+      else resolve(['ERROR|' + (why || String(errText || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
+    };
+    child.stdout.on('data', (b) => { out += b; });
+    child.stderr.on('data', (b) => { errText += b; });
+    child.on('error', (e) => finish(String((e && e.message) || e)));
+    child.on('exit', () => setTimeout(() => finish(), 500));   // a moment for the last output to arrive
+    timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } finish('SOLIDWORKS did not finish within 60 minutes.'); }, 60 * 60 * 1000);
   });
 }
 
