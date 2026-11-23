@@ -98,8 +98,37 @@ public static class VedaGA
         // separately and comes out empty without it; with no subassemblies both list the same parts).
         string cfg = asm.ConfigurationManager.ActiveConfiguration.Name;
         var bomAnn = (BomTableAnnotation)elev.InsertBomTable4(false, 0.831, 0.584,
-            (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, (int)swBomType_e.swBomType_PartsOnly,
+            (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, (int)swBomType_e.swBomType_TopLevelOnly,
             cfg, bomTpl, false, (int)swNumberingType_e.swNumberingType_Flat, false);
+        // Top level: one row per section, base, platform, ladder, staircase, strakes and accessory sub-assembly. A
+        // top-level BOM comes out empty until its configuration is set; if it is still empty, fall back to parts only.
+        if (bomAnn != null && ((TableAnnotation)bomAnn).RowCount <= 1)
+        {
+            try
+            {
+                BomFeature bfe = bomAnn.BomFeature;
+                object vis = null;
+                var names = bfe.GetConfigurations(false, ref vis) as object[];
+                if (names != null)
+                {
+                    var shown = new bool[names.Length];
+                    for (int i = 0; i < names.Length; i++) shown[i] = string.Equals(names[i] as string, cfg, StringComparison.OrdinalIgnoreCase);
+                    bfe.SetConfigurations(false, shown, names);
+                    doc.ForceRebuild3(false);
+                }
+            }
+            catch (Exception) { }
+        }
+        if (bomAnn != null && ((TableAnnotation)bomAnn).RowCount <= 1)
+        {
+            try { ((TableAnnotation)bomAnn).Anchored = false; } catch (Exception) { }
+            Feature bf = bomAnn.BomFeature.GetFeature();
+            doc.ClearSelection2(true);
+            if (bf != null && bf.Select2(false, 0)) doc.EditDelete();
+            bomAnn = (BomTableAnnotation)elev.InsertBomTable4(false, 0.831, 0.584,
+                (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, (int)swBomType_e.swBomType_PartsOnly,
+                cfg, bomTpl, false, (int)swNumberingType_e.swNumberingType_Flat, false);
+        }
         if (bomAnn != null)
         {
             var tbl = (TableAnnotation)bomAnn;
