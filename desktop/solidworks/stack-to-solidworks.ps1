@@ -36,7 +36,11 @@ try {
         if ($DataFile -eq '') { throw 'No design data file was given.' }
         $result = [StackToSolidWorks]::Build($DataFile)
     }
-    Write-Output $result
+    # Print, flush, and end this process at once: on a normal exit .NET releases the SOLIDWORKS COM objects one by
+    # one, which can hang for as long as SOLIDWORKS stays open.
+    [Console]::Out.WriteLine($result)
+    [Console]::Out.Flush()
+    [System.Diagnostics.Process]::GetCurrentProcess().Kill()
     exit 0
 } catch {
     $e = $_.Exception

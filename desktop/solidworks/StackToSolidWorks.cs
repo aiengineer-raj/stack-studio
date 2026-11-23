@@ -3188,7 +3188,9 @@ public static class StackToSolidWorks
             catch (Exception ex) { output.AppendLine("MFGERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
         }
         if (sheetNotes.Count > 0) output.AppendLine("NOTE|Not in sheet metal: " + string.Join("; ", sheetNotes.ToArray()));
+        Log("Drawings done");
         output.Append("OK|" + sw.RevisionNumber());
+        Log("Finished");
         return output.ToString();
     }
 }

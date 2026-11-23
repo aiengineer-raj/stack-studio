@@ -383,7 +383,7 @@ function runSolidWorksScript(dataFile, extraArgs) {
   return new Promise((resolve) => {
     const { spawn } = require('child_process');
     const args = extraArgs || ['-DataFile', dataFile];
-    let out = '', errText = '', done = false, timer = null;
+    let out = '', errText = '', done = false, timer = null, timer2 = null;
     const child = spawn('powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', solidWorksScript(), ...args],
       { windowsHide: true });
@@ -395,7 +395,11 @@ function runSolidWorksScript(dataFile, extraArgs) {
       if (lines.some((l) => /^(OK|ERROR)\|/.test(l))) resolve(lines);
       else resolve(['ERROR|' + (why || String(errText || 'No answer from the SOLIDWORKS link.').trim().slice(0, 600))]);
     };
-    child.stdout.on('data', (b) => { out += b; });
+    child.stdout.on('data', (b) => {
+      out += b;
+      // the result is complete once the OK or ERROR line is in: do not wait on the process after that
+      if (/^(OK|ERROR)\|.*$/m.test(out) && !timer2) timer2 = setTimeout(() => { finish(); try { child.kill(); } catch { /* gone */ } }, 2000);
+    });
     child.stderr.on('data', (b) => { errText += b; });
     child.on('error', (e) => finish(String((e && e.message) || e)));
     child.on('exit', () => setTimeout(() => finish(), 500));   // a moment for the last output to arrive
