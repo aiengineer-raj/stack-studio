@@ -1,0 +1,349 @@
+{
+  "format": "stack-studio-design",
+  "version": 2,
+  "savedAt": "2026-11-23T10:02:03.000Z",
+  "engineVersion": "2.2.2",
+  "name": "BAROV 30 m x 300 (Dynastac barov1)",
+  "input": {
+    "project": {
+      "name": "BAROV 30 m x 300 (Dynastac barov1)",
+      "consultant": "Dynastac 11.02",
+      "site": "Vadodara",
+      "servedBy": "-"
+    },
+    "geometry": {
+      "totalHeight": 30,
+      "baseElevation": 0,
+      "topId": 300,
+      "flareBottomId": 1395,
+      "ladderFromEl": 30,
+      "ladderToEl": 0,
+      "staircaseFromEl": 0,
+      "staircaseToEl": 0,
+      "cylindricalZones": 1,
+      "conicalZones": 4,
+      "minZoneLength": 1.5,
+      "zoneOverrides": [
+        {
+          "length": 6,
+          "thickness": 6
+        },
+        {
+          "length": 6,
+          "thickness": 8
+        },
+        {
+          "length": 6,
+          "thickness": 8
+        },
+        {
+          "length": 6,
+          "thickness": 8
+        },
+        {
+          "length": 6,
+          "thickness": 10
+        }
+      ],
+      "platforms": [
+        {
+          "el": 29,
+          "sweep": 270,
+          "at": 0,
+          "type": "Service",
+          "id": 0.312,
+          "od": 1.9120000000000001
+        },
+        {
+          "el": 15,
+          "sweep": 180,
+          "at": 0,
+          "type": "Service",
+          "id": 0.727,
+          "od": 2.527
+        }
+      ],
+      "flareHeightOverride": 24
+    },
+    "wind": {
+      "basicWindSpeed": 44,
+      "designLife": 25,
+      "terrainCategory": 3,
+      "upwindSlopeDeg": 0,
+      "k3": 1,
+      "cyclonic": false,
+      "interferenceNearby": false
+    },
+    "seismic": {
+      "zone": "Custom",
+      "customZ": 0.2,
+      "soil": "Medium",
+      "foundation": "Raft on Soil",
+      "codeEdition": "IS 1893:1984",
+      "soilFoundationBeta": 1.5,
+      "dampingPct": 5,
+      "performanceK": 1
+    },
+    "materials": {
+      "shellGrade": "E250",
+      "shellDesignTemp": 200,
+      "corrosionInternal": 1.5,
+      "corrosionExternal": 0,
+      "basePartsGrade": "E250",
+      "basePartsDesignTemp": 55,
+      "basePlateCA": 1.5,
+      "topPlateCA": 1.5,
+      "gussetCA": 1.5,
+      "foundationBoltGrade": "4.6",
+      "foundationBoltCA": 3,
+      "flangeGrade": "E250",
+      "flangeDesignTemp": 30,
+      "flangeCA": 1,
+      "flangeBoltGrade": "4.6",
+      "flangeBoltCA": 1,
+      "steelDensity": 8
+    },
+    "dynamics": {
+      "dampingBeta": 0.02
+    },
+    "allowances": {
+      "platformUnitWeight": 160,
+      "liveLoadService": 300,
+      "liveLoadLanding": 300,
+      "ladderUnitWeight": 45,
+      "staircaseUnitWeight": 130,
+      "miscAllowance": 800,
+      "liningDensity": 0,
+      "liningThickness": 0,
+      "insulationDensity": 0,
+      "insulationThickness": 0,
+      "strakeThickness": 6
+    },
+    "base": {
+      "foundationBoltDia": 36,
+      "concreteGrade": "M20",
+      "overrides": {
+        "pcd": 1650,
+        "boltCount": 16,
+        "basePlateOd": 1850,
+        "basePlateId": 1300,
+        "basePlateThickness": 25,
+        "topPlateOd": 1864,
+        "topPlateThickness": 20,
+        "chairHeight": 350,
+        "gussetThickness": 8,
+        "gussetCount": 16,
+        "anchorPlateSide": 108,
+        "anchorPlateThickness": 25
+      }
+    },
+    "footing": {
+      "allowableBearingKpa": 0,
+      "backfillDepthM": 0.5,
+      "concreteDensity": 2400,
+      "soilDensity": 1800,
+      "padSideM": 0,
+      "padThicknessMm": 0,
+      "pedestalSideM": 0,
+      "pedestalHeightM": 0.5,
+      "fck": 25,
+      "fy": 500,
+      "coverMm": 50,
+      "padBarDia": 16,
+      "pedestalBarDia": 20
+    },
+    "flanges": {
+      "boltSize": 16,
+      "overrides": [
+        {
+          "innerDia": 314,
+          "pcd": 398,
+          "outerDia": 484,
+          "thickness": 12,
+          "boltCount": 16
+        },
+        {
+          "innerDia": 591.8,
+          "pcd": 671.8,
+          "outerDia": 753.8,
+          "thickness": 12,
+          "boltCount": 28
+        },
+        {
+          "innerDia": 865.5,
+          "pcd": 945.5,
+          "outerDia": 1027.5,
+          "thickness": 12,
+          "boltCount": 36
+        },
+        {
+          "innerDia": 1139.3,
+          "pcd": 1223.3,
+          "outerDia": 1309.3,
+          "thickness": 12,
+          "boltCount": 48
+        }
+      ]
+    },
+    "combinations": [
+      {
+        "id": "C1",
+        "name": "DL + LL + WL (static)",
+        "factors": {
+          "DL": 1,
+          "LL": 1,
+          "WLS": 1
+        },
+        "allowableFactor": 1,
+        "enabled": true,
+        "foundation": true
+      },
+      {
+        "id": "C2",
+        "name": "DL + LL + WL (gust factor)",
+        "factors": {
+          "DL": 1,
+          "LL": 1,
+          "WLG": 1
+        },
+        "allowableFactor": 1,
+        "enabled": true,
+        "foundation": true
+      },
+      {
+        "id": "C3",
+        "name": "DL + LL + EQ",
+        "factors": {
+          "DL": 1,
+          "LL": 1,
+          "EQ": 1
+        },
+        "allowableFactor": 1,
+        "enabled": true,
+        "foundation": true
+      },
+      {
+        "id": "C4",
+        "name": "DL + LL (no lateral)",
+        "factors": {
+          "DL": 1,
+          "LL": 1
+        },
+        "allowableFactor": 1,
+        "enabled": false,
+        "foundation": false
+      },
+      {
+        "id": "C5",
+        "name": "DL + WL (static), 33 % stress increase",
+        "factors": {
+          "DL": 1,
+          "WLS": 1
+        },
+        "allowableFactor": 1.33,
+        "enabled": false,
+        "foundation": false
+      },
+      {
+        "id": "C6",
+        "name": "0.9 DL + 1.5 WL (static) \u2014 uplift",
+        "factors": {
+          "DL": 0.9,
+          "WLS": 1.5
+        },
+        "allowableFactor": 1,
+        "enabled": true,
+        "foundation": true
+      },
+      {
+        "id": "C7",
+        "name": "DL + LL + EQ, 33 % stress increase",
+        "factors": {
+          "DL": 1,
+          "LL": 1,
+          "EQ": 1
+        },
+        "allowableFactor": 1.33,
+        "enabled": false,
+        "foundation": false
+      },
+      {
+        "id": "C8",
+        "name": "DL + LL + EQ + vertical seismic acting down",
+        "factors": {
+          "DL": 1,
+          "LL": 1,
+          "EQ": 1,
+          "EQV": 1
+        },
+        "allowableFactor": 1,
+        "enabled": true,
+        "foundation": true
+      },
+      {
+        "id": "C9",
+        "name": "DL + LL + EQ \u2212 vertical seismic acting up",
+        "factors": {
+          "DL": 1,
+          "LL": 1,
+          "EQ": 1,
+          "EQV": -1
+        },
+        "allowableFactor": 1,
+        "enabled": true,
+        "foundation": true
+      }
+    ],
+    "assumptions": {
+      "ktMode": "from-table",
+      "ktAnnexC": 0.804,
+      "importanceFactorI": 1.5,
+      "responseReductionR": 2,
+      "bs4076K": 3.5,
+      "allowableC": 1.3,
+      "deflectionLimitRatio": 200,
+      "heightFactorHs": 1,
+      "factorAThreshold": 21,
+      "assumedBasePartsKg": 500,
+      "flangeAllowableFactor": 0.66,
+      "plateMomentConvention": "width-governed",
+      "sectionPropertyBasis": "exact-annulus",
+      "plateWidthLimit": 2500,
+      "plateLengthLimit": 12000,
+      "ductLoadKg": 0,
+      "ductLoadElevation": 0,
+      "elasticModulus": 1900000,
+      "femSolver": 1,
+      "boltDeadReliefFactor": 0,
+      "concreteAllowableKgCm2": 43,
+      "concreteModularRatio": 12,
+      "anchorPlateLoadShare": 0.5,
+      "gussetLoadFactor": 0.5,
+      "topPlateLoadFactor": 1,
+      "gussetEffLengthFactor": 1,
+      "pDeltaMode": 0,
+      "lugDynamicFactor": 1.5,
+      "lugSlingAngleDeg": 60,
+      "lugCount": 2,
+      "lugMinThicknessMm": 10,
+      "lugWeldAllowableMpa": 110,
+      "overturningFosRequired": 1.5,
+      "slidingFosRequired": 1.5,
+      "slidingFriction": 0.4,
+      "seismicMethod": 1,
+      "coneLoadFactor": 1.5,
+      "shapeFactors": {
+        "shellPlain": 0.7,
+        "shellStraked": 1.2,
+        "strakedDiameterFactor": 1.2,
+        "ladder": 1,
+        "ladderAreaPerM": 0.28,
+        "staircase": 1.25,
+        "staircaseAreaPerM": 1.2,
+        "platform": 1,
+        "platformArea": 1.1,
+        "deflectionUniform": 0
+      }
+    }
+  }
+}
