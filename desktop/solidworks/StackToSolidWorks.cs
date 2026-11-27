@@ -1586,6 +1586,27 @@ public static class StackToSolidWorks
     }
     static double[] BoxOf(Feature f) { Body2 b = BodyOf(f); return b == null ? null : (double[])b.GetBodyBox(); }
     static bool UpRange(double[] box, int up, double lo, double hi) { return box != null && Math.Abs(box[up] - lo) < 5e-4 && Math.Abs(box[up + 3] - hi) < 5e-4; }
+    // Exact lowest and highest elevation of a feature's body, from its extreme points along the stack axis. The
+    // bounding box SOLIDWORKS gives is not tight (on some installs by several mm), so it is not used for checks.
+    static double[] SpanAlong(ModelDoc2 doc, Feature f, Frame fr, double[] dir)
+    {
+        Body2 b = BodyOf(f);
+        if (b == null && doc != null)
+        {
+            // SOLIDWORKS 2025 (some installs) hands back the sheet-metal folder feature, which owns no faces: then
+            // the part's one solid body is the plate just made
+            object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+            if (bs != null && bs.Length == 1) b = (Body2)bs[0];
+        }
+        if (b == null) return null;
+        double[] u = Unit(dir), nu = new[] { -u[0], -u[1], -u[2] };
+        return new[] { Dot(Sub(Ext(b, nu), fr.O), u), Dot(Sub(Ext(b, u), fr.O), u) };
+    }
+    static bool UpRangeX(ModelDoc2 doc, Feature f, Frame fr, double lo, double hi)
+    {
+        double[] s = SpanAlong(doc, f, fr, fr.Up);
+        return s != null && Math.Abs(s[0] - lo) < 5e-4 && Math.Abs(s[1] - hi) < 5e-4;
+    }
     // Flat sheet metal plate from a closed profile in a level sketch at y, t thick up or down. Falls back to a solid
     // extrusion if SOLIDWORKS will not make it in sheet metal (noted).
     static Feature SheetPlateAt(NewPartCtx c, double y, double t, bool goesUp, string name, Action<SketchManager> draw)
@@ -1605,7 +1626,7 @@ public static class StackToSolidWorks
             Feature f = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, rev, t, t, 0, rev, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
                 0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
             if (f == null) { seen += " [no feature]"; continue; }
-            if (UpRange(BoxOf(f), c.Up, lo, hi)) { f.Name = name; foreach (Body2 b in BodiesOf(f)) b.Name = name; return f; }
+            if (UpRangeX(c.Doc, f, c.Fr, lo, hi)) { f.Name = name; foreach (Body2 b in BodiesOf(f)) b.Name = name; return f; }
             seen += " [wrong side]";
             Delete(doc, f);
             // a deleted sheet-metal feature can leave its sheet-metal folder features; clear them
@@ -1619,10 +1640,56 @@ public static class StackToSolidWorks
             Feature e = doc.FeatureManager.FeatureExtrusion3(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, t, 0,
                 false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
             if (e == null) continue;
-            if (UpRange(BoxOf(e), c.Up, lo, hi)) { e.Name = name; foreach (Body2 b in BodiesOf(e)) b.Name = name; return e; }
+            if (UpRangeX(c.Doc, e, c.Fr, lo, hi)) { e.Name = name; foreach (Body2 b in BodiesOf(e)) b.Name = name; return e; }
             Delete(doc, e);
         }
         throw new Exception("Could not make " + name + ".");
+    }
+    // Volume of the part's solid bodies, rebuilt first: on a freshly started SOLIDWORKS a new sheet-metal feature can
+    // report an empty body until the part is rebuilt.
+    static double PartSolidVolume(ModelDoc2 doc)
+    {
+        try { doc.ForceRebuild3(false); } catch (Exception) { }
+        double v = 0;
+        object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+        if (bs != null) foreach (object o in bs) v += ((double[])((Body2)o).GetMassProperties(1))[3];
+        return v;
+    }
+    // A flat sheet-metal plate centred on the Front plane: sketched on a plane t/2 to one side, thickened back across.
+    // Tries both sides and both thickness directions; returns null (after cleaning up) if none comes out centred.
+    static Feature GussetOffsetSheet(NewPartCtx c, double t, Action<SketchManager> draw, ref string seen)
+    {
+        ModelDoc2 doc = c.Doc;
+        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+        {
+            doc.ClearSelection2(true);
+            if (!SelectPlane(doc, c.Planes[0])) continue;
+            doc.FeatureManager.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Distance | flip, t / 2, 0, 0, 0, 0);
+            Feature pl = Last(doc);
+            if (pl == null || pl.GetTypeName2() != "RefPlane") { seen += "; no offset plane"; continue; }
+            pl.Name = "Gusset face plane";
+            doc.ClearSelection2(true);
+            pl.Select2(false, 0);
+            doc.SketchManager.InsertSketch(true);
+            doc.SketchManager.AddToDB = true; draw(doc.SketchManager); doc.SketchManager.AddToDB = false;
+            TryFullyDefine(doc.SketchManager);
+            Feature sk = CloseSketch(doc, "Gusset");
+            foreach (bool rev in new[] { false, true })
+            {
+                doc.ClearSelection2(true);
+                sk.Select2(false, 0);
+                Feature g = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, rev, t, t, 0, false, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
+                    0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+                if (g == null) { seen += "; offset " + (flip == 0 ? "+" : "-") + (rev ? "r" : "") + " no feature"; continue; }
+                PartSolidVolume(doc);
+                double[] sp = SpanAlong(doc, g, c.Fr, c.Fr.En);
+                if (sp != null && Math.Abs(sp[0] + t / 2) < 1e-4 && Math.Abs(sp[1] - t / 2) < 1e-4) return g;
+                seen += "; offset " + (flip == 0 ? "+" : "-") + (rev ? "r" : "") + (sp == null ? " no body" : " " + F(sp[0] * 1000, 1) + ".." + F(sp[1] * 1000, 1) + " mm");
+                Delete(doc, g); ClearSheetMetalLeftovers(doc);
+            }
+            Delete(doc, sk); Delete(doc, pl);
+        }
+        return null;
     }
     static void ClearSheetMetalLeftovers(ModelDoc2 doc)
     {
@@ -1676,9 +1743,11 @@ public static class StackToSolidWorks
                     Feature f = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, thick, t, h, 0, flip, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
                         0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
                     if (f == null) { seen += " [no feature]"; continue; }
-                    double v = ((double[])BodyOf(f).GetMassProperties(1))[3];
-                    if (UpRange(BoxOf(f), c.Up, z.ElBottom, z.ElTop) && Math.Abs(v / want - 1) < 2e-4) { made = f; break; }
-                    seen += " [" + F(v / want, 4) + "]";
+                    Body2 fb = BodyOf(f);
+                    double v = fb == null ? 0 : ((double[])fb.GetMassProperties(1))[3];
+                    if (!(v > 0)) v = PartSolidVolume(doc);
+                    if (UpRangeX(c.Doc, f, c.Fr, z.ElBottom, z.ElTop) && Math.Abs(v / want - 1) < 2e-4) { made = f; break; }
+                    { double[] sp = SpanAlong(c.Doc, f, c.Fr, c.Fr.Up); seen += " [" + F(v / want, 4) + (sp == null ? "" : " EL " + F(sp[0], 4) + "-" + F(sp[1], 4)) + "]"; }
                     Delete(doc, f); ClearSheetMetalLeftovers(doc);
                 }
         }
@@ -1704,7 +1773,8 @@ public static class StackToSolidWorks
                     if (f == null) { seen += " [no loft " + dirType + mark + "]"; continue; }
                     Body2 b = BodyOf(f);
                     double v = b == null ? 0 : ((double[])b.GetMassProperties(1))[3];
-                    if (UpRange(BoxOf(f), c.Up, z.ElBottom, z.ElTop) && Math.Abs(v / want - 1) < 2e-3) { made = f; break; }
+                    if (!(v > 0)) v = PartSolidVolume(doc);
+                    if (UpRangeX(c.Doc, f, c.Fr, z.ElBottom, z.ElTop) && Math.Abs(v / want - 1) < 2e-3) { made = f; break; }
                     seen += " [" + F(v / want, 4) + "]";
                     Delete(doc, f); ClearSheetMetalLeftovers(doc);
                 }
@@ -1713,6 +1783,7 @@ public static class StackToSolidWorks
         {
             // solid fallback: the zone revolved (still its own part); noted
             sheetNotes.Add(name + " solid (sheet metal:" + seen + ")");
+            Log("  " + name + " sheet metal failed:" + seen);
             var zl = new List<Zone> { z };
             List<double[]> poly = Profile(zl);
             made = Revolve(doc, c.Planes[0], c.Axis, name, delegate (SketchManager sk2)
@@ -2065,15 +2136,38 @@ public static class StackToSolidWorks
             gsk.Select2(false, 0);
             g = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, false, t, t, t, false, (int)swEndConditions_e.swEndCondMidPlane, (int)swEndConditions_e.swEndCondBlind,
                 0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+            string gseen = g == null ? "no feature" : "";
             if (g != null)
             {
-                var bx = BoxOf(g);
-                double[] cen = Sub(new[] { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 }, c.Fr.O);
-                if (Math.Abs(Dot(cen, Unit(c.Fr.En))) > 1e-4) { Delete(doc, g); ClearSheetMetalLeftovers(doc); g = null; }
+                PartSolidVolume(doc);   // rebuild before measuring
+                double[] sp = SpanAlong(c.Doc, g, c.Fr, c.Fr.En);
+                double off = sp == null ? 1 : Math.Abs((sp[0] + sp[1]) / 2);
+                if (off > 1e-4) { gseen = "off centre " + F(off * 1000, 1) + " mm"; Delete(doc, g); ClearSheetMetalLeftovers(doc); g = null; }
             }
             if (g == null)
             {
-                sheetNotes.Add("Gusset solid (sheet metal mid-plane not accepted)");
+                // SOLIDWORKS 2025 thickens a closed-profile base flange to one side only: draw the gusset on a plane t/2
+                // off the Front plane and thicken back across it, so it still sits centred on its radial line
+                Delete(doc, gsk);
+                g = GussetOffsetSheet(c, t, delegate (SketchManager s2)
+                {
+                    PolyModel(s2, new[] { At(c.Fr, L.GussetIn0, 0, 0), At(c.Fr, L.GussetOut, 0, 0), At(c.Fr, L.GussetOut, 0, L.ElTopPlate), At(c.Fr, L.GussetInH, 0, L.ElTopPlate) });
+                }, ref gseen);
+                if (g == null)
+                {
+                    doc.ClearSelection2(true);
+                    c.Planes[0].Select2(false, 0);
+                    doc.SketchManager.InsertSketch(true);
+                    doc.SketchManager.AddToDB = true;
+                    PolyModel(doc.SketchManager, new[] { At(c.Fr, L.GussetIn0, 0, 0), At(c.Fr, L.GussetOut, 0, 0), At(c.Fr, L.GussetOut, 0, L.ElTopPlate), At(c.Fr, L.GussetInH, 0, L.ElTopPlate) });
+                    doc.SketchManager.AddToDB = false;
+                    gsk = CloseSketch(doc, "Gusset");
+                }
+            }
+            if (g == null)
+            {
+                Log("  gusset sheet metal: " + gseen);
+                sheetNotes.Add("Gusset solid (sheet metal: " + gseen + ")");
                 g = ExtrudeMid(doc, gsk, t, "Gusset");
             }
             g.Name = "Gusset"; foreach (Body2 bb in BodiesOf(g)) bb.Name = "Gusset";
@@ -3115,6 +3209,7 @@ public static class StackToSolidWorks
                 zn++;
                 string zf = Path.Combine(dir, stem + " - S" + s.No + " plate " + zn + ".SLDPRT");
                 double zm, zv;
+                Log("Shell plate S" + s.No + "-" + zn);
                 docs.Add(BuildShellPlate(sw, partTpl, d, z, "Shell plate S" + s.No + "-" + zn, zf, out zm, out zv));
                 inst.Add(new Inst(zf, 0, 0));
             }
