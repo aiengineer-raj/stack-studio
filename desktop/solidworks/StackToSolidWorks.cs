@@ -1875,6 +1875,30 @@ public static class StackToSolidWorks
     }
     // Every so often during a long run: let .NET release the SOLIDWORKS objects it holds (each one keeps memory alive in
     // SOLIDWORKS) and let SOLIDWORKS process its own messages for a moment. Long runs without this are when it froze.
+    // A template of this kind (prtdot, asmdot, drwdot) when SOLIDWORKS has no default set, as after a fresh install:
+    // its template folders, then the standard ones it installs. Veda templates are skipped (they are made from these).
+    public static string FindTemplate(ISldWorks sw, string ext)
+    {
+        var dirs = new List<string>();
+        try { dirs.AddRange((sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swFileLocationsDocumentTemplates) ?? "").Split(';')); } catch (Exception) { }
+        string pd = System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData);
+        try { foreach (string v in Directory.GetDirectories(Path.Combine(pd, "SOLIDWORKS"), "SOLIDWORKS 20*")) dirs.Add(Path.Combine(v, "templates")); } catch (Exception) { }
+        try
+        {
+            string exe = Path.GetDirectoryName(sw.GetExecutablePath());
+            dirs.Add(Path.Combine(exe, "lang", "english", "Tutorial"));
+            dirs.Add(Path.Combine(exe, "data", "templates"));
+        }
+        catch (Exception) { }
+        foreach (string d0 in dirs)
+        {
+            string d = (d0 ?? "").Trim();
+            if (d == "" || !Directory.Exists(d)) continue;
+            foreach (string f in Directory.GetFiles(d, "*." + ext))
+                if (!Path.GetFileName(f).StartsWith("Veda ", StringComparison.OrdinalIgnoreCase)) return f;
+        }
+        return null;
+    }
     static int breaths;
     static void Breathe(ISldWorks sw)
     {
@@ -2991,8 +3015,10 @@ public static class StackToSolidWorks
         mathUtil = (IMathUtility)sw.GetMathUtility();
         string partTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
         string asmTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
-        if (string.IsNullOrEmpty(partTpl) || !File.Exists(partTpl) || string.IsNullOrEmpty(asmTpl) || !File.Exists(asmTpl))
-            throw new Exception("SOLIDWORKS has no default part or assembly template (Tools > Options > System Options > Default Templates).");
+        if (string.IsNullOrEmpty(partTpl) || !File.Exists(partTpl)) partTpl = FindTemplate(sw, "prtdot");
+        if (string.IsNullOrEmpty(asmTpl) || !File.Exists(asmTpl)) asmTpl = FindTemplate(sw, "asmdot");
+        if (partTpl == null || asmTpl == null)
+            throw new Exception("SOLIDWORKS has no part or assembly template. Open SOLIDWORKS once, finish its first-start questions (units: MMGS), then try again.");
 
         sw.CommandInProgress = true;   // SOLIDWORKS skips its interactive bookkeeping while the link works (much faster)
         try { return BuildAll(sw, d, sections, partTpl, asmTpl, dir, stem); }

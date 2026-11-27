@@ -110,7 +110,9 @@ public static class VedaTitleBlock
             foreach (string f in Directory.GetFiles(d.Trim(), "*.drwdot"))
                 if (!Path.GetFileName(f).StartsWith("Veda ", StringComparison.OrdinalIgnoreCase)) return f;
         }
-        throw new Exception("No SOLIDWORKS drawing template was found (Tools > Options > Default Templates).");
+        string found = StackToSolidWorks.FindTemplate(sw, "drwdot");
+        if (found != null) return found;
+        throw new Exception("No SOLIDWORKS drawing template was found. Open SOLIDWORKS once, finish its first-start questions (units: MMGS), then try again.");
     }
 
     static void MakeTemplate(ISldWorks sw, string baseTemplate, Spec spec, string logo, string size,
