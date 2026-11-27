@@ -1511,7 +1511,10 @@ public static class StackToSolidWorks
     const double SeamAt = Math.PI / 2;   // seam at 90 deg
 
     class NewPartCtx { public ModelDoc2 Doc; public List<Feature> Planes; public Feature Axis; public Frame Fr; public int Up; }
-    static NewPartCtx NewPart(ISldWorks sw, string template)
+    static NewPartCtx NewPart(ISldWorks sw, string template) { return NewPart(sw, template, null); }
+    // knownFrame: the model frame read earlier from a visible part made from the same template. A part made without a
+    // window cannot have its frame read from a sketch, so the split passes it in.
+    static NewPartCtx NewPart(ISldWorks sw, string template, Frame knownFrame)
     {
         var c = new NewPartCtx();
         c.Doc = (ModelDoc2)sw.NewDocument(template, 0, 0, 0);
@@ -1524,11 +1527,15 @@ public static class StackToSolidWorks
         c.Axis = Last(c.Doc);
         c.Axis.Name = "Stack axis";
         c.Doc.ClearSelection2(true);
-        c.Planes[0].Select2(false, 0);
-        c.Doc.SketchManager.InsertSketch(true);
-        c.Fr = ReadFrame(c.Doc.SketchManager);
-        c.Doc.SketchManager.InsertSketch(true);
-        { Feature e0 = Last(c.Doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(c.Doc, e0); }
+        if (knownFrame != null) c.Fr = knownFrame;
+        else
+        {
+            c.Planes[0].Select2(false, 0);
+            c.Doc.SketchManager.InsertSketch(true);
+            c.Fr = ReadFrame(c.Doc.SketchManager);
+            c.Doc.SketchManager.InsertSketch(true);
+            { Feature e0 = Last(c.Doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(c.Doc, e0); }
+        }
         c.Up = 0; for (int k = 1; k < 3; k++) if (Math.Abs(c.Fr.Up[k]) > Math.Abs(c.Fr.Up[c.Up])) c.Up = k;
         return c;
     }
@@ -1975,7 +1982,7 @@ public static class StackToSolidWorks
             bool sheet = false;
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                pc = NewPart(sw, template);
+                pc = NewPart(sw, template, fr);
                 var copy = (Body2)b.Copy();
                 Feature imp = ((PartDoc)pc.Doc).CreateFeatureFromBody3(copy, false, 0) as Feature;
                 if (imp == null) throw new Exception("SOLIDWORKS could not copy " + label + " into its own part.");
