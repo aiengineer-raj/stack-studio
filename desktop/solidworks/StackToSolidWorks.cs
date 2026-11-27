@@ -1873,9 +1873,32 @@ public static class StackToSolidWorks
         }
         catch (Exception ex) { Log("  " + name + ": sheet metal failed (" + ex.Message + ")"); return false; }
     }
+    // Every so often during a long run: let .NET release the SOLIDWORKS objects it holds (each one keeps memory alive in
+    // SOLIDWORKS) and let SOLIDWORKS process its own messages for a moment. Long runs without this are when it froze.
+    static int breaths;
+    static void Breathe(ISldWorks sw)
+    {
+        breaths++;
+        try
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            sw.CommandInProgress = false;
+            System.Threading.Thread.Sleep(200);
+            sw.CommandInProgress = true;
+        }
+        catch (Exception) { }
+    }
     static List<Inst> SplitBodies(ISldWorks sw, string template, Data d, ModelDoc2 multi, string multiFile, string dir, string prefix, Dictionary<string, string[]> info, List<ModelDoc2> docs)
     {
         Log("Splitting " + Path.GetFileName(multiFile));
+        sw.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
+        try { return SplitBodiesHidden(sw, template, d, multi, multiFile, dir, prefix, info, docs); }
+        finally { sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART); }
+    }
+    static List<Inst> SplitBodiesHidden(ISldWorks sw, string template, Data d, ModelDoc2 multi, string multiFile, string dir, string prefix, Dictionary<string, string[]> info, List<ModelDoc2> docs)
+    {
         Frame fr = DocFrame(multi);
         var bodies = new List<Body2>();
         foreach (object o in (object[])((PartDoc)multi).GetBodies2((int)swBodyType_e.swSolidBody, false)) bodies.Add((Body2)o);
@@ -1919,6 +1942,7 @@ public static class StackToSolidWorks
             if (found != null) { inst.Add(found); continue; }
             Log(" body " + b.Name + " (" + F(mp[3] * 1e6, 1) + " cm3): new part");
             // a new part from this body
+            if (masters.Count > 0 && masters.Count % 12 == 0) Breathe(sw);
             int same = 0;
             foreach (object[] m in masters) if ((string)m[2] == key) same++;
             string label = same == 0 ? key : key + " " + (same + 1);
@@ -2394,6 +2418,7 @@ public static class StackToSolidWorks
         };
         for (int i = 1; i < st.N; i++)
         {
+            if (i % 10 == 0) { Log(" staircase step " + (i + 1) + " of " + st.N); Breathe(sw); }
             double z = st.Bottom + i * st.Rise / 1000, th = StairAngle(st, z), dth = th - th0, dr = ShellR(d, z) - r0;
             bool needPost = i % 2 == 0 || i == st.N - 1;
             if (!copyWorks) { foreach (string nm in drawStep(z, th, ShellR(d, z), needPost, i + 1)) known.Add(nm); continue; }
@@ -3177,6 +3202,7 @@ public static class StackToSolidWorks
         if (d.Ga != null)
         {
             // The model is saved by now; a drawing problem is reported but does not lose the model.
+            Log("GA drawing");
             try { output.AppendLine(VedaGA.Build(sw, mathUtil, asm, d.Asm, amass, d.Ga)); }
             catch (Exception ex) { output.AppendLine("GAERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
         }
@@ -3184,6 +3210,7 @@ public static class StackToSolidWorks
         {
             if (d.Ga != null) { d.Mfg.TbDir = d.Ga.TbDir; d.Mfg.TbSpec = d.Ga.TbSpec; d.Mfg.TbLogo = d.Ga.TbLogo; }
             d.Mfg.Props.Add(new[] { "Weight", Math.Round(amass).ToString("#,##0", IC) });   // title block weight = the model's mass
+            Log("Manufacturing drawing");
             try { output.AppendLine(VedaMfg.Build(sw, Path.Combine(dir, stem), d.Mfg)); }
             catch (Exception ex) { output.AppendLine("MFGERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
         }

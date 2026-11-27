@@ -376,6 +376,46 @@ function expectedSteel(cad) {
   return { shell, rings, holes, total: shell + rings };
 }
 
+/* Watchdog for a build: the link writes a build log as it goes. If the log has not moved for 15 minutes SOLIDWORKS has
+   most likely frozen (it did once while splitting a part), so the user is told which step it stopped at and may end
+   SOLIDWORKS from here instead of having the whole PC hang. Ending it is only ever done on the user's click. */
+function watchSolidWorks(logFile) {
+  const LIMIT = 15 * 60 * 1000;
+  let last = Date.now(), lastSize = -1, asked = false;
+  const lastStep = () => {
+    try {
+      const t = fs.readFileSync(logFile, 'utf8').trim().split(/\r?\n/);
+      return t[t.length - 1].replace(/^\d\d:\d\d:\d\d\s+/, '').trim();
+    } catch { return 'starting SOLIDWORKS'; }
+  };
+  const timer = setInterval(() => {
+    let size = -1;
+    try { size = fs.statSync(logFile).size; } catch { /* not written yet */ }
+    if (size !== lastSize) { lastSize = size; last = Date.now(); asked = false; return; }
+    if (asked || Date.now() - last < LIMIT) return;
+    asked = true;
+    dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Keep waiting', 'End SOLIDWORKS'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Stack Studio',
+      message: 'SOLIDWORKS has made no progress for 15 minutes.',
+      detail: `Last step: ${lastStep()}\n\nIt has probably frozen. "End SOLIDWORKS" closes it at once: anything unsaved in SOLIDWORKS is lost, ` +
+        'but the parts saved so far stay in the folder, and the build log next to the assembly shows where it stopped.',
+    }).then((r) => {
+      if (r.response === 1) {
+        require('child_process').execFile('taskkill', ['/IM', 'SLDWORKS.exe', '/F'], { windowsHide: true }, () => {});
+      } else {
+        last = Date.now();   // ask again after another 15 minutes
+        asked = false;
+      }
+    }).catch(() => {});
+  }, 30 * 1000);
+  return () => clearInterval(timer);
+}
+
 function runSolidWorksScript(dataFile, extraArgs) {
   // spawn, not execFile: when the script starts SOLIDWORKS itself, SOLIDWORKS inherits the output pipe and keeps it
   // open after the script ends, so waiting for the pipe to close would wait until SOLIDWORKS is shut. The script's
@@ -492,7 +532,8 @@ async function buildSolidWorksModel() {
     const ga = gaSettings(cad);
     try { ga.mfg = mfgSettings(cad, ga, dataFile); } catch (err) { ga.mfg = null; mfgComposeError = String((err && err.message) || err); }
     fs.writeFileSync(dataFile, solidWorksData(cad, asmFile, db, ga), 'utf8');
-    lines = await runSolidWorksScript(dataFile);
+    const stopWatch = watchSolidWorks(asmStem + ' - build log.txt');
+    try { lines = await runSolidWorksScript(dataFile); } finally { stopWatch(); }
   } catch (err) {
     lines = ['ERROR|' + ((err && err.message) || err)];
   } finally {
