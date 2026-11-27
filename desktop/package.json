@@ -67,7 +67,8 @@
           "*.cs",
           "titleblock/veda-titleblock.txt",
           "titleblock/veda-logo.jpg",
-          "mfg/compose.js"
+          "mfg/compose.js",
+          "mfg/accessories.js"
         ]
       }
     ]
