@@ -1043,7 +1043,11 @@ public static class StackToSolidWorks
         return new[] { deck, ring, rad, hex, posts, top, mid, toe };
     }
 
-    static Feature Revolve(ModelDoc2 doc, Feature front, Feature axis, string name, Action<SketchManager> draw)
+    static Feature Revolve(ModelDoc2 doc, Feature front, Feature axis, string name, Action<SketchManager> draw) { return Revolve(doc, front, axis, name, draw, 2 * Math.PI); }
+    // A rolled flat ring (toe flat, canopy cone) leaves its seam open by SeamGap at its own radius, as the shell plates do,
+    // so it can be sheet metal with a flat pattern. r = the ring's radius.
+    static double RolledAngle(double r) { return 2 * Math.PI - SeamGap / Math.Max(r, 0.05); }
+    static Feature Revolve(ModelDoc2 doc, Feature front, Feature axis, string name, Action<SketchManager> draw, double angle)
     {
         doc.ClearSelection2(true);
         front.Select2(false, 0);
@@ -1059,7 +1063,7 @@ public static class StackToSolidWorks
         sketch.Select2(false, 0);
         axis.Select2(true, 16);
         Feature f = doc.FeatureManager.FeatureRevolve2(true, true, false, false, false, false,
-            (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind, 2 * Math.PI, 0,
+            (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind, angle, 0,
             false, false, 0, 0, 0, 0, 0, false, true, true);
         if (f == null) throw new Exception("SOLIDWORKS could not revolve " + name + ".");
         f.Name = name;
@@ -1142,7 +1146,7 @@ public static class StackToSolidWorks
         // Rings by revolving their sections about the stack axis (x = radius, y = elevation, as the shell)
         Revolve(doc, front, axis, "Deck", delegate (SketchManager sk) { Poly(sk, new[] { new[] { L.Rin, L.Ych }, new[] { L.Rout, L.Ych }, new[] { L.Rout, p.El }, new[] { L.Rin, p.El } }); });
         Revolve(doc, front, axis, "Outer ring", delegate (SketchManager sk) { Poly(sk, Channel(L.Rout, L.Ycb, -1)); });
-        Revolve(doc, front, axis, "Toe flat", delegate (SketchManager sk) { Poly(sk, new[] { new[] { L.Rout, L.Ych }, new[] { L.Rout + ToeT, L.Ych }, new[] { L.Rout + ToeT, L.Ych + ToeH }, new[] { L.Rout, L.Ych + ToeH } }); });
+        Revolve(doc, front, axis, "Toe flat", delegate (SketchManager sk) { Poly(sk, new[] { new[] { L.Rout, L.Ych }, new[] { L.Rout + ToeT, L.Ych }, new[] { L.Rout + ToeT, L.Ych + ToeH }, new[] { L.Rout, L.Ych + ToeH } }); }, RolledAngle(L.Rout));
         Revolve(doc, front, axis, "Top rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + RailH - P32 / 2, P32, T32); });
         Revolve(doc, front, axis, "Mid rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + MidH, P20, T20); });
 
@@ -1911,7 +1915,14 @@ public static class StackToSolidWorks
         // a flat plate: the largest face is planar and volume / area is a plate thickness
         Face2 big = null; double area = 0;
         foreach (object o in (object[])b.GetFaces()) { var f = (Face2)o; double a = f.GetArea(); if (a > area) { area = a; big = f; } }
-        if (big == null || !((Surface)big.GetSurface()).IsPlane()) return false;
+        // a piece with sizeable curved faces is not a flat plate: a rolled or bent flat (toe flat, cage hoop, canopy cone)
+        double curved = 0;
+        foreach (object o in (object[])b.GetFaces()) { var f = (Face2)o; if (!((Surface)f.GetSurface()).IsPlane()) curved += f.GetArea(); }
+        if (big == null || !((Surface)big.GetSurface()).IsPlane() || curved > 0.05 * area)
+        {
+            Log("  " + name + ": not a flat plate (largest face " + (big != null && ((Surface)big.GetSurface()).IsPlane() ? "flat" : "curved") + ", curved faces " + F(curved / Math.Max(area, 1e-9) * 100, 1) + " % of it)");
+            return TryRolledSheet(doc, b, name, out spoiled);
+        }
         double[] n0 = (double[])((Surface)big.GetSurface()).PlaneParams;
         bool twin = false;
         foreach (object o in (object[])b.GetFaces())
@@ -1922,7 +1933,7 @@ public static class StackToSolidWorks
             if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] > -0.9999) continue;
             if (Math.Abs(f.GetArea() / area - 1) < 0.01) { twin = true; break; }
         }
-        if (!twin) return false;   // a section (channel, angle, pipe) or a formed piece: stays a solid structural part
+        if (!twin) { Log("  " + name + ": no matching opposite face, kept solid"); return false; }   // a section (channel, angle, pipe): stays a solid structural part
         double t = ((double[])b.GetMassProperties(1))[3] / area;
         if (t > 0.04 || t < 0.0015) return false;
         Log("  " + name + ": flat plate " + F(t * 1000, 2) + " mm, trying sheet metal");
@@ -1950,6 +1961,80 @@ public static class StackToSolidWorks
             return true;
         }
         catch (Exception ex) { Log("  " + name + ": sheet metal failed (" + ex.Message + ")"); return false; }
+    }
+    // A rolled or bent flat of even thickness (toe flat ring with its seam, U-shaped cage hoop, canopy cone): sheet metal
+    // by Insert Bends, which keeps the shape and finds its bends, fixed on its largest flat face or else a straight edge.
+    // Pipes, rods and rolled sections (channel rings) are left as solid structural parts.
+    static bool TryRolledSheet(ModelDoc2 doc, Body2 b, string name, out bool spoiled)
+    {
+        spoiled = false;
+        double v0 = ((double[])b.GetMassProperties(1))[3], atot = 0, tcyl = 0;
+        var cyls = new List<double[]>();
+        bool cone = false;
+        Face2 bigPlane = null; double bigPlaneA = 0;
+        foreach (object o in (object[])b.GetFaces())
+        {
+            var f = (Face2)o; var sf = (Surface)f.GetSurface(); double a = f.GetArea(); atot += a;
+            if (sf.IsPlane()) { if (a > bigPlaneA) { bigPlaneA = a; bigPlane = f; } }
+            else if (sf.IsCylinder())
+            {
+                double[] cp = (double[])sf.CylinderParams;   // origin, axis, radius
+                // a cylinder longer than its diameter is a pipe or rod, not a rolled flat
+                double ext = 0;
+                try { double[] bx = (double[])f.GetBox(); ext = Math.Abs((bx[3] - bx[0]) * cp[3] + (bx[4] - bx[1]) * cp[4] + (bx[5] - bx[2]) * cp[5]); } catch (Exception) { }
+                if (ext > 2 * cp[6]) return false;
+                foreach (double[] q in cyls)
+                    if (Math.Abs(Math.Abs(q[3] * cp[3] + q[4] * cp[4] + q[5] * cp[5]) - 1) < 1e-6 && Math.Abs(q[6] - cp[6]) > 1e-5)
+                        { double dr = Math.Abs(q[6] - cp[6]); if (tcyl == 0 || dr < tcyl) tcyl = dr; }
+                cyls.Add(cp);
+            }
+            else if (sf.IsCone()) cone = true;
+        }
+        if (cyls.Count == 0 && !cone) return false;
+        if (cone) tcyl = 0;   // a rolled cone: its cylindrical faces are only the thin edges at the rim and apex hole
+        double tEst = 2 * v0 / atot;
+        if (tEst > 0.04 || tEst < 0.0015) { Log("  " + name + ": not thin (" + F(tEst * 1000, 1) + " mm), kept solid"); return false; }
+        if (tcyl > 0)
+        {
+            // even thickness: volume ~ thickness x half the surface (less the edges); a channel or angle ring is well over
+            double ratio = 2 * v0 / (tcyl * atot);
+            if (ratio > 1.02 || ratio < 0.7) { Log("  " + name + ": uneven thickness (" + F(ratio, 2) + "), kept solid"); return false; }
+        }
+        double t = tcyl > 0 ? tcyl : tEst;
+        Log("  " + name + ": rolled/bent flat " + F(t * 1000, 2) + " mm, trying sheet metal");
+        try
+        {
+            doc.ClearSelection2(true);
+            bool sel = false;
+            if (bigPlane != null && bigPlaneA > 0.1 * atot) sel = ((Entity)bigPlane).Select4(false, null);
+            if (!sel)
+            {
+                Edge best = null; double bestL = 0;
+                foreach (object o in (object[])b.GetEdges())
+                {
+                    var e = (Edge)o; var cv = (Curve)e.GetCurve();
+                    if (cv == null || !cv.IsLine()) continue;
+                    double L = 0;
+                    try { var cp2 = (CurveParamData)e.GetCurveParams3(); L = cv.GetLength3(cp2.UMinValue, cp2.UMaxValue); } catch (Exception) { }
+                    if (L > bestL) { bestL = L; best = e; }
+                }
+                if (best != null) sel = ((Entity)best).Select4(false, null);
+            }
+            if (!sel) { Log("  " + name + ": nothing to fix the bends on, kept solid"); return false; }
+            bool ok = ((PartDoc)doc).InsertBends2(t, "", 0.5, -1, true, 0.5, false);
+            doc.ClearSelection2(true);
+            if (!ok) { Log("  " + name + ": Insert Bends refused, kept solid"); spoiled = PartSolidVolume(doc) <= 0 || Math.Abs(PartSolidVolume(doc) / v0 - 1) > 1e-4; return false; }
+            double v1 = PartSolidVolume(doc);
+            if (Math.Abs(v1 / v0 - 1) > 1e-4)
+            {
+                Log("  " + name + ": sheet metal changed the volume (" + F(v0 * 1e6, 1) + " to " + F(v1 * 1e6, 1) + " cm3), made solid instead");
+                spoiled = true;
+                return false;
+            }
+            Log("  " + name + ": sheet metal (rolled/bent), " + F(t * 1000, 1) + " mm");
+            return true;
+        }
+        catch (Exception ex) { Log("  " + name + ": rolled sheet metal failed (" + ex.Message + ")"); spoiled = true; return false; }
     }
     // Every so often during a long run: let .NET release the SOLIDWORKS objects it holds (each one keeps memory alive in
     // SOLIDWORKS) and let SOLIDWORKS process its own messages for a moment. Long runs without this are when it froze.
@@ -2096,6 +2181,114 @@ public static class StackToSolidWorks
 
     // ---- base as parts: base plate, top plate, one gusset, one foundation bolt, one anchor plate (each used N times) ----
     static double BoltA0(Frame fr, SketchManager sk, BaseChair b) { return SketchAngle(sk, At(fr, 1.0, 0, 0)) + Math.PI / b.BoltN; }
+    // ---- bolts, nuts and washers that look like the real thing ----
+    static double baseExtraVol;
+    // coarse pitch (IS 4218 / ISO 261) and nut and washer sizes (IS 1364-3 / ISO 4032 nut, IS 2016 / ISO 7089 washer):
+    // across flats, nut height, washer OD, washer thickness (mm)
+    static double CoarsePitch(double d)
+    {
+        double[][] t = { new[] { 12, 1.75 }, new[] { 16, 2.0 }, new[] { 20, 2.5 }, new[] { 24, 3.0 }, new[] { 27, 3.0 }, new[] { 30, 3.5 }, new[] { 33, 3.5 }, new[] { 36, 4.0 }, new[] { 42, 4.5 }, new[] { 48, 5.0 }, new[] { 56, 5.5 }, new[] { 64, 6.0 } };
+        foreach (double[] r in t) if (d <= r[0] + 0.5) return r[1];
+        return 6.0;
+    }
+    static double[] NutDims(double d)
+    {
+        double[][] t = {
+            new double[] { 12, 18, 10.8, 24, 2.5 }, new double[] { 16, 24, 14.8, 30, 3 }, new double[] { 20, 30, 18, 37, 3 }, new double[] { 24, 36, 21.5, 44, 4 },
+            new double[] { 27, 41, 23.8, 50, 4 }, new double[] { 30, 46, 25.6, 56, 4 }, new double[] { 33, 50, 28.7, 60, 5 }, new double[] { 36, 55, 31, 66, 5 },
+            new double[] { 42, 65, 34, 78, 8 }, new double[] { 48, 75, 38, 92, 8 }, new double[] { 56, 85, 45, 105, 10 }, new double[] { 64, 95, 51, 115, 10 } };
+        foreach (double[] r in t) if (d <= r[0] + 0.5) return new[] { r[1], r[2], r[3], r[4] };
+        return new[] { 1.5 * d, 0.8 * d, 1.8 * d, 0.16 * d };
+    }
+    // Chamfered tip and a cosmetic thread of the given length down from the top end of a vertical bolt (the part's only body).
+    static void BoltThread(NewPartCtx c, double dMm, double zTop, double threadLen)
+    {
+        ModelDoc2 doc = c.Doc;
+        try
+        {
+            object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+            if (bs == null || bs.Length != 1) return;
+            var body = (Body2)bs[0];
+            Edge top = null;
+            foreach (object o in (object[])body.GetEdges())
+            {
+                var e = (Edge)o; var cv = (Curve)e.GetCurve();
+                if (cv == null || !cv.IsCircle()) continue;
+                double[] cp = (double[])cv.CircleParams;   // centre, axis, radius
+                double el = Dot(Sub(new[] { cp[0], cp[1], cp[2] }, c.Fr.O), Unit(c.Fr.Up));
+                if (Math.Abs(el - zTop) < 1e-5) { top = e; break; }
+            }
+            if (top == null) { Log("  bolt thread: top edge not found"); return; }
+            // 45 degree chamfer of 0.6 x pitch on the tip
+            double ch = 0.6 * CoarsePitch(dMm) / 1000.0;
+            doc.ClearSelection2(true);
+            ((Entity)top).Select4(false, null);
+            doc.FeatureManager.InsertFeatureChamfer(4, (int)swChamferType_e.swChamferAngleDistance, ch, Math.PI / 4, 0, 0, 0, 0);
+            doc.ClearSelection2(true);
+            // after the chamfer the outer circle at the top is the chamfer's lower edge: the thread starts there
+            bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+            body = (Body2)bs[0];
+            Edge start = null; double best = 0;
+            foreach (object o in (object[])body.GetEdges())
+            {
+                var e = (Edge)o; var cv = (Curve)e.GetCurve();
+                if (cv == null || !cv.IsCircle()) continue;
+                double[] cp = (double[])cv.CircleParams;
+                double el = Dot(Sub(new[] { cp[0], cp[1], cp[2] }, c.Fr.O), Unit(c.Fr.Up));
+                if (Math.Abs(cp[6] - dMm / 2000.0) < 1e-6 && el > best) { best = el; start = e; }
+            }
+            if (start == null) { Log("  bolt thread: thread edge not found"); return; }
+            ((Entity)start).Select4(false, null);
+            double minor = (dMm - 1.0825 * CoarsePitch(dMm)) / 1000.0;
+            doc.FeatureManager.InsertCosmeticThread2((short)swCosmeticThreadType_e.swApplyCosmeticThread_Blind, minor, threadLen, "M" + Mm(dMm));
+            doc.ClearSelection2(true);
+        }
+        catch (Exception ex) { Log("  bolt thread: " + ex.Message); }
+    }
+    // Hex nut at the first bolt position, bottom face at elevation z: hexagon with the bolt hole, its corners turned off
+    // at 30 degrees top and bottom as on a real nut.
+    static void HexNut(NewPartCtx c, BaseChair b, double[] nd, double z)
+    {
+        double af = nd[0] / 1000.0, m = nd[1] / 1000.0, ac = af / Math.Cos(Math.PI / 6), rp = b.Pcd / 2000.0;
+        ExtrudeAt(c.Doc, c.Planes[1], z, m, true, "Hex nut", delegate (SketchManager s2)
+        {
+            double a0 = BoltA0(c.Fr, s2, b);
+            var pts = new double[6][];
+            for (int k = 0; k < 6; k++) { double a = Math.PI / 6 + k * Math.PI / 3; pts[k] = new[] { rp + ac / 2 * Math.Cos(a), ac / 2 * Math.Sin(a) }; }
+            Rotated(s2, a0, pts);
+            s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, b.BoltD / 2000.0);
+        }, c.Up);
+        try
+        {
+            ModelDoc2 doc = c.Doc;
+            double[] mp = (double[])BodyOfDoc(doc).GetMassProperties(1);
+            double th = PlanAngle(c.Fr, new[] { mp[0], mp[1], mp[2] });   // the bolt's angle in the model
+            OpenAxialSketch(doc, c.Planes[0], c.Axis, c.Fr, th, "Nut chamfer");
+            SketchManager sk = doc.SketchManager;
+            sk.AddToDB = true;
+            Func<double, double, double[]> P = delegate (double r, double y) { return ToSketch(sk, At(c.Fr, r, th, y)); };
+            double r0 = 0.475 * af, r1 = ac / 2 + 0.001, h = (r1 - r0) * Math.Tan(Math.PI / 6);
+            double[] cl0 = P(rp, z - 0.01), cl1 = P(rp, z + m + 0.01);
+            sk.CreateCenterLine(cl0[0], cl0[1], 0, cl1[0], cl1[1], 0);
+            PolyS(sk, new[] { P(rp + r0, z + m), P(rp + r1, z + m), P(rp + r1, z + m - h) });
+            PolyS(sk, new[] { P(rp + r0, z), P(rp + r1, z + h), P(rp + r1, z) });
+            sk.AddToDB = false;
+            Feature csk = CloseSketch(doc, "Nut chamfer");
+            doc.ClearSelection2(true);
+            csk.Select2(false, 0);
+            Feature cut = doc.FeatureManager.FeatureRevolve2(true, true, false, true, false, false,
+                (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind, 2 * Math.PI, 0,
+                false, false, 0, 0, 0, 0, 0, true, true, true);
+            if (cut == null) Log("  nut chamfer not made");
+            else cut.Name = "Nut chamfer";
+        }
+        catch (Exception ex) { Log("  nut chamfer: " + ex.Message); }
+    }
+    static Body2 BodyOfDoc(ModelDoc2 doc)
+    {
+        object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+        return bs != null && bs.Length > 0 ? (Body2)bs[0] : null;
+    }
     static List<Inst> BuildBaseParts(ISldWorks sw, string template, Data d, string dir, string stem, List<ModelDoc2> docs)
     {
         BaseChair b = d.Base; BaseLayout L = Layout(d);
@@ -2184,10 +2377,45 @@ public static class StackToSolidWorks
                 double a0 = BoltA0(c.Fr, s2, b);
                 s2.CreateCircleByRadius(b.Pcd / 2000.0 * Math.Cos(a0), b.Pcd / 2000.0 * Math.Sin(a0), 0, b.BoltD / 2000.0);
             }, c.Up);
+            // the threaded end above the chair: chamfered tip and a cosmetic thread (shown as a thread in drawings)
+            BoltThread(c, b.BoltD, L.ElBoltTop, b.BoltProj / 1000.0 + b.TopT / 1000.0 + 0.030);
             f = Path.Combine(dir, stem + " - Foundation bolt.SLDPRT");
             FinishPart(sw, c.Doc, d, f, "Foundation bolt", "M" + Mm(b.BoltD) + " x " + Mm(b.BoltL) + " LG", out vol);
             docs.Add(c.Doc);
             for (int k = 0; k < b.BoltN; k++) inst.Add(new Inst(f, 2 * Math.PI * k / b.BoltN, 0));
+        }
+        // washer and nuts on the top plate (IS 2016 washer, IS 1364 hex nuts: a nut and a lock nut where the bolt
+        // stands proud enough), each its own part used at every bolt
+        baseExtraVol = 0;
+        {
+            double[] nd = NutDims(b.BoltD);   // AF, height, washer OD, washer t (mm)
+            double z = L.ElTopPlate + b.TopT / 1000.0;
+            {
+                NewPartCtx c = NewPart(sw, template);
+                ExtrudeAt(c.Doc, c.Planes[1], z, nd[3] / 1000.0, true, "Washer", delegate (SketchManager s2)
+                {
+                    double a0 = BoltA0(c.Fr, s2, b), rp = b.Pcd / 2000.0;
+                    s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, nd[2] / 2000.0);
+                    s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, (b.BoltD + 1) / 2000.0);
+                }, c.Up);
+                f = Path.Combine(dir, stem + " - Washer M" + Mm(b.BoltD) + ".SLDPRT");
+                FinishPart(sw, c.Doc, d, f, "Plain washer (IS 2016)", "M" + Mm(b.BoltD) + ", OD " + Mm(nd[2]) + " x " + Mm(nd[3]) + " THK", out vol);
+                docs.Add(c.Doc);
+                for (int k = 0; k < b.BoltN; k++) inst.Add(new Inst(f, 2 * Math.PI * k / b.BoltN, 0));
+                baseExtraVol += vol * b.BoltN;
+            }
+            z += nd[3] / 1000.0;
+            int nuts = b.BoltProj >= nd[3] + 2 * nd[1] ? 2 : 1;
+            {
+                NewPartCtx c = NewPart(sw, template);
+                HexNut(c, b, nd, z);
+                f = Path.Combine(dir, stem + " - Hex nut M" + Mm(b.BoltD) + ".SLDPRT");
+                FinishPart(sw, c.Doc, d, f, "Hex nut (IS 1364-3)", "M" + Mm(b.BoltD) + ", " + Mm(nd[0]) + " A/F x " + Mm(nd[1]) + " HT", out vol);
+                docs.Add(c.Doc);
+                for (int n = 0; n < nuts; n++)
+                    for (int k = 0; k < b.BoltN; k++) inst.Add(new Inst(f, 2 * Math.PI * k / b.BoltN, n * nd[1] / 1000.0));
+                baseExtraVol += vol * b.BoltN * nuts;
+            }
         }
         {
             NewPartCtx c = NewPart(sw, template);
@@ -2218,6 +2446,15 @@ public static class StackToSolidWorks
         rBar = Math.Abs(a) > 1e-15 ? cr / (3 * a) : 0;
         return Math.Abs(a) / 2;
     }
+    // The canopy cone is a rolled plate: revolved short of a full turn (seam) with a small hole at the apex.
+    static bool RolledRev(AccPiece q) { return q.Kind == "rev" && q.Name.StartsWith("Canopy cone", StringComparison.OrdinalIgnoreCase); }
+    static List<double[]> RolledPoly(AccPiece q, out double rmax)
+    {
+        rmax = 0;
+        var pl = new List<double[]>();
+        foreach (double[] pt in q.Poly) { pl.Add(new[] { Math.Max(pt[0], 0.025), pt[1] }); rmax = Math.Max(rmax, pt[0]); }
+        return pl;
+    }
     public static double AccPieceVolume(AccPiece q)
     {
         double rb;
@@ -2226,7 +2463,17 @@ public static class StackToSolidWorks
             case "slab": return PolyAreaRZ(q.Poly, out rb) * (q.V1 - q.V0);
             case "rad": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * q.Len;
             case "vcyl": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * (q.Z1 - q.Z0);
-            case "rev": { double a = PolyAreaRZ(q.Poly, out rb); return 2 * Math.PI * Math.Abs(rb) * a; }
+            case "rev":
+                {
+                    if (RolledRev(q))
+                    {
+                        // the canopy cone as built: apex hole and seam (see RolledPoly)
+                        double rmax; List<double[]> pl = RolledPoly(q, out rmax);
+                        double a2 = PolyAreaRZ(pl, out rb);
+                        return RolledAngle(rmax) * Math.Abs(rb) * a2;
+                    }
+                    double a = PolyAreaRZ(q.Poly, out rb); return 2 * Math.PI * Math.Abs(rb) * a;
+                }
         }
         return 0;
     }
@@ -2334,12 +2581,16 @@ public static class StackToSolidWorks
             else if (q.Kind == "rev")
             {
                 List<double[]> pl = q.Poly;
+                // the canopy cone is a rolled plate: a small hole at the apex and the 0.2 mm seam, so it can be sheet metal
+                bool rolled = RolledRev(q);
+                double rmax = 0;
+                if (rolled) pl = RolledPoly(q, out rmax);
                 f = Revolve(doc, front, axis, nm, delegate (SketchManager sk)
                 {
                     var pts = new double[pl.Count][];
                     for (int i = 0; i < pl.Count; i++) pts[i] = ToSketch(sk, At(fr, pl[i][0], 0, pl[i][1]));
                     PolyS(sk, pts);
-                });
+                }, rolled ? RolledAngle(rmax) : 2 * Math.PI);
             }
             if (f == null) throw new Exception("Could not make " + nm + " of the " + a.Name.ToLower() + ".");
             double want = AccPieceVolume(q), got = 0;
@@ -2922,6 +3173,19 @@ public static class StackToSolidWorks
         for (int i = inner.Count - 1; i >= 0; i--) poly.Add(inner[i]);
         return poly.ToArray();
     }
+    // The cage hoop in plan with true arcs (two straight legs and a half circle, 6 thick), so it is a bent flat that
+    // SOLIDWORKS turns into sheet metal with one 180 degree bend.
+    static void HoopSketch(SketchManager sk, Frame fr, double rl, double y)
+    {
+        double rc = rl + HoopLeg, R = HoopR, r = HoopR - FlatT;
+        Func<double, double, double[]> P = delegate (double a, double b) { return ToSketch(sk, ToModel(fr, new[] { new[] { a, b } }, y)[0]); };
+        Action<double[], double[]> line = delegate (double[] p, double[] q) { sk.CreateLine(p[0], p[1], 0, q[0], q[1], 0); };
+        Action<double[], double[], double[]> arc = delegate (double[] p, double[] q, double[] m) { sk.Create3PointArc(p[0], p[1], 0, q[0], q[1], 0, m[0], m[1], 0); };
+        double[] o1 = P(rl, -R), o2 = P(rc, -R), om = P(rc + R, 0), o3 = P(rc, R), o4 = P(rl, R);
+        double[] i4 = P(rl, r), i3 = P(rc, r), im = P(rc + r, 0), i2 = P(rc, -r), i1 = P(rl, -r);
+        line(o1, o2); arc(o2, o3, om); line(o3, o4); line(o4, i4); line(i4, i3); arc(i3, i2, im); line(i2, i1); line(i1, o1);
+    }
+    static double HoopArea() { return 2 * HoopLeg * FlatT + Math.PI / 2 * (HoopR * HoopR - (HoopR - FlatT) * (HoopR - FlatT)); }
     static double PolyArea(double[][] p)
     {
         double a = 0;
@@ -2948,7 +3212,7 @@ public static class StackToSolidWorks
         double ru = L.Rungs.Count * PipeA(P20, T20) * RungL;
         double br = 0;
         foreach (double y in L.Brackets) br += 2 * LArea() * ((L.Rl - LegL / 2) - OuterR(d.Zones, y));
-        double ho = L.Hoops.Count * PolyArea(HoopRT(L.Rl)) * FlatW;
+        double ho = L.Hoops.Count * HoopArea() * FlatW;
         double ve = L.Hoops.Count > 0 ? CageVerticalAngles.Length * FlatW * FlatT * (L.Hoops[L.Hoops.Count - 1] + FlatW - L.Hoops[0]) : 0;
         return new[] { st, ru, br, ho, ve };
     }
@@ -3007,7 +3271,7 @@ public static class StackToSolidWorks
         foreach (double y in L.Hoops)
         {
             ExtrudeAt(doc, planes[1], y, FlatW, true, "Cage hoop " + (++hn),
-                delegate (SketchManager s2) { PolyModel(s2, ToModel(fr, HoopRT(L.Rl), y)); }, up);
+                delegate (SketchManager s2) { HoopSketch(s2, fr, L.Rl, y); }, up);
         }
         foreach (Body2 b in BodyList(doc)) if (b.Name.StartsWith("Cage hoop ")) b.Name = "Cage hoop#" + b.Name.Substring(10);
         if (L.Hoops.Count > 0)
@@ -3229,7 +3493,7 @@ public static class StackToSolidWorks
             double mass;
             docs.Add(BuildSubAssembly(sw, asmTpl, bi, file, "Chimney base: base plate, chair (gussets, top plate), foundation bolts and anchor plates", d, out mass));
             files.Add(file);
-            double ev = 0; foreach (double v in BaseVolumes(d)) ev += v;
+            double ev = baseExtraVol; foreach (double v in BaseVolumes(d)) ev += v;
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Base|" + F(Layout(d).ElBoltBottom, 3) + "|" + F(Layout(d).ElBoltTop, 3));
         }
 
