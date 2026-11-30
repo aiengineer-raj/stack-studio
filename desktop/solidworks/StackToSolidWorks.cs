@@ -2247,16 +2247,20 @@ public static class StackToSolidWorks
     }
     // Hex nut at the first bolt position, bottom face at elevation z: hexagon with the bolt hole, its corners turned off
     // at 30 degrees top and bottom as on a real nut.
-    static void HexNut(NewPartCtx c, BaseChair b, double[] nd, double z)
+    static void HexNut(NewPartCtx c, BaseChair b, double[] nd, double z) { HexAt(c, b.Pcd, b.BoltD, b.BoltN, nd[0], nd[1], z, true, "Hex nut"); }
+    // Hexagon (a nut, with its hole, or a bolt head) at the first of n holes on a PCD (mm), height hMm from elevation z,
+    // across flats afMm, corners turned off at 30 degrees top and bottom.
+    static void HexAt(NewPartCtx c, double pcdMm, double dMm, int n, double afMm, double hMm, double z, bool hole, string name)
     {
-        double af = nd[0] / 1000.0, m = nd[1] / 1000.0, ac = af / Math.Cos(Math.PI / 6), rp = b.Pcd / 2000.0;
-        ExtrudeAt(c.Doc, c.Planes[1], z, m, true, "Hex nut", delegate (SketchManager s2)
+        double af = afMm / 1000.0, m = hMm / 1000.0, ac = af / Math.Cos(Math.PI / 6), rp = pcdMm / 2000.0;
+        double[] refPt = At(c.Fr, 1, 0, 0);
+        ExtrudeAt(c.Doc, c.Planes[1], z, m, true, name, delegate (SketchManager s2)
         {
-            double a0 = BoltA0(c.Fr, s2, b);
+            double a0 = SketchAngle(s2, refPt) + Math.PI / n;
             var pts = new double[6][];
             for (int k = 0; k < 6; k++) { double a = Math.PI / 6 + k * Math.PI / 3; pts[k] = new[] { rp + ac / 2 * Math.Cos(a), ac / 2 * Math.Sin(a) }; }
             Rotated(s2, a0, pts);
-            s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, b.BoltD / 2000.0);
+            if (hole) s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, dMm / 2000.0);
         }, c.Up);
         try
         {
@@ -2270,7 +2274,8 @@ public static class StackToSolidWorks
             double r0 = 0.475 * af, r1 = ac / 2 + 0.001, h = (r1 - r0) * Math.Tan(Math.PI / 6);
             double[] cl0 = P(rp, z - 0.01), cl1 = P(rp, z + m + 0.01);
             sk.CreateCenterLine(cl0[0], cl0[1], 0, cl1[0], cl1[1], 0);
-            PolyS(sk, new[] { P(rp + r0, z + m), P(rp + r1, z + m), P(rp + r1, z + m - h) });
+            // a nut is chamfered both ends; a bolt head only on its outer (lower) end, its bearing face sits on the washer
+            if (hole) PolyS(sk, new[] { P(rp + r0, z + m), P(rp + r1, z + m), P(rp + r1, z + m - h) });
             PolyS(sk, new[] { P(rp + r0, z), P(rp + r1, z + h), P(rp + r1, z) });
             sk.AddToDB = false;
             Feature csk = CloseSketch(doc, "Nut chamfer");
@@ -2279,10 +2284,75 @@ public static class StackToSolidWorks
             Feature cut = doc.FeatureManager.FeatureRevolve2(true, true, false, true, false, false,
                 (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind, 2 * Math.PI, 0,
                 false, false, 0, 0, 0, 0, 0, true, true, true);
-            if (cut == null) Log("  nut chamfer not made");
+            if (cut == null) Log("  " + name + ": chamfer not made");
             else cut.Name = "Nut chamfer";
         }
         catch (Exception ex) { Log("  nut chamfer: " + ex.Message); }
+    }
+    static void WasherAt(NewPartCtx c, double pcdMm, double dMm, int n, double odMm, double tMm, double z)
+    {
+        double[] refPt = At(c.Fr, 1, 0, 0), rp = { pcdMm / 2000.0 };
+        ExtrudeAt(c.Doc, c.Planes[1], z, tMm / 1000.0, true, "Washer", delegate (SketchManager s2)
+        {
+            double a0 = SketchAngle(s2, refPt) + Math.PI / n;
+            s2.CreateCircleByRadius(rp[0] * Math.Cos(a0), rp[0] * Math.Sin(a0), 0, odMm / 2000.0);
+            s2.CreateCircleByRadius(rp[0] * Math.Cos(a0), rp[0] * Math.Sin(a0), 0, (dMm + (dMm >= 24 ? 2 : 1)) / 2000.0);
+        }, c.Up);
+    }
+    // Bolts, washers and nuts of a flange joint (the joint face at fl.El; the two rings fl.T each side): hex head
+    // underneath (IS 1364-1 head, height 0.625 d), a washer under the head and under the nut, the nut on top and two
+    // pitches of thread standing proud. Each is its own part at the first hole; instances at every hole.
+    // Returns the instances and their total volume.
+    static List<Inst> FlangeBoltParts(ISldWorks sw, string template, Data d, Flange fl, string dir, string stem, List<ModelDoc2> docs, out double vtot)
+    {
+        var inst = new List<Inst>();
+        vtot = 0;
+        double dB = fl.Bolt > 0 ? fl.Bolt : 16, t = fl.T / 1000.0, p = CoarsePitch(dB);
+        double[] nd = NutDims(dB);
+        double w = nd[3] / 1000.0, m = nd[1] / 1000.0, k = 0.625 * dB / 1000.0;
+        double zLo = fl.El - t - w;                       // under the head's washer = under side of the shank
+        double len = Math.Ceiling((2 * t + 2 * w + m + 2 * p / 1000.0) * 200) / 200;   // round up to 5 mm
+        string tag = " EL " + F(fl.El, 3);
+        double vol;
+        string f;
+        // bolt: head below, shank up through both rings
+        {
+            NewPartCtx c = NewPart(sw, template);
+            double[] refPt = At(c.Fr, 1, 0, 0);
+            ExtrudeAt(c.Doc, c.Planes[1], zLo, len, true, "Shank", delegate (SketchManager s2)
+            {
+                double a0 = SketchAngle(s2, refPt) + Math.PI / fl.N, rp = fl.Pcd / 2000.0;
+                s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, dB / 2000.0);
+            }, c.Up);
+            HexAt(c, fl.Pcd, dB, fl.N, nd[0], k * 1000, zLo - k, false, "Bolt head");
+            BoltThread(c, dB, zLo + len, Math.Min(len, (2 * dB + 6) / 1000.0));
+            f = Path.Combine(dir, stem + " - Flange bolt M" + Mm(dB) + "x" + Mm(len * 1000) + tag + ".SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Hex bolt (IS 1364-1)", "M" + Mm(dB) + " x " + Mm(len * 1000) + " LG", out vol);
+            docs.Add(c.Doc);
+            for (int i = 0; i < fl.N; i++) inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 0));
+            vtot += vol * fl.N;
+        }
+        // washers: one under the head, one under the nut (same part)
+        {
+            NewPartCtx c = NewPart(sw, template);
+            WasherAt(c, fl.Pcd, dB, fl.N, nd[2], nd[3], zLo);
+            f = Path.Combine(dir, stem + " - Washer M" + Mm(dB) + tag + ".SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Plain washer (IS 2016)", "M" + Mm(dB) + ", OD " + Mm(nd[2]) + " x " + Mm(nd[3]) + " THK", out vol);
+            docs.Add(c.Doc);
+            for (int i = 0; i < fl.N; i++) { inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 0)); inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 2 * t + w)); }
+            vtot += vol * fl.N * 2;
+        }
+        // nut on top of the upper washer
+        {
+            NewPartCtx c = NewPart(sw, template);
+            HexAt(c, fl.Pcd, dB, fl.N, nd[0], nd[1], fl.El + t + w, true, "Hex nut");
+            f = Path.Combine(dir, stem + " - Hex nut M" + Mm(dB) + tag + ".SLDPRT");
+            FinishPart(sw, c.Doc, d, f, "Hex nut (IS 1364-3)", "M" + Mm(dB) + ", " + Mm(nd[0]) + " A/F x " + Mm(nd[1]) + " HT", out vol);
+            docs.Add(c.Doc);
+            for (int i = 0; i < fl.N; i++) inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 0));
+            vtot += vol * fl.N;
+        }
+        return inst;
     }
     static Body2 BodyOfDoc(ModelDoc2 doc)
     {
@@ -3479,11 +3549,19 @@ public static class StackToSolidWorks
             }
             if (s.Bottom != null) inst.Add(new Inst(flangePart(s.Bottom), 0, 0));
             if (s.Top != null) inst.Add(new Inst(flangePart(s.Top), 0, -s.Top.T / 1000.0));
+            // the joint's bolts, washers and nuts go with the section below the joint
+            double boltVol = 0;
+            if (s.Top != null && s.Top.N > 0)
+            {
+                Log("Flange bolts at EL " + F(s.Top.El, 3));
+                try { inst.AddRange(FlangeBoltParts(sw, partTpl, d, s.Top, dir, stem, docs, out boltVol)); }
+                catch (Exception ex) { Log(" flange bolts failed: " + ex.Message); sheetNotes.Add("Flange bolts at EL " + F(s.Top.El, 3) + " not modelled (" + ex.Message + ")"); boltVol = 0; }
+            }
             string file = Path.Combine(dir, stem + " - S" + s.No + ".SLDASM");
             double mass;
             docs.Add(BuildSubAssembly(sw, asmTpl, inst, file, "Chimney shell section " + s.No + ", EL " + F(s.ElBottom, 3) + " to " + F(s.ElTop, 3) + " m", d, out mass));
             files.Add(file);
-            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + SectionPartsVolume(s).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + (SectionPartsVolume(s) + boltVol).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
         }
 
         if (d.Base != null && want("base"))
