@@ -2317,6 +2317,32 @@ public static class StackToSolidWorks
     // underneath (IS 1364-1 head, height 0.625 d), a washer under the head and under the nut, the nut on top and two
     // pitches of thread standing proud. Each is its own part at the first hole; instances at every hole.
     // Returns the instances and their total volume.
+    // Flange bolts, washers and nuts of the same size are one part file for the whole chimney (one parts-list row
+    // with the total quantity): the first joint builds it at that joint's PCD and level; the other joints place the
+    // same file, turned to their holes and moved out to their PCD and up to their level.
+    class FastenerRef { public string File; public double Rp0, Z0, Phi0, Vol; }
+    static Dictionary<string, FastenerRef> fastenerCache = new Dictionary<string, FastenerRef>();
+    // Angle of the part's single piece (at the first hole) about the stack axis, measured from Ex towards En.
+    static double PieceAngle(ModelDoc2 doc, Frame fr)
+    {
+        Body2 b = BodyOfDoc(doc);
+        var bx = b == null ? null : b.GetBodyBox() as double[];
+        if (bx == null || bx.Length < 6) return double.NaN;
+        double[] c = Sub(new[] { (bx[0] + bx[3]) / 2, (bx[1] + bx[4]) / 2, (bx[2] + bx[5]) / 2 }, fr.O);
+        return Math.Atan2(Dot(c, Unit(fr.En)), Dot(c, Unit(fr.Ex)));
+    }
+    // n instances of a cached fastener for a joint of n holes on PCD pcdMm, its reference level moved to z
+    static void PlaceFastener(List<Inst> inst, FastenerRef r, int n, double pcdMm, double z, double extraDz)
+    {
+        double s = Math.Sign(r.Phi0) == 0 ? 1 : Math.Sign(r.Phi0), rp = pcdMm / 2000.0;
+        for (int i = 0; i < n; i++)
+        {
+            double th = s * Math.PI / n + 2 * Math.PI * i / n, rot = th - r.Phi0;
+            var it = new Inst(r.File, rot, z - r.Z0 + extraDz);
+            it.Ta = (rp - r.Rp0) * Math.Cos(th); it.Tb = (rp - r.Rp0) * Math.Sin(th);
+            inst.Add(it);
+        }
+    }
     static List<Inst> FlangeBoltParts(ISldWorks sw, string template, Data d, Flange fl, string dir, string stem, List<ModelDoc2> docs, out double vtot)
     {
         var inst = new List<Inst>();
@@ -2326,46 +2352,62 @@ public static class StackToSolidWorks
         double w = nd[3] / 1000.0, m = nd[1] / 1000.0, k = 0.625 * dB / 1000.0;
         double zLo = fl.El - t - w;                       // under the head's washer = under side of the shank
         double len = Math.Ceiling((2 * t + 2 * w + m + 2 * p / 1000.0) * 200) / 200;   // round up to 5 mm
-        string tag = " EL " + F(fl.El, 3);
-        double vol;
+        double rp = fl.Pcd / 2000.0, vol;
         string f;
+        FastenerRef r;
         // bolt: head below, shank up through both rings
+        string key = "bolt M" + Mm(dB) + "x" + Mm(len * 1000);
+        if (!fastenerCache.TryGetValue(key, out r))
         {
             NewPartCtx c = NewPart(sw, template);
             double[] refPt = At(c.Fr, 1, 0, 0);
             ExtrudeAt(c.Doc, c.Planes[1], zLo, len, true, "Shank", delegate (SketchManager s2)
             {
-                double a0 = SketchAngle(s2, refPt) + Math.PI / fl.N, rp = fl.Pcd / 2000.0;
+                double a0 = SketchAngle(s2, refPt) + Math.PI / fl.N;
                 s2.CreateCircleByRadius(rp * Math.Cos(a0), rp * Math.Sin(a0), 0, dB / 2000.0);
             }, c.Up);
             HexAt(c, fl.Pcd, dB, fl.N, nd[0], k * 1000, zLo - k, false, "Bolt head");
             BoltThread(c, dB, zLo + len, Math.Min(len, (2 * dB + 6) / 1000.0));
-            f = Path.Combine(dir, stem + " - Flange bolt M" + Mm(dB) + "x" + Mm(len * 1000) + tag + ".SLDPRT");
+            double phi = PieceAngle(c.Doc, c.Fr);
+            f = Path.Combine(dir, stem + " - Flange bolt M" + Mm(dB) + "x" + Mm(len * 1000) + ".SLDPRT");
             FinishPart(sw, c.Doc, d, f, "Hex bolt (IS 1364-1)", "M" + Mm(dB) + " x " + Mm(len * 1000) + " LG", out vol);
             docs.Add(c.Doc);
-            for (int i = 0; i < fl.N; i++) inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 0));
-            vtot += vol * fl.N;
+            r = new FastenerRef { File = f, Rp0 = rp, Z0 = zLo, Phi0 = double.IsNaN(phi) ? Math.PI / fl.N : phi, Vol = vol };
+            fastenerCache[key] = r;
         }
+        PlaceFastener(inst, r, fl.N, fl.Pcd, zLo, 0);
+        vtot += r.Vol * fl.N;
         // washers: one under the head, one under the nut (same part)
+        key = "washer M" + Mm(dB);
+        if (!fastenerCache.TryGetValue(key, out r))
         {
             NewPartCtx c = NewPart(sw, template);
             WasherAt(c, fl.Pcd, dB, fl.N, nd[2], nd[3], zLo);
-            f = Path.Combine(dir, stem + " - Washer M" + Mm(dB) + tag + ".SLDPRT");
+            double phi = PieceAngle(c.Doc, c.Fr);
+            f = Path.Combine(dir, stem + " - Flange washer M" + Mm(dB) + ".SLDPRT");
             FinishPart(sw, c.Doc, d, f, "Plain washer (IS 2016)", "M" + Mm(dB) + ", OD " + Mm(nd[2]) + " x " + Mm(nd[3]) + " THK", out vol);
             docs.Add(c.Doc);
-            for (int i = 0; i < fl.N; i++) { inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 0)); inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 2 * t + w)); }
-            vtot += vol * fl.N * 2;
+            r = new FastenerRef { File = f, Rp0 = rp, Z0 = zLo, Phi0 = double.IsNaN(phi) ? Math.PI / fl.N : phi, Vol = vol };
+            fastenerCache[key] = r;
         }
+        PlaceFastener(inst, r, fl.N, fl.Pcd, zLo, 0);
+        PlaceFastener(inst, r, fl.N, fl.Pcd, zLo, 2 * t + w);
+        vtot += r.Vol * fl.N * 2;
         // nut on top of the upper washer
+        key = "nut M" + Mm(dB);
+        if (!fastenerCache.TryGetValue(key, out r))
         {
             NewPartCtx c = NewPart(sw, template);
             HexAt(c, fl.Pcd, dB, fl.N, nd[0], nd[1], fl.El + t + w, true, "Hex nut");
-            f = Path.Combine(dir, stem + " - Hex nut M" + Mm(dB) + tag + ".SLDPRT");
+            double phi = PieceAngle(c.Doc, c.Fr);
+            f = Path.Combine(dir, stem + " - Flange nut M" + Mm(dB) + ".SLDPRT");
             FinishPart(sw, c.Doc, d, f, "Hex nut (IS 1364-3)", "M" + Mm(dB) + ", " + Mm(nd[0]) + " A/F x " + Mm(nd[1]) + " HT", out vol);
             docs.Add(c.Doc);
-            for (int i = 0; i < fl.N; i++) inst.Add(new Inst(f, 2 * Math.PI * i / fl.N, 0));
-            vtot += vol * fl.N;
+            r = new FastenerRef { File = f, Rp0 = rp, Z0 = fl.El + t + w, Phi0 = double.IsNaN(phi) ? Math.PI / fl.N : phi, Vol = vol };
+            fastenerCache[key] = r;
         }
+        PlaceFastener(inst, r, fl.N, fl.Pcd, fl.El + t + w, 0);
+        vtot += r.Vol * fl.N;
         return inst;
     }
     static double LongestStraightEdge(Body2 b)
@@ -3532,6 +3574,7 @@ public static class StackToSolidWorks
         // Shell sections: each zone a rolled sheet-metal plate, each flange joint one ring part used twice (top of the
         // lower section, turned upside down by moving it down its thickness; bottom of the upper), one sub-assembly per section.
         sheetNotes.Clear();
+        fastenerCache.Clear();
         // A many-body part (platform, ladder, accessory, staircase, strakes) turned into separate parts and a sub-assembly.
         // If SOLIDWORKS refuses, the many-body part is kept and the summary says so.
         Func<ModelDoc2, string, string, double, double> split = delegate (ModelDoc2 multi, string multiFile, string desc, double massIn)

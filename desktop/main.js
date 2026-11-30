@@ -580,7 +580,9 @@ async function buildSolidWorksModel() {
   const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
   const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
   const smNotes = lines.filter((l) => l.startsWith('NOTE|'));
-  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.02;   // 0.02 %: the rolled shell plates leave a 0.2 mm seam
+  // the sections' own expected steel: shell, flanges and the flange joints' bolts, washers and nuts
+  const secExpKg = parts.filter((p) => /^\d/.test(p.no)).reduce((s, p) => s + p.expected * rho, 0);
+  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), secExpKg + baseExpKg + platExpKg + ladExpKg)) < 0.02;   // 0.02 %: the rolled shell plates leave a 0.2 mm seam
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',

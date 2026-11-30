@@ -224,7 +224,8 @@ public static class VedaGA
         return "SCALE 1:" + (Math.Abs(n - Math.Round(n)) < 1e-6 ? Math.Round(n).ToString(IC) : n.ToString("0.##", IC));
     }
 
-    static void Label(ModelDoc2 doc, View v, string text)
+    static void Label(ModelDoc2 doc, View v, string text) { Label(doc, v, text, 0.006); }
+    static void Label(ModelDoc2 doc, View v, string text, double below)
     {
         var o = (double[])v.GetOutline();
         doc.ClearSelection2(true);
@@ -236,7 +237,7 @@ public static class VedaGA
         ann.SetTextFormat(0, false, tf);
         note.SetTextJustification((int)swTextJustification_e.swTextJustificationCenter);
         ann.SetLeader3((int)swLeaderStyle_e.swNO_LEADER, 0, true, false, false, false);
-        ann.SetPosition2((o[0] + o[2]) / 2, o[1] - 0.006, 0);
+        ann.SetPosition2((o[0] + o[2]) / 2, o[1] - below, 0);
         doc.ClearSelection2(true);
     }
 
@@ -295,10 +296,9 @@ public static class VedaGA
         SetScale(doc, elev, nElev);
         double[] sb = ToSheet(mu, elev, pBot), st = ToSheet(mu, elev, pTop);
         if (st[1] < sb[1]) { elev.Angle = Math.PI; doc.EditRebuild3(); }
-        Move(elev, mu, pBot, ex, 0.060);
+        Move(elev, mu, pBot, ex, 0.090);   // room under the base for its balloons and the label
         sheet.SetScale(1, nElev, false, false);
         doc.EditRebuild3();
-        Label(doc, elev, "ELEVATION");
 
         // Parts-only bill of materials, top right: item no., description, qty, size, material, weight
         string bomTpl = BomTemplate(sw);
@@ -320,8 +320,26 @@ public static class VedaGA
                     (int)swInsertTableColumnWidthStyle_e.swInsertColumn_DefaultWidth))
                     bomAnn.SetColumnCustomProperty(at, col[1]);
             }
-            double[] wd = { 0.012, 0.080, 0.010, 0.090, 0.026, 0.022 };
+            double[] wd = { 0.011, 0.085, 0.010, 0.105, 0.025, 0.022 };
             for (int c = 0; c < tbl.ColumnCount && c < wd.Length; c++) tbl.SetColumnWidth(c, wd[c], 0);
+            // one line per row in small text, so a long list stays above the title block
+            double room2 = h - 0.010 - 0.085, txt = 0.0025;
+            for (int pass = 0; pass < 3; pass++)
+            {
+                try
+                {
+                    var tf = (TextFormat)tbl.GetTextFormat();
+                    tf.CharHeight = txt; tf.TypeFaceName = "Arial";
+                    tbl.SetTextFormat(false, tf);
+                }
+                catch (Exception) { }
+                doc.EditRebuild3();
+                double tot = 0;
+                for (int i = 0; i < tbl.RowCount; i++) { try { tot += tbl.GetRowHeight(i); } catch (Exception) { } }
+                log.AppendLine(string.Format(IC, "parts list text {0:0.0} mm, height {1:0} mm (room {2:0})", txt * 1000, tot * 1000, room2 * 1000));
+                if (tot <= room2 || tot <= 0) break;
+                txt = Math.Max(0.0016, txt * room2 / tot * 0.97);
+            }
             tbl.Title = "PARTS LIST";
             tbl.TitleVisible = true;
             rows = tbl.RowCount - 1;
@@ -330,10 +348,9 @@ public static class VedaGA
         log.AppendLine("parts list " + rows + " rows" + (bomName == "" ? "" : " (" + bomName + ")"));
 
         // Detail views: the base, the lowest flange joint and the first platform, found from the top-level parts
-        double rShell = 0, zJoint = double.NaN, zP = double.NaN, pW = 0, pH = 0, bW = 0, bH = 0;
-        double[] baseC = null;
+        double rShell = 0, zJoint = double.NaN, rFl = 0, zP = double.NaN, pW = 0, pH = 0, bW = 0, bH = 0;
+        double[] baseC = null, ladC = null;
         var comps = ((AssemblyDoc)asm).GetComponents(true) as object[];
-        double zS1Top = double.NaN;
         if (comps != null)
             foreach (object o in comps)
             {
@@ -343,12 +360,43 @@ public static class VedaGA
                 if (b == null || b.Length < 6) continue;
                 string nm = c.Name2 ?? "";
                 double half = 0; for (int k = 0; k < 3; k++) if (k != up) half = Math.Max(half, (b[k + 3] - b[k]) / 2);
-                if (nm.Contains(" - Base-")) { baseC = new[] { (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2 }; bW = half; bH = b[up + 3] - b[up]; }
-                else if (nm.Contains(" - S1-")) { zS1Top = b[up + 3]; }
+                double[] mid = { (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2 };
+                if (nm.Contains(" - Base-")) { baseC = mid; bW = half; bH = b[up + 3] - b[up]; }
                 else if (nm.Contains(" - S2-")) { rShell = rShell == 0 ? half : Math.Min(rShell, half); }
-                else if (nm.Contains(" - P1-")) { zP = (b[up] + b[up + 3]) / 2; pW = half; pH = b[up + 3] - b[up]; }
+                else if (nm.Contains(" - P1-")) { zP = mid[up]; pW = half; pH = b[up + 3] - b[up]; }
+                else if (nm.Contains(" - Ladder-")) ladC = mid;
             }
-        zJoint = zS1Top;
+        // the lowest flange joint, from the flange ring parts themselves (inside the section sub-assemblies)
+        var all2 = ((AssemblyDoc)asm).GetComponents(false) as object[];
+        if (all2 != null)
+        {
+            double lowest = double.MaxValue;
+            var zs = new Dictionary<string, List<double>>();
+            var rs = new Dictionary<string, double>();
+            foreach (object o in all2)
+            {
+                var c = o as Component2;
+                if (c == null) continue;
+                string pn = Path.GetFileNameWithoutExtension(c.GetPathName() ?? "");
+                int at = pn.IndexOf(" - Flange EL ", StringComparison.Ordinal);
+                if (at < 0) continue;
+                var b = c.GetBox(false, false) as double[];
+                if (b == null || b.Length < 6) continue;
+                double el;
+                if (!double.TryParse(pn.Substring(at + 13), NumberStyles.Float, IC, out el)) continue;
+                if (!zs.ContainsKey(pn)) { zs[pn] = new List<double>(); rs[pn] = 0; }
+                zs[pn].Add((b[up] + b[up + 3]) / 2);
+                for (int k = 0; k < 3; k++) if (k != up) rs[pn] = Math.Max(rs[pn], (b[k + 3] - b[k]) / 2);
+                if (el < lowest) lowest = el;
+            }
+            foreach (string pn in zs.Keys)
+            {
+                double el; double.TryParse(pn.Substring(pn.IndexOf(" - Flange EL ", StringComparison.Ordinal) + 13), NumberStyles.Float, IC, out el);
+                if (Math.Abs(el - lowest) > 1e-6) continue;
+                double sum = 0; foreach (double z in zs[pn]) sum += z;
+                zJoint = sum / zs[pn].Count; rFl = rs[pn];
+            }
+        }
         // The lateral model direction that runs across the sheet in the elevation, pointing right
         double[] dir = new double[3];
         {
@@ -361,21 +409,24 @@ public static class VedaGA
                 if (Math.Abs(dx) > Math.Abs(best)) { best = dx; dir = new double[3]; dir[k] = Math.Sign(dx); }
             }
         }
+        // details on the side of the shell away from the ladder, so the ladder does not hide the joint
+        double side = 1;
+        if (ladC != null) { double sl = 0; for (int k = 0; k < 3; k++) sl += (ladC[k] - pBot[k]) * dir[k]; if (sl > 0.01) side = -1; }
         var details = new List<object[]>();   // target point, model radius, label
         if (baseC != null) details.Add(new object[] { baseC, Math.Max(0.3, 0.55 * Math.Max(2 * bW, bH)), "BASE" });
-        if (!double.IsNaN(zJoint) && rShell > 0)
+        if (!double.IsNaN(zJoint) && rFl > 0)
         {
-            double[] t = (double[])pBot.Clone(); t[up] = zJoint; for (int k = 0; k < 3; k++) t[k] += dir[k] * rShell * 0.95;
-            details.Add(new object[] { t, 0.22, "FLANGE JOINT" });
+            double[] t = (double[])pBot.Clone(); t[up] = zJoint; for (int k = 0; k < 3; k++) t[k] += side * dir[k] * (rFl - 0.06);
+            details.Add(new object[] { t, 0.20, "FLANGE JOINT" });
         }
         if (!double.IsNaN(zP) && pW > 0)
         {
             double r0 = rShell > 0 ? rShell : 0.5 * pW;
-            double[] t = (double[])pBot.Clone(); t[up] = zP; for (int k = 0; k < 3; k++) t[k] += dir[k] * (r0 + pW) / 2;
+            double[] t = (double[])pBot.Clone(); t[up] = zP; for (int k = 0; k < 3; k++) t[k] += side * dir[k] * (r0 + pW) / 2;
             details.Add(new object[] { t, Math.Max(0.4, 0.6 * Math.Max(pW - r0 + 0.3, pH)), "PLATFORM" });
         }
         // free area for details: between the elevation and the parts list, stacked from the top
-        double colX0 = ex + 0.06, colX1 = w - 0.010 - 0.240;
+        double colX0 = ex + 0.06, colX1 = w - 0.010 - 0.270;
         if (colX1 - colX0 < 0.15) colX1 = colX0 + 0.15;
         double room = Math.Min(colX1 - colX0, (h - 0.12) / Math.Max(1, details.Count)) * 1000 * 0.8;
         var dviews = new List<View>();
@@ -423,6 +474,8 @@ public static class VedaGA
             log.AppendLine("balloons " + v.GetName2() + ": " + k2);
         }
         doc.ClearSelection2(true);
+        dd.ActivateSheet(sheetName);
+        Label(doc, elev, "ELEVATION", 0.050);   // below the base's balloons
         doc.ForceRebuild3(false);
         dd.ActivateSheet(firstName);
         return "PARTS|" + rows + "|" + dviews.Count + "|" + nBalloons + "\n" + log.ToString();
