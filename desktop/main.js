@@ -303,7 +303,7 @@ function solidWorksData(cad, asmFile, materialDb, ga) {
           const head = [tx(a.part), tx(q.name), tx(q.desc)];
           const poly = (q.poly || []).map((p) => n(p[0]) + ',' + n(p[1])).join('|');
           if (q.k === 'slab') lines.push('accslab=' + head.concat([q.th, q.v0, q.v1].map(n), [poly]).join(';'));
-          else if (q.k === 'rad') lines.push('accrad=' + head.concat([q.th, q.z, q.r0, q.len, q.od, q.id].map(n)).join(';'));
+          else if (q.k === 'rad' || q.k === 'cut') lines.push((q.k === 'cut' ? 'acccut=' : 'accrad=') + head.concat([q.th, q.z, q.r0, q.len, q.od, q.id || 0].concat(q.v ? [q.v] : []).map(n)).join(';'));
           else if (q.k === 'vcyl') lines.push('accvcyl=' + head.concat([q.th, q.u, q.z0, q.z1, q.od, q.id].map(n)).join(';'));
           else if (q.k === 'rev') lines.push('accrev=' + head.concat([poly]).join(';'));
         }

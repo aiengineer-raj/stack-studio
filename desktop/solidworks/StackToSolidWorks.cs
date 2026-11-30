@@ -45,7 +45,7 @@ public static class StackToSolidWorks
     public class Stair { public double Bottom, Rise, A0, DA; public int N; }
     // Accessory part made of simple pieces (see compose.js accessoryParts): Kind slab / rad / vcyl / rev; angles in deg from
     // the ladder line, lengths in m. Slab: Poly (r, z) in the plane through the axis at Th, from V0 to V1 across it.
-    public class AccPiece { public string Kind, Name, Desc; public double Th, V0, V1, Z, R0, Len, Od, Id, U, Z0, Z1; public List<double[]> Poly = new List<double[]>(); }
+    public class AccPiece { public string Kind, Name, Desc; public double Th, V0, V1, Z, R0, Len, Od, Id, U, Z0, Z1, V; public List<double[]> Poly = new List<double[]>(); }
     public class AccPart { public string Name, Desc; public double Z0, Z1; public List<AccPiece> Pieces = new List<AccPiece>(); }
     public class Strakes { public int Rails; public double Width, T, Pitch, From, A0; public List<double[]> Pieces = new List<double[]>(); }   // piece: z0, z1 (m), od0, od1 (mm)
     public class Data
@@ -119,7 +119,11 @@ public static class StackToSolidWorks
                 if (ap == null || f.Length < 4) throw new Exception("Accessory piece before its part: " + line);
                 var q = new AccPiece { Name = f[1], Desc = f[2] };
                 if (key == "accslab" && f.Length == 7) { q.Kind = "slab"; q.Th = Num(f[3]); q.V0 = Num(f[4]); q.V1 = Num(f[5]); q.Poly = poly(f[6]); }
-                else if (key == "accrad" && f.Length == 9) { q.Kind = "rad"; q.Th = Num(f[3]); q.Z = Num(f[4]); q.R0 = Num(f[5]); q.Len = Num(f[6]); q.Od = Num(f[7]); q.Id = Num(f[8]); }
+                else if ((key == "accrad" || key == "acccut") && (f.Length == 9 || f.Length == 10))
+                {   // radial tube / rod (id 0 solid, id < 0: hexagon -id across flats) or a radial hole cut; optional sideways offset
+                    q.Kind = key == "acccut" ? "radcut" : "rad"; q.Th = Num(f[3]); q.Z = Num(f[4]); q.R0 = Num(f[5]); q.Len = Num(f[6]); q.Od = Num(f[7]); q.Id = Num(f[8]);
+                    q.V = f.Length == 10 ? Num(f[9]) : 0;
+                }
                 else if (key == "accvcyl" && f.Length == 9) { q.Kind = "vcyl"; q.Th = Num(f[3]); q.U = Num(f[4]); q.Z0 = Num(f[5]); q.Z1 = Num(f[6]); q.Od = Num(f[7]); q.Id = Num(f[8]); }
                 else if (key == "accrev" && f.Length == 4) { q.Kind = "rev"; q.Poly = poly(f[3]); }
                 else throw new Exception("Bad accessory line: " + line);
@@ -930,7 +934,7 @@ public static class StackToSolidWorks
                     s2.CreateCircleByRadius(b.Pcd / 2000.0 * Math.Cos(a), b.Pcd / 2000.0 * Math.Sin(a), 0, b.BoltD / 2000.0);
                 }
             }, up);
-        ExtrudeAt(doc, top, L.ElBoltBottom, b.AnchorT / 1000.0, true, "Anchor plate",
+        ExtrudeAt(doc, top, L.ElBoltBottom + AnchorUp, b.AnchorT / 1000.0, true, "Anchor plate",
             delegate (SketchManager s2)
             {
                 double a0 = boltA0(s2), h = b.AnchorSide / 2000.0, rp = b.Pcd / 2000.0;
@@ -1329,6 +1333,8 @@ public static class StackToSolidWorks
     // Member along the radial line at angle th: section drawn in the plane through the axis square to the line
     // (x = across the line, towards th + 90 deg; y = elevation), extruded from radius r0 by len. Direction checked.
     static Feature RadialMember(ModelDoc2 doc, Feature front, Feature axis, Frame fr, double th, double r0, double len, string name, Platform p, Action<SketchManager, Func<double, double, double[]>> draw)
+    { return RadialMember(doc, front, axis, fr, th, r0, len, name, p, draw, 0); }
+    static Feature RadialMember(ModelDoc2 doc, Feature front, Feature axis, Frame fr, double th, double r0, double len, string name, Platform p, Action<SketchManager, Func<double, double, double[]>> draw, double across)
     {
         OpenAxialSketch(doc, front, axis, fr, th + Math.PI / 2, name);
         SketchManager sk = doc.SketchManager;
@@ -1337,6 +1343,7 @@ public static class StackToSolidWorks
         sk.AddToDB = false;
         Feature rsk = CloseSketch(doc, name);
         double[] want = At(fr, r0 + len / 2, th, 0);
+        if (across != 0) { double[] sd = Sub(At(fr, across, th + Math.PI / 2, 0), At(fr, 0, th, 0)); want = new[] { want[0] + sd[0], want[1] + sd[1], want[2] + sd[2] }; }
         string tried = "";
         foreach (int combo in new[] { 0, 3, 1, 2 })
         {
@@ -1357,6 +1364,35 @@ public static class StackToSolidWorks
             Delete(doc, e);
         }
         throw new Exception("Could not place " + name + " of platform " + p.No + " (off by" + tried + " m).");
+    }
+    // A round hole along the radial line th (sideways v, at elevation z) through whatever lies between r0 and r0 + len:
+    // a cut extrusion, tried both ways and checked by the volume it removes.
+    static void RadialHole(ModelDoc2 doc, Feature front, Feature axis, Frame fr, double th, double r0, double len, double od, double v, double z, string name)
+    {
+        OpenAxialSketch(doc, front, axis, fr, th + Math.PI / 2, name);
+        SketchManager sk = doc.SketchManager;
+        sk.AddToDB = true;
+        double[] c = ToSketch(sk, At(fr, v, th + Math.PI / 2, z));
+        sk.CreateCircleByRadius(c[0], c[1], 0, od / 2);
+        sk.AddToDB = false;
+        Feature rsk = CloseSketch(doc, name);
+        double before = PartSolidVolume(doc), want = Math.PI / 4 * od * od * len;
+        string tried = "";
+        foreach (int combo in new[] { 0, 3, 1, 2 })
+        {
+            bool dir = (combo & 1) != 0, flipOff = (combo & 2) != 0;
+            doc.ClearSelection2(true);
+            rsk.Select2(false, 0);
+            Feature e = doc.FeatureManager.FeatureCut4(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, len, 0,
+                false, false, false, false, 0, 0, false, false, false, false, false, false, true, false, false, false,
+                (int)swStartConditions_e.swStartOffset, r0, flipOff, false);
+            if (e == null) { tried += " [none]"; continue; }
+            double removed = before - PartSolidVolume(doc);
+            if (Math.Abs(removed / want - 1) < 0.05) { e.Name = name; return; }
+            tried += " " + F(removed / want, 2);
+            Delete(doc, e);
+        }
+        throw new Exception("Could not cut " + name + " (removed / wanted:" + tried + ").");
     }
     static ModelDoc2 BuildPartPlatform(ISldWorks sw, string template, Data d, Platform p, string file, out double mass, out double volume)
     {
@@ -1515,6 +1551,7 @@ public static class StackToSolidWorks
         if (buildLog == null) return;
         try { File.AppendAllText(buildLog, DateTime.Now.ToString("HH:mm:ss") + "  " + what + System.Environment.NewLine); } catch (Exception) { }
     }
+    const double AnchorUp = 0.100;   // anchor plate 100 above the foundation bolt's end (Veda standard, as on the drawing)
     static List<string> sheetNotes = new List<string>();   // pieces SOLIDWORKS would not make in sheet metal (made solid instead)
     const double SeamGap = 0.0002;   // the rolled shell plates' longitudinal seam (0.2 mm, so the sheet metal profile is open)
     const double SeamAt = Math.PI / 2;   // seam at 90 deg
@@ -1571,11 +1608,99 @@ public static class StackToSolidWorks
         double mass = mp == null ? 0 : mp.Mass;
         volume = mp == null ? 0 : mp.Volume;
         Prop(pp, "Weight", F(mass, 1) + " kg");
+        FlatCheck(doc, pp, Path.GetFileNameWithoutExtension(file), volume);
         int errors = 0, warnings = 0;
         if (!doc.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
             (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
             throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + "). Is a file of that name open in SOLIDWORKS?");
         return mass;
+    }
+    // Sheet-metal parts: flattened once during the build to prove they flatten (as the shop will press Flatten),
+    // the flat blank measured and written to the part (FlatSize, FlatArea), then folded again. A part that does not
+    // flatten is reported. Parts without a flat pattern (sections, pipes, solids) are left alone.
+    static readonly List<string> flatFails = new List<string>();
+    static void FlatCheck(ModelDoc2 doc, CustomPropertyManager pp, string name, double volume)
+    {
+        Feature flat = null;
+        for (Feature f = (Feature)doc.FirstFeature(); f != null; f = (Feature)f.GetNextFeature())
+            if (f.GetTypeName2() == "FlatPattern") { flat = f; break; }
+        if (flat == null) return;
+        string what = "";
+        try
+        {
+            flat.SetSuppression2((int)swFeatureSuppressionAction_e.swUnSuppressFeature, (int)swInConfigurationOpts_e.swThisConfiguration, null);
+            doc.ForceRebuild3(false);
+            bool warn;
+            int err = flat.GetErrorCode2(out warn);
+            object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+            Body2 b = bs != null && bs.Length > 0 ? (Body2)bs[0] : null;
+            // flat = every planar face of the body parallel to one plane, and no curved faces but hole walls
+            double[] n0 = null; double big = 0, curvedArea = 0, area = 0;
+            if (b != null)
+                foreach (object fo in (object[])b.GetFaces())
+                {
+                    var fc = (Face2)fo; var sf = (Surface)fc.GetSurface(); double a = fc.GetArea(); area += a;
+                    if (sf.IsPlane()) { var pr = (double[])sf.PlaneParams; if (a > big) { big = a; n0 = new[] { pr[0], pr[1], pr[2] }; } }
+                    else curvedArea += a;
+                }
+            double t = 0;
+            if (n0 != null && b != null)
+            {
+                double lo = double.MaxValue, hi = double.MinValue;
+                foreach (object vo in (object[])b.GetVertices() ?? new object[0])
+                {
+                    var pt = (double[])((Vertex)vo).GetPoint(); double dd = pt[0] * n0[0] + pt[1] * n0[1] + pt[2] * n0[2];
+                    lo = Math.Min(lo, dd); hi = Math.Max(hi, dd);
+                }
+                t = hi - lo;
+            }
+            bool isFlat = err == 0 && b != null && n0 != null && t > 0 && volume / big > 0.7 * t && volume / big < 1.3 * t;
+            if (isFlat)
+            {
+                // blank size: extent along two directions in the flat plane (the longest straight edge and across it)
+                double[] u = null; double longest = 0;
+                foreach (object eo in (object[])b.GetEdges())
+                {
+                    var e = (Edge)eo; var cv = (Curve)e.GetCurve();
+                    if (cv == null || !cv.IsLine()) continue;
+                    var cp = (CurveParamData)e.GetCurveParams3(); var a0 = (double[])cp.StartPoint; var a1 = (double[])cp.EndPoint;
+                    double[] dv = { a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2] };
+                    double dn = dv[0] * n0[0] + dv[1] * n0[1] + dv[2] * n0[2];
+                    dv = new[] { dv[0] - dn * n0[0], dv[1] - dn * n0[1], dv[2] - dn * n0[2] };
+                    double L = Math.Sqrt(Dot(dv, dv));
+                    if (L > longest) { longest = L; u = new[] { dv[0] / L, dv[1] / L, dv[2] / L }; }
+                }
+                if (u == null) { u = Math.Abs(n0[0]) < 0.9 ? new[] { 1.0, 0, 0 } : new[] { 0, 1.0, 0 }; double dn = Dot(u, n0); u = Unit(new[] { u[0] - dn * n0[0], u[1] - dn * n0[1], u[2] - dn * n0[2] }); }
+                double[] w = Cross(n0, u);
+                double ulo = double.MaxValue, uhi = double.MinValue, wlo = double.MaxValue, whi = double.MinValue;
+                foreach (double[] dir in new[] { u, w })
+                    foreach (int sgn in new[] { 1, -1 })
+                    {
+                        double[] dd = { sgn * dir[0], sgn * dir[1], sgn * dir[2] };
+                        double ex, ey, ez;
+                        var ep = b.GetExtremePoint(dd[0], dd[1], dd[2], out ex, out ey, out ez) ? new[] { ex, ey, ez } : null;
+                        if (ep == null) continue;
+                        double proj = Dot(ep, dir);
+                        if (dir == u) { ulo = Math.Min(ulo, proj); uhi = Math.Max(uhi, proj); } else { wlo = Math.Min(wlo, proj); whi = Math.Max(whi, proj); }
+                    }
+                double L1 = Math.Max(uhi - ulo, whi - wlo), L2 = Math.Min(uhi - ulo, whi - wlo);
+                double flatArea = volume / t;   // the plate's area, holes deducted
+                Prop(pp, "FlatSize", Mm(L1 * 1000) + " x " + Mm(L2 * 1000) + " x " + Mm(t * 1000) + " THK");
+                Prop(pp, "FlatArea", F(flatArea, 3) + " m2");
+                what = "flattens: blank " + Mm(L1 * 1000) + " x " + Mm(L2 * 1000) + ", area " + F(flatArea, 3) + " m2";
+            }
+            else
+            {
+                what = "DOES NOT FLATTEN (error " + err + (b == null ? ", no body" : string.Format(IC, ", spread {0:0.0} mm vs {1:0.0} thick", t * 1000, big > 0 ? volume / big * 1000 : 0)) + ")";
+                flatFails.Add(name);
+            }
+        }
+        catch (Exception ex) { what = "flatten check failed: " + ex.Message; flatFails.Add(name); }
+        finally
+        {
+            try { flat.SetSuppression2((int)swFeatureSuppressionAction_e.swSuppressFeature, (int)swInConfigurationOpts_e.swThisConfiguration, null); doc.ForceRebuild3(false); } catch (Exception) { }
+        }
+        Log("    " + name + ": " + what);
     }
     // Level sketch at elevation y (side of the Top plane checked), left open; returns the plane.
     static Feature OpenLevelSketch(ModelDoc2 doc, Feature top, Frame fr, double y, string name)
@@ -2562,7 +2687,7 @@ public static class StackToSolidWorks
         }
         {
             NewPartCtx c = NewPart(sw, template);
-            SheetPlateAt(c, L.ElBoltBottom, b.AnchorT / 1000.0, true, "Anchor plate", delegate (SketchManager s2)
+            SheetPlateAt(c, L.ElBoltBottom + AnchorUp, b.AnchorT / 1000.0, true, "Anchor plate", delegate (SketchManager s2)
             {
                 double a0 = BoltA0(c.Fr, s2, b), h = b.AnchorSide / 2000.0, rp = b.Pcd / 2000.0;
                 Rotated(s2, a0, new[] { new[] { rp - h, -h }, new[] { rp + h, -h }, new[] { rp + h, h }, new[] { rp - h, h } });
@@ -2604,7 +2729,8 @@ public static class StackToSolidWorks
         switch (q.Kind)
         {
             case "slab": return PolyAreaRZ(q.Poly, out rb) * (q.V1 - q.V0);
-            case "rad": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * q.Len;
+            case "rad": return (q.Id < 0 ? Math.Sqrt(3) / 2 * q.Id * q.Id - Math.PI / 4 * q.Od * q.Od : Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id)) * q.Len;
+            case "radcut": return -Math.PI / 4 * q.Od * q.Od * q.Len;
             case "vcyl": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * (q.Z1 - q.Z0);
             case "rev":
                 {
@@ -2703,13 +2829,27 @@ public static class StackToSolidWorks
             }
             else if (q.Kind == "rad")
             {
-                double od = q.Od, id = q.Id, z = q.Z;
+                double od = q.Od, id = q.Id, z = q.Z, v = q.V;
                 f = RadialMember(doc, front, axis, fr, th, q.R0, q.Len, nm, dummy, delegate (SketchManager sk, Func<double, double, double[]> P)
                 {
-                    double[] c = P(0, z);
+                    if (id < 0)
+                    {   // hexagon (bolt head, nut, plug): -id across flats, flats top and bottom; od = the hole (0 = solid)
+                        double ac = -id / Math.Cos(Math.PI / 6) / 2;
+                        var pts = new double[6][];
+                        for (int i = 0; i < 6; i++) { double ang = i * Math.PI / 3; pts[i] = P(v + ac * Math.Cos(ang), z + ac * Math.Sin(ang)); }
+                        for (int i = 0; i < 6; i++) sk.CreateLine(pts[i][0], pts[i][1], 0, pts[(i + 1) % 6][0], pts[(i + 1) % 6][1], 0);
+                        if (od > 0) { double[] hc = P(v, z); sk.CreateCircleByRadius(hc[0], hc[1], 0, od / 2); }
+                        return;
+                    }
+                    double[] c = P(v, z);
                     sk.CreateCircleByRadius(c[0], c[1], 0, od / 2);
                     if (id > 0) sk.CreateCircleByRadius(c[0], c[1], 0, id / 2);
-                });
+                }, v);
+            }
+            else if (q.Kind == "radcut")
+            {
+                RadialHole(doc, front, axis, fr, th, q.R0, q.Len, q.Od, q.V, q.Z, nm);
+                continue;   // no body of its own; the pieces it passes through lose the hole
             }
             else if (q.Kind == "vcyl")
             {
@@ -3198,44 +3338,57 @@ public static class StackToSolidWorks
         { Feature e0 = Last(doc); if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0); }
         var info = new Dictionary<string, string[]>();
         double p = s.Pitch / 1000, w = s.Width / 1000;
+        int segNo = 0;
         for (int j = 0; j < s.Pieces.Count; j++)
         {
-            double[] q = s.Pieces[j];
-            double z0 = q[0], r0 = q[2] / 2000, rm = (q[2] + q[3]) / 4000 + w / 2;
-            double cosA = 2 * Math.PI * rm / Math.Sqrt(p * p + Sq(2 * Math.PI * rm)), tv = s.T / 1000 / cosA;
-            string key = "Strake " + (j + 1);
-            for (int k = 0; k < s.Rails; k++)
+            double[] qp = s.Pieces[j];
+            // made as segments of about a quarter turn, as the shop cuts them: each a flat ring sector twisted onto the shell
+            int nSeg = Math.Max(1, (int)Math.Ceiling((qp[1] - qp[0]) / (p / 4) - 1e-6));
+            for (int m = 0; m < nSeg; m++)
             {
-                string name = key + " rail " + (k + 1);
-                Feature circ = LevelCircle(doc, planes[1], fr, z0, r0, name);
-                Feature hx = StrakeHelix(doc, circ, fr, s, q, k, name + " helix");
-                // profile in the plane through the axis at the start of the helix
-                double th = StrakeAngle(s, z0, k);
-                OpenAxialSketch(doc, front, axis, fr, th, name);
-                SketchManager ps = doc.SketchManager;
-                ps.AddToDB = true;
-                PolyModel(ps, new[] { At(fr, r0, th, z0 - tv / 2), At(fr, r0 + w, th, z0 - tv / 2), At(fr, r0 + w, th, z0 + tv / 2), At(fr, r0, th, z0 + tv / 2) });
-                ps.AddToDB = false;
-                Feature prof = CloseSketch(doc, name + " profile");
-                doc.ClearSelection2(true);
-                prof.Select2(false, 1);
-                hx.Select2(true, 4);
-                Feature sweep = doc.FeatureManager.InsertProtrusionSwept4(false, false, (int)swTwistControlType_e.swTwistControlFollowPath, false, false, 0, 0,
-                    false, 0, 0, 0, 0, false, true, true, 0, true, false, 0, 0);
-                if (sweep == null) throw new Exception("SOLIDWORKS could not sweep " + name + " along its helix.");
-                sweep.Name = name;
-                double want = StrakePieceVolume(s, q), got = 0;
-                foreach (Body2 b in BodiesOf(sweep)) { b.Name = key + "#" + (k + 1); got += ((double[])b.GetMassProperties(1))[3]; }
-                if (Math.Abs(got / want - 1) > 0.02) throw new Exception(name + " came out at " + F(got * 1e6, 0) + " cm3 against " + F(want * 1e6, 0) + " cm3 wanted.");
-                // keep the helper curves out of sight: the path circle, the helix and the profile sketch
-                doc.ClearSelection2(true); circ.Select2(false, 0); doc.BlankSketch();
-                doc.ClearSelection2(true); prof.Select2(false, 0); doc.BlankSketch();
-                doc.ClearSelection2(true); hx.Select2(false, 0); doc.BlankRefGeom();
-                doc.ClearSelection2(true);
+                double za = qp[0] + (qp[1] - qp[0]) * m / nSeg, zb2 = qp[0] + (qp[1] - qp[0]) * (m + 1) / nSeg;
+                double oda = qp[2] + (qp[3] - qp[2]) * m / nSeg, odb = qp[2] + (qp[3] - qp[2]) * (m + 1) / nSeg;
+                double[] q = { za, zb2, oda, odb };
+                segNo++;
+                double z0 = q[0], r0 = q[2] / 2000, rm = (q[2] + q[3]) / 4000 + w / 2;
+                double cosA = 2 * Math.PI * rm / Math.Sqrt(p * p + Sq(2 * Math.PI * rm)), tv = s.T / 1000 / cosA;
+                string key = "Strake segment " + segNo;
+                for (int k = 0; k < s.Rails; k++)
+                {
+                    string name = key + " rail " + (k + 1);
+                    Feature circ = LevelCircle(doc, planes[1], fr, z0, r0, name);
+                    Feature hx = StrakeHelix(doc, circ, fr, s, q, k, name + " helix");
+                    double th = StrakeAngle(s, z0, k);
+                    OpenAxialSketch(doc, front, axis, fr, th, name);
+                    SketchManager ps = doc.SketchManager;
+                    ps.AddToDB = true;
+                    PolyModel(ps, new[] { At(fr, r0, th, z0 - tv / 2), At(fr, r0 + w, th, z0 - tv / 2), At(fr, r0 + w, th, z0 + tv / 2), At(fr, r0, th, z0 + tv / 2) });
+                    ps.AddToDB = false;
+                    Feature prof = CloseSketch(doc, name + " profile");
+                    doc.ClearSelection2(true);
+                    prof.Select2(false, 1);
+                    hx.Select2(true, 4);
+                    Feature sweep = doc.FeatureManager.InsertProtrusionSwept4(false, false, (int)swTwistControlType_e.swTwistControlFollowPath, false, false, 0, 0,
+                        false, 0, 0, 0, 0, false, true, true, 0, true, false, 0, 0);
+                    if (sweep == null) throw new Exception("SOLIDWORKS could not sweep " + name + " along its helix.");
+                    sweep.Name = name;
+                    double want = StrakePieceVolume(s, q), got = 0;
+                    foreach (Body2 b in BodiesOf(sweep)) { b.Name = key + "#" + (k + 1); got += ((double[])b.GetMassProperties(1))[3]; }
+                    if (Math.Abs(got / want - 1) > 0.02) throw new Exception(name + " came out at " + F(got * 1e6, 0) + " cm3 against " + F(want * 1e6, 0) + " cm3 wanted.");
+                    doc.ClearSelection2(true); circ.Select2(false, 0); doc.BlankSketch();
+                    doc.ClearSelection2(true); prof.Select2(false, 0); doc.BlankSketch();
+                    doc.ClearSelection2(true); hx.Select2(false, 0); doc.BlankRefGeom();
+                    doc.ClearSelection2(true);
+                }
+                // flat blank: the inner and outer edges are helices of lengths Li, Lo over the same rise; laid flat the
+                // segment is a ring sector with inner radius ri = W Li / (Lo - Li), outer ri + W, angle Li / ri
+                double Ri = (q[2] + q[3]) / 4000, Ro = Ri + w, phi = 2 * Math.PI * (q[1] - q[0]) / p, dz = q[1] - q[0];
+                double Li = Math.Sqrt(Sq(Ri * phi) + dz * dz), Lo = Math.Sqrt(Sq(Ro * phi) + dz * dz);
+                double ri = w * Li / (Lo - Li), ro = ri + w, alpha = Li / ri * 180 / Math.PI;
+                info[key] = new[] { "Helical strake segment, EL " + F(q[0], 3) + " to " + F(q[1], 3) + " m (" + s.Rails + " rails, " + F(phi * 180 / Math.PI, 0) + "° of turn)",
+                    "FLAT " + Mm(s.Width) + " x " + Mm(s.T) + " THK; flat blank: ring sector R" + Mm(ri * 1000) + " / R" + Mm(ro * 1000) + " x " + F(alpha, 1) + "°, inner edge " + Mm(Li * 1000) + " LG" };
+                Log("  " + key + ": EL " + F(q[0], 3) + "-" + F(q[1], 3) + ", flat blank R" + Mm(ri * 1000) + "/R" + Mm(ro * 1000) + " x " + F(alpha, 1) + " deg");
             }
-            double L = (q[1] - q[0]) * 1000 * Math.Sqrt(1 + Sq(Math.PI * (q[2] + q[3]) / 2 / s.Pitch));
-            info[key] = new[] { "Helical strake, EL " + F(q[0], 3) + " to " + F(q[1], 3) + " m (" + s.Rails + " rails)",
-                "FLAT " + Mm(s.Width) + " x " + Mm(s.T) + " THK x " + F(L, 0) + " LG. (along the shell), pitch " + Mm(s.Pitch) };
         }
         string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
         SetMaterial(sw, (PartDoc)doc, cfg, d);
@@ -3575,6 +3728,7 @@ public static class StackToSolidWorks
         // lower section, turned upside down by moving it down its thickness; bottom of the upper), one sub-assembly per section.
         sheetNotes.Clear();
         fastenerCache.Clear();
+        flatFails.Clear();
         // A many-body part (platform, ladder, accessory, staircase, strakes) turned into separate parts and a sub-assembly.
         // If SOLIDWORKS refuses, the many-body part is kept and the summary says so.
         Func<ModelDoc2, string, string, double, double> split = delegate (ModelDoc2 multi, string multiFile, string desc, double massIn)
@@ -3761,6 +3915,7 @@ public static class StackToSolidWorks
             catch (Exception ex) { output.AppendLine("MFGERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }
         }
         if (sheetNotes.Count > 0) output.AppendLine("NOTE|Not in sheet metal: " + string.Join("; ", sheetNotes.ToArray()));
+        if (flatFails.Count > 0) output.AppendLine("NOTE|Sheet metal that does not flatten: " + string.Join("; ", flatFails.ToArray()));
         Log("Drawings done");
         output.Append("OK|" + sw.RevisionNumber());
         Log("Finished");

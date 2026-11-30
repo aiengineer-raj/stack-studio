@@ -4097,15 +4097,16 @@
       };
       VA.accessoryParts(ddA).forEach(function (part) {
         part.pieces.forEach(function (q) {
-          var g = null, m = /lamp$/i.test(q.name) ? lampMat : accMat;
+          var g = null, m = /aviation lamp/i.test(q.name) ? lampMat : accMat;
           if (q.k === 'slab') {
             var sh = new THREE.Shape();
             q.poly.forEach(function (p, i) { if (i) sh.lineTo(p[0], p[1]); else sh.moveTo(p[0], p[1]); });
             g = new THREE.ExtrudeGeometry(sh, { depth: q.v1 - q.v0, bevelEnabled: false });
             g.translate(0, 0, q.v0); g.applyMatrix4(basis(q.th));
           } else if (q.k === 'rad') {
-            g = new THREE.CylinderGeometry(q.od / 2, q.od / 2, q.len, 20);
-            g.rotateZ(-Math.PI / 2); g.translate(q.r0 + q.len / 2, q.z, 0); g.applyMatrix4(basis(q.th));
+            var hex = q.id < 0, rr0 = hex ? -q.id / 2 / Math.cos(Math.PI / 6) : q.od / 2;   // id < 0: hexagon, -id across flats
+            g = new THREE.CylinderGeometry(rr0, rr0, q.len, hex ? 6 : 20);
+            g.rotateZ(-Math.PI / 2); g.translate(q.r0 + q.len / 2, q.z, q.v || 0); g.applyMatrix4(basis(q.th));
           } else if (q.k === 'vcyl') {
             g = new THREE.CylinderGeometry(q.od / 2, q.od / 2, q.z1 - q.z0, 16);
             g.translate(q.u, (q.z0 + q.z1) / 2, 0); g.applyMatrix4(basis(q.th));

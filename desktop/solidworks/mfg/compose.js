@@ -1305,14 +1305,14 @@ function accessoryBom(add, dd, opts) {
   add('mhside2', 'PLATE', '150 x 662 x 12 THK', 'IS 2062', 2, 150 * 662 * 12 * RHO);
   add('mhflat', 'FLAT', 'ISF 75 x 12 THK x 1324 LG.', 'IS 2062', 1, 75 * 12 * 1324 * RHO, 'CUT TO SUIT');   // SR 32: 2 x 662
   add('mhflat2', 'FLAT', 'ISF 75 x 12 THK x 400 LG.', 'IS 2062', 2, 75 * 12 * 400 * RHO);                      // SR 32A
-  add('m16bolt', 'BOLT', 'M16 x 50 LG.', 'IS 1363', 8 + Sp.n, null);
-  add('pnut', 'NUT', 'M16', 'IS 1364', 8 + Sp.n, null);
-  add('pwasher', 'WASHER', 'M16', 'IS 2016', 2 * (8 + Sp.n), null);
+  add('m16bolt', 'BOLT', 'M16 x 50 LG.', 'IS 1363', 8 + 2 * Sp.n, null);   // manhole 8 + two sampling ports
+  add('pnut', 'NUT', 'M16', 'IS 1364', 8 + 2 * Sp.n, null);
+  add('pwasher', 'WASHER', 'M16', 'IS 2016', 2 * (8 + 2 * Sp.n), null);
   add('handle', 'PIPE', '20 NB x (M) x ' + ACC.handle.L + ' LG.', 'IS 1239(M)', 1, pipeKgm(PLT.p20, 2.6) * ACC.handle.L / 1000);
-  add('sppipe', 'PIPE', '100 NB (H) x ' + Sp.pipeL + ' LG.', 'IS 1239', 1, pipeKgm(Sp.pipeOd, Sp.pipeT) * Sp.pipeL / 1000);
-  add('spflange', 'PLATE', 'OD ' + Sp.od + ' x ID ' + Sp.bore + ' x 10 THK', 'IS 2062', 1, Math.PI / 4 * (Sp.od ** 2 - Sp.bore ** 2) * 10 * RHO);
-  add('spblind', 'PLATE', 'Ø' + Sp.od + ' x 10 THK', 'IS 2062', 1, Math.PI / 4 * Sp.od ** 2 * 10 * RHO);
-  add('spgasket', 'GASKET', 'OD ' + Sp.od + ' x ID ' + Sp.bore + ' x 3 THK', 'NON ASBESTOS', 1, null);
+  add('sppipe', 'PIPE', '100 NB (H) x ' + Sp.pipeL + ' LG.', 'IS 1239', 2, pipeKgm(Sp.pipeOd, Sp.pipeT) * Sp.pipeL / 1000);
+  add('spflange', 'PLATE', 'OD ' + Sp.od + ' x ID ' + Sp.bore + ' x 10 THK', 'IS 2062', 2, Math.PI / 4 * (Sp.od ** 2 - Sp.bore ** 2) * 10 * RHO);
+  add('spblind', 'PLATE', 'Ø' + Sp.od + ' x 10 THK', 'IS 2062', 2, Math.PI / 4 * Sp.od ** 2 * 10 * RHO);
+  add('spgasket', 'GASKET', 'OD ' + Sp.od + ' x ID ' + Sp.bore + ' x 3 THK', 'NON ASBESTOS', 2, null);
   const dOd = Math.round(Math.max(zb.idBottom, zb.idTop) - ACC.drain.less);
   add('drain', 'DRAIN PLATE', 'OD ' + dOd + ' x 10 THK', 'IS 2062', 1, Math.PI / 4 * dOd ** 2 * 10 * RHO);
   add('nipple', 'BARREL NIPPLE', '40 NB x BSP(M) x 300 LG.', 'IS 1239', 1, null);
@@ -2424,6 +2424,7 @@ function compose(dd, options) {
   mark(opts.angles.lightningArrester, 'LIGHTNING ARRESTOR *' + opts.angles.lightningArrester + '°');
   mark(opts.angles.manhole, 'MANHOLE ' + opts.angles.manhole + '°', 24);
   mark(opts.angles.samplingPort, 'SAMPLING PORT ' + opts.angles.samplingPort + '°', 14);
+  if (opts.angles.samplingPort2 != null) mark(opts.angles.samplingPort2, 'SAMPLING PORT ' + opts.angles.samplingPort2 + '°', 14);
   for (const d of [90, 270]) { const p0 = at(d, rOd), p1 = at(d, rOd + 5); S.rect(Math.min(p0[0], p1[0]) - 0.4, Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]) + 0.4, Math.max(p0[1], p1[1]), LW.med); }
   { const p1 = at(90, rOd + 5); S.leader(p1, [p1[0] - 14, p1[1] + 6], ['LIFTING HOOK'], TXT.label, -1); }
   if (dd.stair) mark(dd.stair.start, 'SPIRAL LADDER START ' + fmt(dd.stair.start) + '°', 34);
@@ -2457,7 +2458,7 @@ function compose(dd, options) {
     ['6. ' + opts.painting[0]].concat(opts.painting.slice(1)),
     '7. SITE WELD SYMBOL INDICATES SITE WELD.',
     '8. * LIGHTENING ARRESTOR TO BE MOUNTED ON ' + opts.angles.lightningArrester + '°',
-    '9. LOCATION AT SAMPLING POINT ' + opts.angles.samplingPort + '°.',
+    '9. LOCATION AT SAMPLING POINTS ' + opts.angles.samplingPort + '° AND ' + opts.angles.samplingPort2 + '° (2 NOS, AT THE TOP PLATFORM).',
     '10. AVIATION LAMP TYPE:- ' + opts.aviationLamp,
     '11. ALL JOINTS ARE WELDED UNLESS OTHERWISE SPECIFIED.',
     '12. CHIMNEY LADDER & PLATFORM RAILING TO BE PAINTED WITH CANARY YELLOW PAINT'
