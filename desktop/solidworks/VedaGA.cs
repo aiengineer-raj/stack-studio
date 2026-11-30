@@ -688,4 +688,172 @@ public static class VedaGA
         }
         return null;
     }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Flat-pattern sheet: every sheet-metal part laid flat (SOLIDWORKS flat-pattern views of the part files), each with
+    // its item number, and a parts list of the flat parts only - item, description, qty, flat blank, area, weight -
+    // read live from the parts (the build writes FlatSize / FlatArea / Weight into each part).
+    static int flatHeader = 0;
+    public static string AddFlatSheet(ISldWorks sw, IMathUtility mu, ModelDoc2 doc, ModelDoc2 asm, string asmFile, double W, double H)
+    {
+        var dd = (DrawingDoc)doc;
+        var log = new System.Text.StringBuilder();
+        double w = W / 1000, h = H / 1000;
+        // the sheet-metal parts in the assembly (one entry per part file) and how many of each
+        var parts = new Dictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);   // path -> { qty, size, area, desc, longSide }
+        var comps = ((AssemblyDoc)asm).GetComponents(false) as object[];
+        if (comps != null)
+            foreach (object o in comps)
+            {
+                var c = o as Component2;
+                if (c == null || c.IsSuppressed()) continue;
+                string path = c.GetPathName() ?? "";
+                if (!path.EndsWith(".SLDPRT", StringComparison.OrdinalIgnoreCase)) continue;
+                if (parts.ContainsKey(path)) { parts[path][0] = (int)parts[path][0] + 1; continue; }
+                var md = c.GetModelDoc2() as ModelDoc2;
+                if (md == null) continue;
+                bool flat = false;
+                for (Feature f = (Feature)md.FirstFeature(); f != null; f = (Feature)f.GetNextFeature())
+                    if (f.GetTypeName2() == "FlatPattern") { flat = true; break; }
+                if (!flat) continue;
+                CustomPropertyManager pm = md.Extension.get_CustomPropertyManager("");
+                string size = "", area = "", desc = "", rv;
+                bool wr;
+                pm.Get5("FlatSize", false, out rv, out size, out wr);
+                pm.Get5("FlatArea", false, out rv, out area, out wr);
+                pm.Get5("Description", false, out rv, out desc, out wr);
+                double L = 0;
+                try { L = double.Parse(size.Split('x')[0].Trim(), IC) / 1000; } catch (Exception) { }
+                parts[path] = new object[] { 1, size, area, desc, L };
+            }
+        if (parts.Count == 0) return "FLAT|0";
+        var first = (Sheet)dd.GetCurrentSheet();
+        string fmt = "";
+        try { fmt = first.GetTemplateName() ?? ""; } catch (Exception) { }
+        string sheetName = "FLAT PATTERNS";
+        if (!dd.NewSheet4(sheetName, (int)swDwgPaperSizes_e.swDwgPapersUserDefined, (int)swDwgTemplates_e.swDwgTemplateCustom,
+            1, 10, true, fmt, w, h, "", 0, 0, 0, 0, 0, 0)) throw new Exception("SOLIDWORKS could not add the flat-pattern sheet.");
+        dd.ActivateSheet(sheetName);
+
+        // a small key view of the chimney (the flat-parts list is a BOM of the assembly, so it needs an assembly view)
+        var key = (View)dd.CreateDrawViewFromModelView3(asmFile, "*Isometric", w - 0.06, 0.20, 0);
+        string bomName = "";
+        BomTableAnnotation bom = null;
+        var itemOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (key != null)
+        {
+            var box = (double[])((AssemblyDoc)asm).GetBox(0);
+            double ext = Math.Max(box[3] - box[0], Math.Max(box[4] - box[1], box[5] - box[2]));
+            SetScale(doc, key, ScaleFor(ext * 1000, 180));
+            key.SetName2("Key");
+            Label(doc, key, "KEY (ISOMETRIC)");
+            string cfg = asm.ConfigurationManager.ActiveConfiguration.Name;
+            bom = (BomTableAnnotation)key.InsertBomTable4(false, w - 0.010, h - 0.010,
+                (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, (int)swBomType_e.swBomType_PartsOnly,
+                cfg, BomTemplate(sw), false, (int)swNumberingType_e.swNumberingType_Flat, false);
+            if (bom != null)
+            {
+                var tbl = (TableAnnotation)bom;
+                for (int c = tbl.ColumnCount - 1; c >= 0; c--)
+                    if (string.Equals((tbl.get_Text(0, c) ?? "").Trim(), "PART NUMBER", StringComparison.OrdinalIgnoreCase)) tbl.DeleteColumn2(c, false);
+                foreach (string[] col in new[] { new[] { "FLAT BLANK (mm)", "FlatSize" }, new[] { "AREA", "FlatArea" }, new[] { "WEIGHT (each)", "Weight" } })
+                {
+                    int at = tbl.ColumnCount;
+                    if (tbl.InsertColumn2((int)swTableItemInsertPosition_e.swTableItemInsertPosition_Last, 0, col[0], (int)swInsertTableColumnWidthStyle_e.swInsertColumn_DefaultWidth))
+                        bom.SetColumnCustomProperty(at, col[1]);
+                }
+                double[] wd = { 0.011, 0.085, 0.010, 0.075, 0.024, 0.024 };
+                for (int c = 0; c < tbl.ColumnCount && c < wd.Length; c++) tbl.SetColumnWidth(c, wd[c], 0);
+                try { var tf = (TextFormat)tbl.GetTextFormat(); tf.CharHeight = 0.0025; tf.TypeFaceName = "Arial"; tbl.SetTextFormat(false, tf); } catch (Exception) { }
+                tbl.Title = "FLAT PATTERN LIST (sheet-metal parts)";
+                tbl.TitleVisible = true;
+                // each flat part's item number: the row whose description and flat blank are the part's
+                doc.ForceRebuild3(false);
+                int cDesc = -1, cFlat = -1, hr = -1;
+                for (int r = 0; r < Math.Min(3, tbl.RowCount) && hr < 0; r++)   // the header row (the title may be row 0)
+                    for (int c = 0; c < tbl.ColumnCount; c++)
+                    {
+                        string hd = (tbl.get_Text(r, c) ?? "").Trim().ToUpperInvariant();
+                        if (hd.StartsWith("DESCRIPTION")) { cDesc = c; hr = r; }
+                        if (hd.StartsWith("FLAT BLANK")) cFlat = c;
+                    }
+                flatHeader = hr;
+                for (int r = hr + 1; r < tbl.RowCount && cDesc >= 0 && cFlat >= 0; r++)
+                {
+                    string rd = (tbl.get_Text(r, cDesc) ?? "").Trim(), rf = (tbl.get_Text(r, cFlat) ?? "").Trim();
+                    if (rf == "") continue;
+                    foreach (KeyValuePair<string, object[]> kv in parts)
+                        if (!itemOf.ContainsKey(kv.Key) && string.Equals((string)kv.Value[3], rd, StringComparison.OrdinalIgnoreCase) && string.Equals((string)kv.Value[1], rf, StringComparison.OrdinalIgnoreCase))
+                        { itemOf[kv.Key] = (tbl.get_Text(r, 0) ?? "").Trim(); break; }
+                }
+                try { bomName = bom.BomFeature.Name; } catch (Exception) { }
+            }
+        }
+
+        // flat views in a grid left of the list, largest first
+        var order = new List<string>(parts.Keys);
+        order.Sort(delegate (string a, string b) { return ((double)parts[b][4]).CompareTo((double)parts[a][4]); });
+        double x0 = 0.025, x1 = w - 0.010 - 0.240, y1 = h - 0.020, y0 = 0.090;
+        int n = order.Count;
+        int cols = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(n * (x1 - x0) / (y1 - y0))));
+        int rows = (int)Math.Ceiling(n / (double)cols);
+        double cw = (x1 - x0) / cols, ch = (y1 - y0) / rows;
+        int made = 0;
+        for (int i = 0; i < n; i++)
+        {
+            string path = order[i];
+            double cx = x0 + cw * (i % cols + 0.5), cy = y1 - ch * (i / cols + 0.45);
+            View v = null;
+            try { v = (View)dd.CreateFlatPatternViewFromModelView3(path, "", cx, cy, 0, false, false); } catch (Exception) { }
+            if (v == null) { log.AppendLine("  no flat view: " + Path.GetFileNameWithoutExtension(path)); continue; }
+            double L = Math.Max((double)parts[path][4], 0.05);
+            SetScale(doc, v, ScaleFor(L * 1000, Math.Min(cw, ch) * 1000 * 0.70));
+            try { v.Position = new double[] { cx, cy }; } catch (Exception) { }
+            made++;
+            // label: item balloon and the flat data under the view
+            string item = itemOf.ContainsKey(path) ? itemOf[path] : "";
+            string desc = (string)parts[path][3];
+            string txt = (item == "" ? "" : "ITEM " + item + " - ") + desc + "\r\nBLANK " + parts[path][1] + ", AREA " + parts[path][2] + ", QTY " + parts[path][0] + "\r\n" + ScaleText(v);
+            doc.ClearSelection2(true);
+            dd.ActivateSheet(sheetName);
+            var note = (Note)doc.InsertNote(txt);
+            if (note != null)
+            {
+                var ann = (Annotation)note.GetAnnotation();
+                var tf = (TextFormat)ann.GetTextFormat(0); tf.CharHeight = 0.0028; tf.TypeFaceName = "Arial"; ann.SetTextFormat(0, false, tf);
+                note.SetTextJustification((int)swTextJustification_e.swTextJustificationCenter);
+                ann.SetLeader3((int)swLeaderStyle_e.swNO_LEADER, 0, true, false, false, false);
+                ann.SetPosition2(cx, cy - ch * 0.40, 0);
+            }
+            if (item != "")
+            {
+                var bn = (Note)doc.InsertNote(item);
+                if (bn != null)
+                {
+                    bn.SetBalloon((int)swBalloonStyle_e.swBS_Circular, (int)swBalloonFit_e.swBF_2Chars);
+                    var ba = (Annotation)bn.GetAnnotation();
+                    ba.SetLeader3((int)swLeaderStyle_e.swNO_LEADER, 0, true, false, false, false);
+                    ba.SetPosition2(cx - cw * 0.42, cy + ch * 0.38, 0);
+                }
+            }
+        }
+        doc.ClearSelection2(true);
+        doc.ForceRebuild3(false);
+        // only the flat parts' rows stay visible (the others have no flat blank); done last, after the rebuild
+        if (bom != null)
+        {
+            var tbl = (TableAnnotation)bom;
+            int cFlat = -1, shown = 0, hid = 0, hr = Math.Max(0, flatHeader);
+            for (int c = 0; c < tbl.ColumnCount; c++) if ((tbl.get_Text(hr, c) ?? "").Trim().ToUpperInvariant().StartsWith("FLAT BLANK")) cFlat = c;
+            for (int r = hr + 1; r < tbl.RowCount && cFlat >= 0; r++)
+            {
+                bool keep = (tbl.get_Text(r, cFlat) ?? "").Trim() != "";
+                try { tbl.set_RowHidden(r, !keep); if (!keep) hid++; } catch (Exception ex) { log.AppendLine("  row " + r + " not hidden: " + ex.Message); }
+                if (keep) shown++;
+            }
+            log.AppendLine("flat list: " + shown + " rows shown, " + hid + " hidden; " + itemOf.Count + " of " + parts.Count + " parts numbered");
+        }
+        try { dd.ActivateSheet(first.GetName()); } catch (Exception) { }
+        return "FLAT|" + made + "|" + n + "\n" + log.ToString();
+    }
 }

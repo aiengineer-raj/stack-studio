@@ -38,7 +38,7 @@ public static class StackToSolidWorks
         public int GussetN, BoltN;
     }
     public class Platform { public int No; public double El, Id, Od, Sweep, At; }   // At: centre of a part platform, deg on the plan (0 = ladder side)
-    public class Ladder { public double Bottom, Top; }
+    public class Ladder { public double Bottom, Top, CageTop = double.NaN; }
     // Helical strakes: Rails (3), Width (projection), T (thickness), Pitch in mm; From = EL where the winding starts (m);
     // A0 = angle of rail 1 at From (deg from the ladder line, clockwise seen from above); pieces between flange joints.
     // Spiral staircase (Veda A27 1008): bottom EL (m), steps, rise (mm), first-step angle and angle per step (deg from the ladder line, clockwise from above)
@@ -1155,12 +1155,30 @@ public static class StackToSolidWorks
         // Rings by revolving their sections about the stack axis (x = radius, y = elevation, as the shell)
         Revolve(doc, front, axis, "Deck", delegate (SketchManager sk) { Poly(sk, new[] { new[] { L.Rin, L.Ych }, new[] { L.Rout, L.Ych }, new[] { L.Rout, p.El }, new[] { L.Rin, p.El } }); });
         Revolve(doc, front, axis, "Outer ring", delegate (SketchManager sk) { Poly(sk, Channel(L.Rout, L.Ycb, -1)); });
+        // the ladder flight that comes up through this platform (staggered ladders): an opening in the deck at it
+        double[] thru = null;
+        foreach (double[] fl in LadderFlights(d)) if (fl[0] < p.El - 0.5 && fl[1] > p.El + 0.5) thru = fl;
+        double openHw = HoopR + FlatT + 0.05, openR0 = 0, openTh = 0, openGap = 0;
+        if (thru != null)
+        {
+            var tmpL = new Data(); tmpL.Zones = d.Zones; tmpL.Ladder = new Ladder { Bottom = thru[0], Top = thru[1], CageTop = thru[2] };
+            openR0 = LLayout(tmpL).Rl - LegL / 2 - 0.05; openTh = thru[3];
+            openGap = 2 * openHw / L.Rout;
+        }
+        platformCut = 0;
         {   // toe flat: a rolled flat, its own sheet-metal part (base flange round the deck edge, seam gap), so it flattens
-            double gapT = SeamGap / L.Rout, wantT = (2 * Math.PI - gapT) / 2 * (Sq(L.Rout + ToeT) - Sq(L.Rout)) * ToeH;
+            double gapT = thru != null ? openGap : SeamGap / L.Rout, wantT = (2 * Math.PI - gapT) / 2 * (Sq(L.Rout + ToeT) - Sq(L.Rout)) * ToeH;
             string tf = Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + " - Toe flat.SLDPRT");
             BuildBandPart(sw, template, d, tf, "Toe flat", "Toe flat, rolled", Mm(ToeH * 1000) + " x " + Mm(ToeT * 1000) + " flat, ID " + Mm(L.Rout * 2000), L.Ych, ToeT, ToeH, wantT,
-                delegate (SketchManager sk, Frame f2) { SeamArc(sk, f2, L.Rout, L.Ych, gapT); });
+                delegate (SketchManager sk, Frame f2)
+                {
+                    if (thru == null) { SeamArc(sk, f2, L.Rout, L.Ych, gapT); return; }
+                    // the toe flat stops either side of the ladder opening
+                    double[] a = ToSketch(sk, At(f2, L.Rout, openTh + gapT / 2, L.Ych)), b = ToSketch(sk, At(f2, L.Rout, openTh + 2 * Math.PI - gapT / 2, L.Ych)), m = ToSketch(sk, At(f2, L.Rout, openTh + Math.PI, L.Ych));
+                    sk.Create3PointArc(a[0], a[1], 0, b[0], b[1], 0, m[0], m[1], 0);
+                });
             extraInst.Add(new Inst(tf, 0, 0));
+            platformToeLess = thru != null ? (RolledAngle(L.Rout) - (2 * Math.PI - gapT)) / 2 * (Sq(L.Rout + ToeT) - Sq(L.Rout)) * ToeH : 0;
         }
         Revolve(doc, front, axis, "Top rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + RailH - P32 / 2, P32, T32); });
         Revolve(doc, front, axis, "Mid rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + MidH, P20, T20); });
@@ -1260,6 +1278,13 @@ public static class StackToSolidWorks
                     s3.CreateCircleByRadius(L.Rpost * Math.Cos(a), L.Rpost * Math.Sin(a), 0, P32 / 2 - T32);
                 }
             }, up);
+
+        // the ladder opening: through the deck, outer ring and handrails, from in front of the stiles to past the edge
+        if (thru != null)
+        {
+            platformCut = CutOpening(doc, planes[1], fr, up, openTh, openR0, L.Rout + 0.30, openHw, L.Ycb - 0.05, p.El + RailH + 0.10, "Ladder opening");
+            Log("  ladder opening in P" + p.No + ": " + Mm(2 * openHw * 1000) + " wide, " + F(platformCut * 1e6, 0) + " cm3 cut");
+        }
 
         string cfg = doc.ConfigurationManager.ActiveConfiguration.Name;
         SetMaterial(sw, (PartDoc)doc, cfg, d);
@@ -2513,6 +2538,7 @@ public static class StackToSolidWorks
     {
         List<Inst> inst = SplitBodies(sw, partTpl, d, multi, multiFile, Path.GetDirectoryName(asmFile), prefix, info, docs);
         inst.AddRange(extraInst); extraInst.Clear();
+        if (subRot != 0) { foreach (Inst q in inst) q.Rot += subRot; subRot = 0; }
         double mass;
         Log(" " + inst.Count + " components; building " + Path.GetFileName(asmFile));
         docs.Add(BuildSubAssembly(sw, asmTpl, inst, asmFile, desc, d, out mass));
@@ -2936,7 +2962,8 @@ public static class StackToSolidWorks
         double r1 = CanopyHoleR, L = (R - r1) / Math.Cos(b), ang = 2 * Math.PI - SeamGap / r1;
         return ang * (t * L * (r1 + R) / 2 - t * t / 2 * Math.Sin(b) * L);
     }
-    static readonly List<Inst> extraInst = new List<Inst>();   // parts built on their own, added to the next sub-assembly
+    static readonly List<Inst> extraInst = new List<Inst>();
+    static double platformCut, platformToeLess, subRot;   // last platform's ladder opening (m3); rotation for the next sub-assembly (rad)   // parts built on their own, added to the next sub-assembly
     // A rolled / bent flat bar as its own sheet-metal part: base flange from an open profile on the level y, thickness t
     // to the side that gives the wanted volume, h up. It has a Flat-Pattern, so Flatten works and the blank is known.
     static string BuildBandPart(ISldWorks sw, string template, Data d, string file, string name, string desc, string size, double y, double t, double h, double want, Action<SketchManager, Frame> draw)
@@ -3725,6 +3752,77 @@ public static class StackToSolidWorks
     const double LegL = 0.075, LegT = 0.005, RungL = 0.450, RungPitch = 0.300, BrPitch = 1.5, StandOff = 0.300;
     const double HoopLeg = 0.425, HoopR = 0.350, FlatW = 0.050, FlatT = 0.006, CageStart = 2.4, HoopMax = 0.9;
     public class LadderLayout { public double Rl, H; public List<double> Rungs = new List<double>(), Brackets = new List<double>(), Hoops = new List<double>(); public double CageBottom; }
+    // Ladder flights, staggered at each platform (Veda practice): the flight below a platform comes up through an opening
+    // in the deck on one side, its stiles 1.1 m above the deck as hand-holds; the flight above starts on the deck on the
+    // other side. Flights alternate +/- FlightOff from the ladder line. Each: bottom, top, cage top, angle (rad).
+    const double FlightOff = 0.40, HandHold = 1.1;
+    public static List<double[]> LadderFlights(Data d)
+    {
+        var res = new List<double[]>();
+        Ladder l = d.Ladder;
+        if (l == null) return res;
+        var decks = new List<double>();
+        foreach (Platform p in d.Platforms) if (!IsPart(p) && p.El > l.Bottom + 2.0 && p.El < l.Top - 1.0) decks.Add(p.El);
+        decks.Sort();
+        if (decks.Count == 0) { res.Add(new[] { l.Bottom, l.Top, l.Top, 0.0 }); return res; }
+        double b = l.Bottom;
+        for (int i = 0; i <= decks.Count; i++)
+        {
+            bool last = i == decks.Count;
+            double top = last ? l.Top : decks[i] + HandHold, cage = last ? l.Top : decks[i];
+            var tmp = new Data(); tmp.Zones = d.Zones; tmp.Ladder = new Ladder { Bottom = b, Top = top, CageTop = cage };
+            double rl = LLayout(tmp).Rl;
+            res.Add(new[] { b, top, cage, (i % 2 == 0 ? -1 : 1) * FlightOff / rl });
+            if (!last) b = decks[i];
+        }
+        return res;
+    }
+    // A plan opening cut through every body of a platform: radial r0..r1, half width hw either side of the line at angle
+    // th (rad), from z0 to z1. Returns the volume removed.
+    static double CutOpening(ModelDoc2 doc, Feature top, Frame fr, int up, double th, double r0, double r1, double hw, double z0, double z1, string name)
+    {
+        double before = PartSolidVolume(doc);
+        // the bodies' names before the cut: a cut renames the bodies it passes through, so they are given back after
+        var named = new List<object[]>();
+        foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false) ?? new object[0])
+        { var b0 = (Body2)o; named.Add(new object[] { b0.Name, BodyCentre(b0) }); }
+        Action rename = delegate
+        {
+            foreach (object o in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false) ?? new object[0])
+            {
+                var b1 = (Body2)o;
+                if (!(b1.Name ?? "").StartsWith(name, StringComparison.Ordinal)) continue;
+                double[] c1 = BodyCentre(b1); string best = null; double bd = double.MaxValue;
+                foreach (object[] q in named)
+                {
+                    var c0 = (double[])q[1]; double dd = Math.Sqrt(Sq(c0[0] - c1[0]) + Sq(c0[1] - c1[1]) + Sq(c0[2] - c1[2]));
+                    if (dd < bd) { bd = dd; best = (string)q[0]; }
+                }
+                if (best != null) try { b1.Name = best; } catch (Exception) { }
+            }
+        };
+        Func<double, double, double[]> P = delegate (double r, double t) { return At(fr, Math.Sqrt(r * r + t * t), th + Math.Atan2(t, r), z0); };
+        Feature f = null; string tried = "";
+        foreach (bool dir in new[] { false, true })
+        {
+            OpenLevelSketch(doc, top, fr, z0, name);
+            SketchManager sk = doc.SketchManager;
+            sk.AddToDB = true;
+            PolyModel(sk, new[] { P(r0, -hw), P(r1, -hw), P(r1, hw), P(r0, hw) });
+            sk.AddToDB = false;
+            Feature skf = CloseSketch(doc, name);
+            doc.ClearSelection2(true);
+            skf.Select2(false, 0);
+            f = doc.FeatureManager.FeatureCut4(true, false, dir, (int)swEndConditions_e.swEndCondBlind, 0, z1 - z0, 0,
+                false, false, false, false, 0, 0, false, false, false, false, false, false, true, false, false, false, 0, 0, false, false);
+            double removed = before - PartSolidVolume(doc);
+            if (f != null && removed > 1e-6) { f.Name = name; rename(); return removed; }
+            tried += f == null ? " [none]" : " [" + F(removed * 1e6, 0) + " cm3]";
+            if (f != null) Delete(doc, f);
+            Delete(doc, skf);
+        }
+        throw new Exception("Could not cut " + name + tried);
+    }
     public static LadderLayout LLayout(Data d)
     {
         var L = new LadderLayout();
@@ -3733,13 +3831,15 @@ public static class StackToSolidWorks
         for (double y = l.Bottom; y <= l.Top + 1e-9; y += 0.1) rmax = Math.Max(rmax, OuterR(d.Zones, Math.Min(y, d.Zones[d.Zones.Count - 1].ElTop)));
         L.Rl = rmax + StandOff;
         L.H = l.Top - l.Bottom;
-        for (double y = l.Bottom + RungPitch; y <= l.Top - RungPitch / 2 + 1e-9; y += RungPitch) L.Rungs.Add(y);
+        double rungTop = double.IsNaN(l.CageTop) ? l.Top - RungPitch / 2 : Math.Min(l.Top - RungPitch / 2, l.CageTop + 0.05);   // no rungs in the hand-holds above a deck
+        for (double y = l.Bottom + RungPitch; y <= rungTop + 1e-9; y += RungPitch) L.Rungs.Add(y);
         for (double y = l.Bottom + 0.15; y <= l.Top - 0.15 + 1e-9; y += BrPitch) L.Brackets.Add(y);
         L.CageBottom = l.Bottom + CageStart;
-        if (L.CageBottom < l.Top - 0.1)
+        double ct = double.IsNaN(l.CageTop) ? l.Top : l.CageTop;   // a flight through a platform: cage up to the deck
+        if (L.CageBottom < ct - 0.1)
         {
-            int n = (int)Math.Ceiling((l.Top - L.CageBottom) / HoopMax);
-            for (int i = 0; i <= n; i++) L.Hoops.Add(L.CageBottom + (l.Top - FlatW - L.CageBottom) * i / n);
+            int n = (int)Math.Ceiling((ct - L.CageBottom) / HoopMax);
+            for (int i = 0; i <= n; i++) L.Hoops.Add(L.CageBottom + (ct - FlatW - L.CageBottom) * i / n);
         }
         return L;
     }
@@ -4129,20 +4229,35 @@ public static class StackToSolidWorks
             volume = mass / d.Density;
             file = files[files.Count - 1];
             double ev = 0; foreach (double v in PlatformVolumes(d, pl)) ev += v;
+            ev -= platformCut + platformToeLess;   // the ladder opening (measured cut) and the toe flat's gap at it
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|P" + pl.No + "|" + F(pl.El - DeckT - ChD, 3) + "|" + F(pl.El + RailH, 3));
         }
 
         if (d.Ladder != null && want("ladder"))
         {
-            string file = Path.Combine(dir, stem + " - Ladder.SLDPRT");
-            double mass, volume;
-            Log("BuildLadder " + Path.GetFileName(file));
-            ModelDoc2 md = BuildLadder(sw, partTpl, d, file, out mass, out volume);
-            mass = split(md, file, "Cage ladder, EL " + F(d.Ladder.Bottom, 3) + " to " + F(d.Ladder.Top, 3) + " m", mass);
-            volume = mass / d.Density;
-            file = files[files.Count - 1];
-            double ev = 0; foreach (double v in LadderVolumes(d)) ev += v;
-            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Ladder|" + F(d.Ladder.Bottom, 3) + "|" + F(d.Ladder.Top, 3));
+            Ladder whole = d.Ladder;
+            List<double[]> flights = LadderFlights(d);
+            for (int fi = 0; fi < flights.Count; fi++)
+            {
+                double[] fl = flights[fi];
+                d.Ladder = new Ladder { Bottom = fl[0], Top = fl[1], CageTop = fl[2] };
+                string nm = flights.Count == 1 ? "Ladder" : "Ladder " + (fi + 1);
+                string file = Path.Combine(dir, stem + " - " + nm + ".SLDPRT");
+                double mass, volume;
+                Log("BuildLadder " + Path.GetFileName(file) + (flights.Count > 1 ? " (EL " + F(fl[0], 3) + " to " + F(fl[1], 3) + ", " + F(fl[3] * 180 / Math.PI, 1) + " deg)" : ""));
+                try
+                {
+                    ModelDoc2 md = BuildLadder(sw, partTpl, d, file, out mass, out volume);
+                    subRot = fl[3];   // the flight turned to its side of the ladder line
+                    mass = split(md, file, "Cage ladder" + (flights.Count > 1 ? " flight " + (fi + 1) : "") + ", EL " + F(fl[0], 3) + " to " + F(fl[1], 3) + " m", mass);
+                    subRot = 0;
+                    volume = mass / d.Density;
+                    file = files[files.Count - 1];
+                    double ev = 0; foreach (double v in LadderVolumes(d)) ev += v;
+                    output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|" + nm + "|" + F(fl[0], 3) + "|" + F(fl[1], 3));
+                }
+                finally { d.Ladder = whole; subRot = 0; }
+            }
         }
 
         foreach (AccPart a in d.Accessories)

@@ -168,7 +168,7 @@ public static class VedaMfg
             doc.ClearSelection2(true);
 
             // 4. linked parts sheet: model views, parts list and balloons (a failure keeps the plotted sheet)
-            string partsInfo = "";
+            string partsInfo = "", flatInfo = "";
             if (s.Asm != null && s.Mu != null && s.AsmFile != "")
             {
                 try
@@ -179,6 +179,16 @@ public static class VedaMfg
                     StackToSolidWorks.Log("Parts sheet: " + r.Replace("\n", "\r\n  "));
                 }
                 catch (Exception ex) { partsInfo = "PARTSERR|" + ex.Message; StackToSolidWorks.Log("Parts sheet failed: " + ex.Message); }
+                try
+                {
+                    string r2 = VedaGA.AddFlatSheet(sw, s.Mu, doc, s.Asm, s.AsmFile, W, H);
+                    StackToSolidWorks.Log("Flat-pattern sheet: " + r2.Replace("\n", "\r\n  "));
+                    int nl2 = r2.IndexOf('\n'); string head = nl2 < 0 ? r2 : r2.Substring(0, nl2);
+                    string[] fp = head.Split('|');
+                    if (fp.Length >= 3) flatInfo = "\r\nNOTE|Flat-pattern sheet: " + fp[1] + " sheet-metal parts laid flat with blank size, area and weight.";
+                }
+                catch (Exception ex) { flatInfo = "\r\nNOTE|Flat-pattern sheet not made: " + ex.Message.Replace("\r", " ").Replace("\n", " "); StackToSolidWorks.Log("Flat-pattern sheet failed: " + ex.Message); }
+                try { ((DrawingDoc)doc).ActivateSheet(((Sheet)((DrawingDoc)doc).GetCurrentSheet()).GetName()); } catch (Exception) { }
             }
 
             // 5. title block (drawing properties) and save
@@ -216,7 +226,7 @@ public static class VedaMfg
             string partsNote = partsInfo.StartsWith("PARTS|")
                 ? "\r\nNOTE|Parts sheet: " + partsInfo.Split('|')[1] + " parts listed, " + partsInfo.Split('|')[2] + " detail views, " + partsInfo.Split('|')[3] + " balloons (linked to the model)."
                 : partsInfo.StartsWith("PARTSERR|") ? "\r\nNOTE|Parts sheet not made: " + partsInfo.Substring(9).Replace("\r", " ").Replace("\n", " ") : "";
-            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf + partsNote;
+            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf + partsNote + flatInfo;
         }
         finally
         {

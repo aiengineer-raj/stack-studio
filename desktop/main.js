@@ -569,8 +569,9 @@ async function buildSolidWorksModel() {
   const platBom = (cad.bom || []).filter((x) => /^Platform/.test(x.item));
   const platParts = parts.filter((p) => /^P\d/.test(p.no));
   const platExpKg = platParts.reduce((s, p) => s + p.expected * rho, 0);
-  const ladPart = parts.find((p) => p.no === 'Ladder');
-  const ladExpKg = ladPart ? ladPart.expected * rho : 0;
+  const ladParts = parts.filter((p) => /^Ladder( \d+)?$/.test(p.no));   // one, or staggered flights 'Ladder 1', 'Ladder 2', ...
+  const ladPart = ladParts[0];
+  const ladExpKg = ladParts.reduce((s, p) => s + p.expected * rho, 0);
   const ladBom = (cad.bom || []).filter((x) => /^Cat ladder/.test(x.item));
   const bomKg = shellBom.reduce((s, x) => s + x.totalMass, 0);
   const baseBomKg = baseBom.reduce((s, x) => s + x.totalMass, 0);
@@ -620,7 +621,7 @@ async function buildSolidWorksModel() {
         `Helical strakes ${kg(strPart.mass)} kg in the model (${cad.strakes.starts} rails ${cad.strakes.width} x ${cad.strakes.t}, pitch ${cad.strakes.pitch}, ${cad.strakes.pieces.length} piece(s) between flanges) against ${kg(strExpKg)} kg for the helical length. The calculation's dead load counts ${kg(cad.strakeLoadKg || 0)} kg (strips taken straight, over the whole top third).`
       ] : []),
       ...(ladPart ? [
-        `Ladder ${kg(ladPart.mass)} kg in the model (Veda standard A23 1067 members) against ${kg(ladBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation.`
+        `Ladder ${kg(ladParts.reduce((s, p) => s + p.mass, 0))} kg in the model${ladParts.length > 1 ? " (" + ladParts.length + " staggered flights)" : ""} (Veda standard A23 1067 members) against ${kg(ladBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation.`
       ] : [])
     ].join('\n')
   });
