@@ -379,6 +379,7 @@ public static class VedaGA
         if (colX1 - colX0 < 0.15) colX1 = colX0 + 0.15;
         double room = Math.Min(colX1 - colX0, (h - 0.12) / Math.Max(1, details.Count)) * 1000 * 0.8;
         var dviews = new List<View>();
+        var circ = new Dictionary<View, double[]>();   // each detail view's circle on the sheet: x, y, radius
         double yNext = h - 0.030;
         string letters = "ABCDEFGH";
         for (int i = 0; i < details.Count; i++)
@@ -391,6 +392,7 @@ public static class VedaGA
             if (dv != null)
             {
                 dviews.Add(dv);
+                circ[dv] = new[] { (colX0 + colX1) / 2, cy, r / n };
                 log.AppendLine("detail " + letters[i] + " (" + details[i][2] + ") 1:" + n);
                 var o = dv.GetOutline() as double[];
                 yNext = (o != null && o.Length >= 4 ? o[1] : cy - size / 2) - 0.025;
@@ -416,7 +418,7 @@ public static class VedaGA
             opt.UpperTextContent = (int)swBalloonTextContent_e.swBalloonTextItemNumber;
             var made2 = dd.AutoBalloon5(opt) as object[];
             int k2 = made2 == null ? 0 : made2.Length;
-            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, v, rows, log);
+            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, mu, v, circ.ContainsKey(v) ? circ[v] : null, rows, log);
             nBalloons += k2;
             log.AppendLine("balloons " + v.GetName2() + ": " + k2);
         }
@@ -428,12 +430,13 @@ public static class VedaGA
 
     // Balloons one by one (when automatic ballooning gives none, as in a detail view): one per distinct part seen in
     // the view, its leader on a visible edge of the part, the balloons stacked in a column to the right of the view.
-    static int BalloonEach(ModelDoc2 doc, View v, int rows, System.Text.StringBuilder log)
+    static int BalloonEach(ModelDoc2 doc, IMathUtility mu, View v, double[] circle, int rows, System.Text.StringBuilder log)
     {
         var comps = v.GetVisibleComponents() as object[];
         if (comps == null) { log.AppendLine("  no visible parts in " + v.GetName2()); return 0; }
         var ol = (double[])v.GetOutline();
         var seen = new HashSet<string>();
+        var missed = new HashSet<string>();
         var sm = (SelectionMgr)doc.SelectionManager;
         var notes = new List<Annotation>();
         foreach (object o in comps)
@@ -441,19 +444,44 @@ public static class VedaGA
             var c = o as Component2;
             if (c == null) continue;
             string key = (c.GetPathName() ?? "").ToLowerInvariant() + "|" + c.ReferencedConfiguration;
-            if (!seen.Add(key)) continue;
+            if (seen.Contains(key)) continue;   // marked once a balloon is made: every instance may be tried
             var ents = v.GetVisibleEntities2(c, (int)swViewEntityType_e.swViewEntityType_Edge) as object[];
             if (ents == null || ents.Length == 0) continue;
+            // an edge whose middle shows inside the detail circle (the view lists the part's edges outside it too)
+            object pick = null;
+            MathTransform ct = null;
+            try { ct = c.Transform2; } catch (Exception) { }
+            for (int pass = 0; pass < 2 && pick == null; pass++)
+                foreach (object eo in ents)
+                {
+                    var e = eo as Edge;
+                    if (e == null) continue;
+                    try
+                    {
+                        var cp = (CurveParamData)e.GetCurveParams3();
+                        var a = (double[])cp.StartPoint; var b = (double[])cp.EndPoint;
+                        double[] mid = { (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 };
+                        if (pass == 1 && ct != null) mid = (double[])((MathPoint)((MathPoint)mu.CreatePoint(mid)).MultiplyTransform(ct)).ArrayData;
+                        double[] q = ToSheet(mu, v, mid);
+                        bool inside = circle != null
+                            ? (q[0] - circle[0]) * (q[0] - circle[0]) + (q[1] - circle[1]) * (q[1] - circle[1]) < 0.95 * 0.95 * circle[2] * circle[2]
+                            : q[0] > ol[0] && q[0] < ol[2] && q[1] > ol[1] && q[1] < ol[3];
+                        if (inside) { pick = eo; break; }
+                    }
+                    catch (Exception) { }
+                }
+            if (pick == null) { missed.Add(key); continue; }
             doc.ClearSelection2(true);
             var sd = (SelectData)sm.CreateSelectData();
             sd.View = v;
-            if (!((Entity)ents[0]).Select4(false, sd)) continue;
+            if (!((Entity)pick).Select4(false, sd)) continue;
             var n = doc.InsertBOMBalloon2((int)swBalloonStyle_e.swBS_Circular,
                 rows > 99 ? (int)swBalloonFit_e.swBF_3Chars : (int)swBalloonFit_e.swBF_2Chars,
                 (int)swBalloonTextContent_e.swBalloonTextItemNumber, "", (int)swBalloonTextContent_e.swBalloonTextCustom, "") as Note;
-            if (n != null) notes.Add((Annotation)n.GetAnnotation());
+            if (n != null) { notes.Add((Annotation)n.GetAnnotation()); seen.Add(key); }
         }
         doc.ClearSelection2(true);
+        foreach (string k in missed) if (!seen.Contains(k)) log.AppendLine("    not ballooned (no edge inside the circle): " + Path.GetFileNameWithoutExtension(k.Split('|')[0]));
         // a tidy column right of the view, top to bottom in the order of the leaders' heights (no crossing leaders)
         var hy = new Dictionary<Annotation, double>();
         foreach (Annotation a in notes)
@@ -463,7 +491,8 @@ public static class VedaGA
             hy[a] = yy;
         }
         notes.Sort(delegate (Annotation a1, Annotation a2) { return hy[a2].CompareTo(hy[a1]); });
-        double step = 0.014, x = ol[2] + 0.020, y0 = (ol[1] + ol[3]) / 2 + step * (notes.Count - 1) / 2;
+        double step = 0.014, x = circle != null ? circle[0] + circle[2] + 0.025 : ol[2] + 0.020;
+        double y0 = (circle != null ? circle[1] : (ol[1] + ol[3]) / 2) + step * (notes.Count - 1) / 2;
         for (int i = 0; i < notes.Count; i++)
             try { notes[i].SetPosition2(x, y0 - i * step, 0); } catch (Exception) { }
         return notes.Count;
