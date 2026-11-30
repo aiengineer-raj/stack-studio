@@ -483,8 +483,11 @@ public static class StackToSolidWorks
     }
 
     // Weldment cut list: one item per body; each named and given DESCRIPTION, SIZE and WEIGHT.
+    // the descriptions (designation, size) of the many-body part just built, handed on to its split parts
+    static Dictionary<string, string[]> lastInfo;
     static void DescribeCutList(ModelDoc2 doc, Dictionary<string, string[]> info, double density)
     {
+        lastInfo = info;
         doc.ForceRebuild3(false);
         var f = (Feature)doc.FirstFeature();
         Feature folder = null;
@@ -2153,10 +2156,19 @@ public static class StackToSolidWorks
             }
             string desc = info != null && info.ContainsKey(key) ? info[key][0] : key;
             string size = info != null && info.ContainsKey(key) ? info[key][1] : "";
+            // a straight structural member (angle, channel, pipe, flat) whose size does not give its length: the cut
+            // length, from its longest straight edge, so the BOM and cut list read e.g. "ISA 75 x 75 x 5, L = 412"
+            bool flatBar = size.StartsWith("ISF", StringComparison.OrdinalIgnoreCase);
+            if ((!sheet || flatBar) && size.IndexOf(" LG", StringComparison.OrdinalIgnoreCase) < 0 && desc.IndexOf("rolled", StringComparison.OrdinalIgnoreCase) < 0
+                && desc.IndexOf("wound", StringComparison.OrdinalIgnoreCase) < 0 && size.IndexOf("wound", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                double lmax = LongestStraightEdge(b);
+                if (lmax > 0.05) size = (size == "" ? "" : size.Replace(" (length varies with the shell)", "") + ", ") + "L = " + Mm(Math.Round(lmax * 1000));
+            }
             double vol;
             FinishPart(sw, pc.Doc, d, file, desc, size, out vol);
             if (Math.Abs(vol / mp[3] - 1) > 1e-4) throw new Exception(label + " changed volume when copied into its own part (" + F(vol * 1e6, 1) + " against " + F(mp[3] * 1e6, 1) + " cm3).");
-            Log("  saved " + Path.GetFileName(file));
+            Log("  saved " + Path.GetFileName(file) + "  [" + desc + (size == "" ? "" : " | " + size) + "]");
             // closed at once: the sub-assembly opens it again, and dozens of open parts strain SOLIDWORKS
             try { sw.CloseDoc(pc.Doc.GetTitle()); } catch (Exception) { }
             masters.Add(new object[] { b, file, key });
@@ -2353,6 +2365,23 @@ public static class StackToSolidWorks
             vtot += vol * fl.N;
         }
         return inst;
+    }
+    static double LongestStraightEdge(Body2 b)
+    {
+        double best = 0;
+        try
+        {
+            foreach (object o in (object[])b.GetEdges())
+            {
+                var e = (Edge)o; var cv = (Curve)e.GetCurve();
+                if (cv == null || !cv.IsLine()) continue;
+                var cp = (CurveParamData)e.GetCurveParams3();
+                double L = cv.GetLength3(cp.UMinValue, cp.UMaxValue);
+                if (L > best) best = L;
+            }
+        }
+        catch (Exception) { }
+        return best;
     }
     static Body2 BodyOfDoc(ModelDoc2 doc)
     {
@@ -3509,7 +3538,8 @@ public static class StackToSolidWorks
             string pre = Path.GetFileNameWithoutExtension(multiFile);
             try
             {
-                double m = AsSubAssembly(sw, partTpl, asmTpl, d, multiFile, asmFile, desc, pre, null, docs, multi);
+                Dictionary<string, string[]> inf = lastInfo; lastInfo = null;
+                double m = AsSubAssembly(sw, partTpl, asmTpl, d, multiFile, asmFile, desc, pre, inf, docs, multi);
                 files.Add(asmFile);
                 return m;
             }
