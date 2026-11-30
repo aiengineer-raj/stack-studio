@@ -839,19 +839,49 @@ public static class VedaGA
         }
         doc.ClearSelection2(true);
         doc.ForceRebuild3(false);
-        // only the flat parts' rows stay visible (the others have no flat blank); done last, after the rebuild
+        // only the flat parts' rows: SOLIDWORKS keeps hidden BOM rows on the printed sheet, so the list is written as a
+        // table of its own from the parts' properties (made afresh every build), and the full parts BOM removed
         if (bom != null)
         {
+            var rowsOut = new List<string[]>();
             var tbl = (TableAnnotation)bom;
-            int cFlat = -1, shown = 0, hid = 0, hr = Math.Max(0, flatHeader);
-            for (int c = 0; c < tbl.ColumnCount; c++) if ((tbl.get_Text(hr, c) ?? "").Trim().ToUpperInvariant().StartsWith("FLAT BLANK")) cFlat = c;
+            int hr = Math.Max(0, flatHeader), cFlat = -1, cDesc = -1, cQty = -1, cArea = -1, cWt = -1;
+            for (int c = 0; c < tbl.ColumnCount; c++)
+            {
+                string hd = (tbl.get_Text(hr, c) ?? "").Trim().ToUpperInvariant();
+                if (hd.StartsWith("FLAT BLANK")) cFlat = c; else if (hd.StartsWith("DESCRIPTION")) cDesc = c;
+                else if (hd.StartsWith("QTY")) cQty = c; else if (hd.StartsWith("AREA")) cArea = c; else if (hd.StartsWith("WEIGHT")) cWt = c;
+            }
             for (int r = hr + 1; r < tbl.RowCount && cFlat >= 0; r++)
             {
-                bool keep = (tbl.get_Text(r, cFlat) ?? "").Trim() != "";
-                try { tbl.set_RowHidden(r, !keep); if (!keep) hid++; } catch (Exception ex) { log.AppendLine("  row " + r + " not hidden: " + ex.Message); }
-                if (keep) shown++;
+                string fb = (tbl.get_Text(r, cFlat) ?? "").Trim();
+                if (fb == "") continue;
+                Func<int, string> T = delegate (int c) { return c < 0 ? "" : (tbl.get_Text(r, c) ?? "").Trim(); };
+                rowsOut.Add(new[] { T(0), T(cDesc), T(cQty), fb, T(cArea), T(cWt) });
             }
-            log.AppendLine("flat list: " + shown + " rows shown, " + hid + " hidden; " + itemOf.Count + " of " + parts.Count + " parts numbered");
+            // remove the parts BOM (it was only read for the item numbers, which match the PARTS sheet)
+            try
+            {
+                Feature bf = bom.BomFeature.GetFeature();
+                doc.ClearSelection2(true);
+                if (bf != null && bf.Select2(false, 0)) doc.EditDelete();
+                doc.ClearSelection2(true);
+            }
+            catch (Exception) { }
+            var gt = dd.InsertTableAnnotation2(false, w - 0.010 - 0.235, h - 0.010, (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopLeft, "", rowsOut.Count + 1, 6);
+            if (gt != null)
+            {
+                string[] head = { "ITEM NO.", "DESCRIPTION", "QTY", "FLAT BLANK (mm)", "AREA (each)", "WEIGHT (each)" };
+                for (int c = 0; c < 6; c++) gt.set_Text(0, c, head[c]);
+                for (int r = 0; r < rowsOut.Count; r++) for (int c = 0; c < 6; c++) gt.set_Text(r + 1, c, rowsOut[r][c]);
+                double[] wd = { 0.012, 0.080, 0.010, 0.075, 0.026, 0.024 };
+                for (int c = 0; c < 6; c++) gt.SetColumnWidth(c, wd[c], 0);
+                try { var tf = (TextFormat)gt.GetTextFormat(); tf.CharHeight = 0.0025; tf.TypeFaceName = "Arial"; gt.SetTextFormat(false, tf); } catch (Exception) { }
+                for (int r = 0; r <= rowsOut.Count; r++) { try { gt.SetLockRowHeight(r, false); gt.SetRowHeight(r, r == 0 ? 0.008 : 0.0055, 0); } catch (Exception) { } }
+                gt.Title = "FLAT PATTERN LIST (sheet-metal parts)";
+                gt.TitleVisible = true;
+            }
+            log.AppendLine("flat list: " + rowsOut.Count + " flat parts listed; " + itemOf.Count + " of " + parts.Count + " parts numbered");
         }
         try { dd.ActivateSheet(first.GetName()); } catch (Exception) { }
         return "FLAT|" + made + "|" + n + "\n" + log.ToString();

@@ -512,6 +512,7 @@ public static class StackToSolidWorks
                 {
                     var b = (Body2)bodies[0];
                     string key = b.Name;
+                    if (bodyAlias.ContainsKey(key)) key = bodyAlias[key];
                     int hash = key.IndexOf('#');
                     if (hash > 0) key = key.Substring(0, hash);
                     if (info.ContainsKey(key))
@@ -2453,7 +2454,7 @@ public static class StackToSolidWorks
         double[] probe = Unit(new[] { 0.37, 0.61, 0.70 }), probe2 = Unit(new[] { -0.52, 0.18, 0.83 });
         foreach (Body2 b in bodies)
         {
-            string key = b.Name; int h = key.IndexOf('#'); if (h > 0) key = key.Substring(0, h);
+            string key = b.Name; if (bodyAlias.ContainsKey(key)) key = bodyAlias[key]; int h = key.IndexOf('#'); if (h > 0) key = key.Substring(0, h);
             key = System.Text.RegularExpressions.Regex.Replace(key.Trim(), @"\s\d+$", "");
             if (key == "") key = "Piece";
             double[] mp = (double[])b.GetMassProperties(1);
@@ -2963,7 +2964,8 @@ public static class StackToSolidWorks
         return ang * (t * L * (r1 + R) / 2 - t * t / 2 * Math.Sin(b) * L);
     }
     static readonly List<Inst> extraInst = new List<Inst>();
-    static double platformCut, platformToeLess, subRot;   // last platform's ladder opening (m3); rotation for the next sub-assembly (rad)   // parts built on their own, added to the next sub-assembly
+    static double platformCut, platformToeLess, subRot;
+    static readonly Dictionary<string, string> bodyAlias = new Dictionary<string, string>();   // body name after a cut -> its own name   // last platform's ladder opening (m3); rotation for the next sub-assembly (rad)   // parts built on their own, added to the next sub-assembly
     // A rolled / bent flat bar as its own sheet-metal part: base flange from an open profile on the level y, thickness t
     // to the side that gives the wanted volume, h up. It has a Flat-Pattern, so Flatten works and the blank is known.
     static string BuildBandPart(ISldWorks sw, string template, Data d, string file, string name, string desc, string size, double y, double t, double h, double want, Action<SketchManager, Frame> draw)
@@ -3798,7 +3800,9 @@ public static class StackToSolidWorks
                     var c0 = (double[])q[1]; double dd = Math.Sqrt(Sq(c0[0] - c1[0]) + Sq(c0[1] - c1[1]) + Sq(c0[2] - c1[2]));
                     if (dd < bd) { bd = dd; best = (string)q[0]; }
                 }
-                if (best != null) try { b1.Name = best; } catch (Exception) { }
+                if (best == null) continue;
+                try { b1.Name = best; } catch (Exception) { }
+                if (b1.Name != best) bodyAlias[b1.Name] = best;   // SOLIDWORKS keeps the cut's name: the split reads it as the original
             }
         };
         Func<double, double, double[]> P = delegate (double r, double t) { return At(fr, Math.Sqrt(r * r + t * t), th + Math.Atan2(t, r), z0); };
@@ -4133,6 +4137,14 @@ public static class StackToSolidWorks
         }
         var files = new List<string>();
         var docs = new List<ModelDoc2>();
+        // each finished piece (section, base, platform, ladder flight, accessory) is closed as soon as it is saved: the main
+        // assembly opens them again from disk, and a full chimney's hundreds of open parts wear SOLIDWORKS down (it crashed)
+        Action release = delegate
+        {
+            foreach (ModelDoc2 od in docs) { try { sw.CloseDoc(od.GetTitle()); } catch (Exception) { } }
+            docs.Clear();
+            Breathe(sw);
+        };
         buildLog = Path.Combine(dir, stem + " - build log.txt");
         try { File.Delete(buildLog); } catch (Exception) { }
         Log("Build of " + stem + (only.Trim() == "" ? "" : " (only: " + only.Trim() + ")"));
@@ -4142,6 +4154,7 @@ public static class StackToSolidWorks
         fastenerCache.Clear();
         flatFails.Clear();
         extraInst.Clear();
+        bodyAlias.Clear();
         // A many-body part (platform, ladder, accessory, staircase, strakes) turned into separate parts and a sub-assembly.
         // If SOLIDWORKS refuses, the many-body part is kept and the summary says so.
         Func<ModelDoc2, string, string, double, double> split = delegate (ModelDoc2 multi, string multiFile, string desc, double massIn)
@@ -4205,6 +4218,7 @@ public static class StackToSolidWorks
             docs.Add(BuildSubAssembly(sw, asmTpl, inst, file, "Chimney shell section " + s.No + ", EL " + F(s.ElBottom, 3) + " to " + F(s.ElTop, 3) + " m", d, out mass));
             files.Add(file);
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + (SectionPartsVolume(s) + boltVol).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
+            release();
         }
 
         if (d.Base != null && want("base"))
@@ -4216,6 +4230,7 @@ public static class StackToSolidWorks
             files.Add(file);
             double ev = baseExtraVol; foreach (double v in BaseVolumes(d)) ev += v;
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + ev.ToString("R", IC) + "|Base|" + F(Layout(d).ElBoltBottom, 3) + "|" + F(Layout(d).ElBoltTop, 3));
+            release();
         }
 
         foreach (Platform pl in d.Platforms)
@@ -4231,6 +4246,7 @@ public static class StackToSolidWorks
             double ev = 0; foreach (double v in PlatformVolumes(d, pl)) ev += v;
             ev -= platformCut + platformToeLess;   // the ladder opening (measured cut) and the toe flat's gap at it
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|P" + pl.No + "|" + F(pl.El - DeckT - ChD, 3) + "|" + F(pl.El + RailH, 3));
+            release();
         }
 
         if (d.Ladder != null && want("ladder"))
@@ -4255,6 +4271,7 @@ public static class StackToSolidWorks
                     file = files[files.Count - 1];
                     double ev = 0; foreach (double v in LadderVolumes(d)) ev += v;
                     output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|" + nm + "|" + F(fl[0], 3) + "|" + F(fl[1], 3));
+                    release();
                 }
                 finally { d.Ladder = whole; subRot = 0; }
             }
@@ -4270,6 +4287,7 @@ public static class StackToSolidWorks
             if (a.Pieces.Count > 1) { mass = split(md, file, a.Name, mass); volume = mass / d.Density; file = files[files.Count - 1]; }
             else { docs.Add(md); files.Add(file); }
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + AccVolume(a).ToString("R", IC) + "|Acc:" + a.Name + "|" + F(a.Z0, 3) + "|" + F(a.Z1, 3));
+            release();
         }
         if (d.Stair != null && want("stair"))
         {
@@ -4281,6 +4299,7 @@ public static class StackToSolidWorks
             volume = mass / d.Density;
             file = files[files.Count - 1];
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + StairVolume(d).ToString("R", IC) + "|Staircase|" + F(d.Stair.Bottom, 3) + "|" + F(StairTop(d.Stair) + 1.0, 3));
+            release();
         }
         if (d.Strakes != null && d.Strakes.Pieces.Count > 0 && want("strakes"))
         {
@@ -4292,6 +4311,7 @@ public static class StackToSolidWorks
             volume = mass / d.Density;
             file = files[files.Count - 1];
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + StrakeVolume(d).ToString("R", IC) + "|Strakes|" + F(d.Strakes.Pieces[0][0], 3) + "|" + F(d.Strakes.Pieces[d.Strakes.Pieces.Count - 1][1], 3));
+            release();
         }
 
         // Assembly: every section at the assembly origin (parts are modelled at their real elevations), all fixed.
