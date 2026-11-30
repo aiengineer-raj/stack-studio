@@ -417,6 +417,8 @@ public static class VedaGA
         // details on the side of the shell away from the ladder, so the ladder does not hide the joint
         double side = 1;
         if (ladC != null) { double sl = 0; for (int k = 0; k < 3; k++) sl += (ladC[k] - pBot[k]) * dir[k]; if (sl > 0.01) side = -1; }
+        if ((System.Environment.GetEnvironmentVariable("STACK_SW_ONLY") ?? "").Contains("side-")) side = -1;   // test aid
+        log.AppendLine("details on side " + side + (ladC != null ? " (away from the ladder)" : ""));
         var details = new List<object[]>();   // target point, model radius, label
         if (baseC != null) details.Add(new object[] { baseC, Math.Max(0.3, 0.55 * Math.Max(2 * bW, bH)), "BASE" });
         if (!double.IsNaN(zJoint) && rFl > 0)
@@ -461,6 +463,8 @@ public static class VedaGA
         dd.ActivateSheet(sheetName);
         doc.EditRebuild3();
 
+        var asmComps = new List<Component2>();
+        if (all2 != null) foreach (object o in all2) { var c = o as Component2; if (c != null) asmComps.Add(c); }
         // Balloons: one per part in each view, numbered from the parts list
         int nBalloons = 0;
         var all = new List<View>(); all.Add(elev); all.AddRange(dviews);
@@ -477,7 +481,7 @@ public static class VedaGA
             opt.UpperTextContent = (int)swBalloonTextContent_e.swBalloonTextItemNumber;
             var made2 = dd.AutoBalloon5(opt) as object[];
             int k2 = made2 == null ? 0 : made2.Length;
-            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, mu, v, elev, circ.ContainsKey(v) ? circ[v] : null, rows, log);
+            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, mu, v, elev, circ.ContainsKey(v) ? circ[v] : null, rows, asmComps, log);
             nBalloons += k2;
             log.AppendLine("balloons " + v.GetName2() + ": " + k2);
         }
@@ -491,7 +495,7 @@ public static class VedaGA
 
     // Balloons one by one (when automatic ballooning gives none, as in a detail view): one per distinct part seen in
     // the view, its leader on a visible edge of the part, the balloons stacked in a column to the right of the view.
-    static int BalloonEach(ModelDoc2 doc, IMathUtility mu, View v, View parent, double[] circle, int rows, System.Text.StringBuilder log)
+    static int BalloonEach(ModelDoc2 doc, IMathUtility mu, View v, View parent, double[] circle, int rows, List<Component2> asmComps, System.Text.StringBuilder log)
     {
         var comps = v.GetVisibleComponents() as object[];
         if (comps == null) { log.AppendLine("  no visible parts in " + v.GetName2()); return 0; }
@@ -510,8 +514,19 @@ public static class VedaGA
             if (ents == null || ents.Length == 0) continue;
             // an edge whose middle shows inside the detail circle (the view lists the part's edges outside it too)
             object pick = null;
+            // A drawing view's component carries no transform: take it from the same component in the assembly
+            // (the view's name has the assembly itself as its first segment)
             MathTransform ct = null;
             try { ct = c.Transform2; } catch (Exception) { }
+            if (ct == null)
+            {
+                string vn = c.Name2 ?? "";
+                foreach (Component2 ac in asmComps)
+                {
+                    string an = ac.Name2 ?? "";
+                    if (an != "" && (vn == an || vn.EndsWith("/" + an, StringComparison.OrdinalIgnoreCase))) { try { ct = ac.Transform2; } catch (Exception) { } break; }
+                }
+            }
             object nearest = null, partial = null; double bestD = double.MaxValue; int nEdge = 0, nErr = 0;
             for (int pass = 0; pass < 2 && pick == null; pass++)
                 foreach (object eo in ents)
@@ -537,7 +552,7 @@ public static class VedaGA
                                 double[] q = ToSheet(mu, parent, pt);
                                 double dd2 = Math.Sqrt((q[0] - circle[3]) * (q[0] - circle[3]) + (q[1] - circle[4]) * (q[1] - circle[4])) / circle[5];
                                 if (dd2 < bestD) { bestD = dd2; nearest = eo; }
-                                inside = dd2 < 0.9;
+                                inside = dd2 < 0.95;
                                 nPt++; if (inside) nIn++;
                             }
                             else
@@ -556,10 +571,23 @@ public static class VedaGA
                     }
                     catch (Exception) { nErr++; }
                 }
-            if (pick == null) pick = partial;
-            if (pick == null && nearest != null && bestD < 1.3) pick = nearest;   // just at the rim
             if (pick == null)
             {
+                if (!missed.Contains(key) && ents.Length > 0)
+                {
+                    try
+                    {
+                        var e0 = (Edge)ents[0]; var cp0 = (CurveParamData)e0.GetCurveParams3();
+                        var p0 = (double[])e0.Evaluate2(cp0.UMinValue, 0);
+                        double[] raw = { p0[0], p0[1], p0[2] }, tr = ct == null ? raw : (double[])((MathPoint)((MathPoint)mu.CreatePoint(raw)).MultiplyTransform(ct)).ArrayData;
+                        var ta = ct == null ? null : (double[])ct.ArrayData;
+                        double[] q0 = ToSheet(mu, parent, raw), q1 = ToSheet(mu, parent, tr);
+                        log.AppendLine(string.Format(IC, "      {0}: raw {1:0.000},{2:0.000},{3:0.000} -> sheet {4:0.000},{5:0.000}; with transform {6:0.000},{7:0.000},{8:0.000} -> {9:0.000},{10:0.000}; circle {11:0.000},{12:0.000} r {13:0.0000}; transform move {14}",
+                            c.Name2, raw[0], raw[1], raw[2], q0[0], q0[1], tr[0], tr[1], tr[2], q1[0], q1[1], circle == null ? 0 : circle[3], circle == null ? 0 : circle[4], circle == null ? 0 : circle[5],
+                            ta == null ? "-" : string.Format(IC, "{0:0.000},{1:0.000},{2:0.000}", ta[9], ta[10], ta[11])));
+                    }
+                    catch (Exception ex2) { log.AppendLine("      diag failed: " + ex2.Message); }
+                }
                 if (missed.Add(key)) log.AppendLine(string.Format(IC, "      {0}: {1} edges tried, {2} errors, nearest {3:0.00} radii", Path.GetFileNameWithoutExtension(c.GetPathName() ?? ""), nEdge, nErr, bestD));
                 continue;
             }
