@@ -13807,7 +13807,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
       var structU = i.support && i.support.type === 'structural' && (!i.support.tower || i.support.tower.uniformDiameter !== false);
       var structL = i.support && i.support.type === 'structural' && Engine.towerLadderPosition(Object.assign({}, Engine.defaultTower, i.support.tower || {})) !== 'stack';
       if (structU) b.appendChild(el('p', 'hint', 'Structurally supported: the stack is a uniform cylinder (bottom ID = top ID), so there are no flare inputs. For an existing flared stack, choose "Flared base" under Tower.'));
-      if (!structU) N(b, 'Flare bottom ID', 'geometry.flareBottomId', 'mm', 25, {
+      if (!structU) N(b, 'Flare bottom ID', 'geometry.flareBottomId', 'mm', 1, {
         also: clearZones,
         hint: g.flareBottomId >= info.minFlareBottomId
           ? 'Above the cl.7.2.4(c) minimum of ' + info.minFlareBottomId + ' mm.'

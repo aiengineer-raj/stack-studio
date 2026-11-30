@@ -322,23 +322,28 @@ public static class VedaGA
             }
             double[] wd = { 0.011, 0.085, 0.010, 0.105, 0.025, 0.022 };
             for (int c = 0; c < tbl.ColumnCount && c < wd.Length; c++) tbl.SetColumnWidth(c, wd[c], 0);
-            // one line per row in small text, so a long list stays above the title block
-            double room2 = h - 0.010 - 0.085, txt = 0.0025;
-            for (int pass = 0; pass < 3; pass++)
+            // one line per row in 2.5 mm text, rows 5.5 mm high (the template's rows grow with wrapped text and stay
+            // that tall), so a long list stays above the title block; smaller if it still does not fit
+            double room2 = h - 0.010 - 0.085, txt = 0.0025, rowH = 0.0055;
+            int nr = tbl.RowCount;
+            if ((nr + 1) * rowH > room2) { double k = room2 / ((nr + 1) * rowH); txt = Math.Max(0.0018, txt * k); rowH = Math.Max(0.004, rowH * k); }
+            try
             {
-                try
-                {
-                    var tf = (TextFormat)tbl.GetTextFormat();
-                    tf.CharHeight = txt; tf.TypeFaceName = "Arial";
-                    tbl.SetTextFormat(false, tf);
-                }
-                catch (Exception) { }
-                doc.EditRebuild3();
+                var tf = (TextFormat)tbl.GetTextFormat();
+                tf.CharHeight = txt; tf.TypeFaceName = "Arial";
+                tbl.SetTextFormat(false, tf);
+            }
+            catch (Exception) { }
+            for (int i = 0; i < nr; i++)
+            {
+                try { tbl.SetLockRowHeight(i, false); } catch (Exception) { }
+                try { tbl.SetRowHeight(i, i == 0 ? rowH * 1.4 : rowH, 0); } catch (Exception) { }
+            }
+            doc.EditRebuild3();
+            {
                 double tot = 0;
                 for (int i = 0; i < tbl.RowCount; i++) { try { tot += tbl.GetRowHeight(i); } catch (Exception) { } }
-                log.AppendLine(string.Format(IC, "parts list text {0:0.0} mm, height {1:0} mm (room {2:0})", txt * 1000, tot * 1000, room2 * 1000));
-                if (tot <= room2 || tot <= 0) break;
-                txt = Math.Max(0.0016, txt * room2 / tot * 0.97);
+                log.AppendLine(string.Format(IC, "parts list text {0:0.0} mm, rows {1:0.0} mm, height {2:0} mm (room {3:0})", txt * 1000, rowH * 1000, tot * 1000, room2 * 1000));
             }
             tbl.Title = "PARTS LIST";
             tbl.TitleVisible = true;
@@ -443,7 +448,10 @@ public static class VedaGA
             if (dv != null)
             {
                 dviews.Add(dv);
-                circ[dv] = new[] { (colX0 + colX1) / 2, cy, r / n };
+                double[] pc = ToSheet(mu, elev, t);
+                var er = elev.ScaleRatio as double[];
+                double ve = er != null && er.Length > 1 && er[0] > 0 ? er[1] / er[0] : nElev;
+                circ[dv] = new[] { (colX0 + colX1) / 2, cy, r / n, pc[0], pc[1], r / ve };   // on the detail, then on the elevation
                 log.AppendLine("detail " + letters[i] + " (" + details[i][2] + ") 1:" + n);
                 var o = dv.GetOutline() as double[];
                 yNext = (o != null && o.Length >= 4 ? o[1] : cy - size / 2) - 0.025;
@@ -469,7 +477,7 @@ public static class VedaGA
             opt.UpperTextContent = (int)swBalloonTextContent_e.swBalloonTextItemNumber;
             var made2 = dd.AutoBalloon5(opt) as object[];
             int k2 = made2 == null ? 0 : made2.Length;
-            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, mu, v, circ.ContainsKey(v) ? circ[v] : null, rows, log);
+            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, mu, v, elev, circ.ContainsKey(v) ? circ[v] : null, rows, log);
             nBalloons += k2;
             log.AppendLine("balloons " + v.GetName2() + ": " + k2);
         }
@@ -483,7 +491,7 @@ public static class VedaGA
 
     // Balloons one by one (when automatic ballooning gives none, as in a detail view): one per distinct part seen in
     // the view, its leader on a visible edge of the part, the balloons stacked in a column to the right of the view.
-    static int BalloonEach(ModelDoc2 doc, IMathUtility mu, View v, double[] circle, int rows, System.Text.StringBuilder log)
+    static int BalloonEach(ModelDoc2 doc, IMathUtility mu, View v, View parent, double[] circle, int rows, System.Text.StringBuilder log)
     {
         var comps = v.GetVisibleComponents() as object[];
         if (comps == null) { log.AppendLine("  no visible parts in " + v.GetName2()); return 0; }
@@ -504,6 +512,7 @@ public static class VedaGA
             object pick = null;
             MathTransform ct = null;
             try { ct = c.Transform2; } catch (Exception) { }
+            object nearest = null, partial = null; double bestD = double.MaxValue; int nEdge = 0, nErr = 0;
             for (int pass = 0; pass < 2 && pick == null; pass++)
                 foreach (object eo in ents)
                 {
@@ -511,19 +520,49 @@ public static class VedaGA
                     if (e == null) continue;
                     try
                     {
+                        // points along the edge (a closed edge starts and ends at the same point), tested where the
+                        // detail circle is drawn on the parent view, whose transform is dependable
                         var cp = (CurveParamData)e.GetCurveParams3();
-                        var a = (double[])cp.StartPoint; var b = (double[])cp.EndPoint;
-                        double[] mid = { (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 };
-                        if (pass == 1 && ct != null) mid = (double[])((MathPoint)((MathPoint)mu.CreatePoint(mid)).MultiplyTransform(ct)).ArrayData;
-                        double[] q = ToSheet(mu, v, mid);
-                        bool inside = circle != null
-                            ? (q[0] - circle[0]) * (q[0] - circle[0]) + (q[1] - circle[1]) * (q[1] - circle[1]) < 0.95 * 0.95 * circle[2] * circle[2]
-                            : q[0] > ol[0] && q[0] < ol[2] && q[1] > ol[1] && q[1] < ol[3];
+                        bool inside = false;
+                        int nIn = 0, nPt = 0;
+                        for (int j = 0; j <= 4; j++)
+                        {
+                            double u = cp.UMinValue + (cp.UMaxValue - cp.UMinValue) * j / 4.0;
+                            var ev = e.Evaluate2(u, 0) as double[];
+                            if (ev == null || ev.Length < 3) continue;
+                            double[] pt = { ev[0], ev[1], ev[2] };
+                            if (pass == 1 && ct != null) pt = (double[])((MathPoint)((MathPoint)mu.CreatePoint(pt)).MultiplyTransform(ct)).ArrayData;
+                            if (circle != null && circle.Length >= 6)
+                            {
+                                double[] q = ToSheet(mu, parent, pt);
+                                double dd2 = Math.Sqrt((q[0] - circle[3]) * (q[0] - circle[3]) + (q[1] - circle[4]) * (q[1] - circle[4])) / circle[5];
+                                if (dd2 < bestD) { bestD = dd2; nearest = eo; }
+                                inside = dd2 < 0.9;
+                                nPt++; if (inside) nIn++;
+                            }
+                            else
+                            {
+                                double[] q = ToSheet(mu, v, pt);
+                                inside = q[0] > ol[0] && q[0] < ol[2] && q[1] > ol[1] && q[1] < ol[3];
+                                nPt++; if (inside) nIn++;
+                            }
+                        }
+                        // an edge wholly inside the circle is best (the leader lands where the edge shows); one only
+                        // partly inside is kept in case no part edge lies wholly inside
+                        inside = nPt > 0 && nIn == nPt;
+                        if (!inside && nIn > 0 && partial == null) partial = eo;
+                        nEdge++;
                         if (inside) { pick = eo; break; }
                     }
-                    catch (Exception) { }
+                    catch (Exception) { nErr++; }
                 }
-            if (pick == null) { missed.Add(key); continue; }
+            if (pick == null) pick = partial;
+            if (pick == null && nearest != null && bestD < 1.3) pick = nearest;   // just at the rim
+            if (pick == null)
+            {
+                if (missed.Add(key)) log.AppendLine(string.Format(IC, "      {0}: {1} edges tried, {2} errors, nearest {3:0.00} radii", Path.GetFileNameWithoutExtension(c.GetPathName() ?? ""), nEdge, nErr, bestD));
+                continue;
+            }
             doc.ClearSelection2(true);
             var sd = (SelectData)sm.CreateSelectData();
             sd.View = v;
