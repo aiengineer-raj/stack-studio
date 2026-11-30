@@ -1155,7 +1155,13 @@ public static class StackToSolidWorks
         // Rings by revolving their sections about the stack axis (x = radius, y = elevation, as the shell)
         Revolve(doc, front, axis, "Deck", delegate (SketchManager sk) { Poly(sk, new[] { new[] { L.Rin, L.Ych }, new[] { L.Rout, L.Ych }, new[] { L.Rout, p.El }, new[] { L.Rin, p.El } }); });
         Revolve(doc, front, axis, "Outer ring", delegate (SketchManager sk) { Poly(sk, Channel(L.Rout, L.Ycb, -1)); });
-        Revolve(doc, front, axis, "Toe flat", delegate (SketchManager sk) { Poly(sk, new[] { new[] { L.Rout, L.Ych }, new[] { L.Rout + ToeT, L.Ych }, new[] { L.Rout + ToeT, L.Ych + ToeH }, new[] { L.Rout, L.Ych + ToeH } }); }, RolledAngle(L.Rout));
+        {   // toe flat: a rolled flat, its own sheet-metal part (base flange round the deck edge, seam gap), so it flattens
+            double gapT = SeamGap / L.Rout, wantT = (2 * Math.PI - gapT) / 2 * (Sq(L.Rout + ToeT) - Sq(L.Rout)) * ToeH;
+            string tf = Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + " - Toe flat.SLDPRT");
+            BuildBandPart(sw, template, d, tf, "Toe flat", "Toe flat, rolled", Mm(ToeH * 1000) + " x " + Mm(ToeT * 1000) + " flat, ID " + Mm(L.Rout * 2000), L.Ych, ToeT, ToeH, wantT,
+                delegate (SketchManager sk, Frame f2) { SeamArc(sk, f2, L.Rout, L.Ych, gapT); });
+            extraInst.Add(new Inst(tf, 0, 0));
+        }
         Revolve(doc, front, axis, "Top rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + RailH - P32 / 2, P32, T32); });
         Revolve(doc, front, axis, "Mid rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + MidH, P20, T20); });
 
@@ -1425,7 +1431,17 @@ public static class StackToSolidWorks
             for (int i = 0; i < c.Length; i++) q[i] = P(c[i][0], c[i][1]);
             PolyS(sk, q);
         });
-        RevolveMid(doc, front, axis, fr, C, S, "Toe flat", delegate (SketchManager sk, Func<double, double, double[]> P) { PolyS(sk, new[] { P(L.Rout, L.Ych), P(L.Rout + ToeT, L.Ych), P(L.Rout + ToeT, L.Ych + ToeH), P(L.Rout, L.Ych + ToeH) }); });
+        {   // toe flat over the platform's sweep: its own sheet-metal part (base flange), so it flattens
+            double wantT = S / 2 * (Sq(L.Rout + ToeT) - Sq(L.Rout)) * ToeH;
+            string tf = Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + " - Toe flat.SLDPRT");
+            BuildBandPart(sw, template, d, tf, "Toe flat", "Toe flat, rolled", Mm(ToeH * 1000) + " x " + Mm(ToeT * 1000) + " flat, ID " + Mm(L.Rout * 2000), L.Ych, ToeT, ToeH, wantT,
+                delegate (SketchManager sk, Frame f2)
+                {
+                    double[] a = ToSketch(sk, At(f2, L.Rout, C - S / 2, L.Ych)), b = ToSketch(sk, At(f2, L.Rout, C + S / 2, L.Ych)), m = ToSketch(sk, At(f2, L.Rout, C, L.Ych));
+                    sk.Create3PointArc(a[0], a[1], 0, b[0], b[1], 0, m[0], m[1], 0);
+                });
+            extraInst.Add(new Inst(tf, 0, 0));
+        }
         Action<SketchManager, Func<double, double, double[]>, double, double, double, double> pipe = delegate (SketchManager sk, Func<double, double, double[]> P, double r, double y, double od, double t)
         {
             double[] c = P(r, y);
@@ -1619,6 +1635,16 @@ public static class StackToSolidWorks
     // the flat blank measured and written to the part (FlatSize, FlatArea), then folded again. A part that does not
     // flatten is reported. Parts without a flat pattern (sections, pipes, solids) are left alone.
     static readonly List<string> flatFails = new List<string>();
+    // thickness of a body across direction n (extreme points both ways; a ring has no vertices to measure)
+    static double SpreadAlong(Body2 b, double[] n)
+    {
+        double x, y, z, hi, lo;
+        if (!b.GetExtremePoint(n[0], n[1], n[2], out x, out y, out z)) return 0;
+        hi = x * n[0] + y * n[1] + z * n[2];
+        if (!b.GetExtremePoint(-n[0], -n[1], -n[2], out x, out y, out z)) return 0;
+        lo = x * n[0] + y * n[1] + z * n[2];
+        return hi - lo;
+    }
     // true when the part's flat pattern unsuppresses without error and gives a single flat body; folded again after
     static bool Flattens(ModelDoc2 doc)
     {
@@ -1642,10 +1668,7 @@ public static class StackToSolidWorks
                 if (sf.IsPlane() && fc.GetArea() > big) { big = fc.GetArea(); var pr = (double[])sf.PlaneParams; n0 = new[] { pr[0], pr[1], pr[2] }; }
             }
             if (n0 == null) return false;
-            double lo = double.MaxValue, hi = double.MinValue;
-            foreach (object vo in (object[])b.GetVertices() ?? new object[0])
-            { var pt = (double[])((Vertex)vo).GetPoint(); double dd = Dot(pt, n0); lo = Math.Min(lo, dd); hi = Math.Max(hi, dd); }
-            double t = hi - lo;
+            double t = SpreadAlong(b, n0);
             return t > 0 && v / big > 0.7 * t && v / big < 1.3 * t;
         }
         catch (Exception) { return false; }
@@ -1657,9 +1680,20 @@ public static class StackToSolidWorks
     static void FlatCheck(ModelDoc2 doc, CustomPropertyManager pp, string name, double volume)
     {
         Feature flat = null;
+        bool sheet = false; string types = "";
         for (Feature f = (Feature)doc.FirstFeature(); f != null; f = (Feature)f.GetNextFeature())
-            if (f.GetTypeName2() == "FlatPattern") { flat = f; break; }
-        if (flat == null) return;
+        {
+            string tn = f.GetTypeName2();
+            if (tn == "FlatPattern") { flat = f; break; }
+            if (tn == "SheetMetal" || tn == "SMBaseFlange" || tn.IndexOf("Bend", StringComparison.OrdinalIgnoreCase) >= 0) sheet = true;
+            if (types.Length < 400) types += tn + " ";
+        }
+        if (flat == null)
+        {
+            if (name.IndexOf("toe", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("hoop", StringComparison.OrdinalIgnoreCase) >= 0) Log("    " + name + ": features " + types.Trim());
+            if (sheet) { Log("    " + name + ": sheet metal without a Flat-Pattern feature (" + types.Trim() + ")"); flatFails.Add(name + " (no flat pattern)"); }
+            return;
+        }
         string what = "";
         try
         {
@@ -1681,13 +1715,7 @@ public static class StackToSolidWorks
             double t = 0;
             if (n0 != null && b != null)
             {
-                double lo = double.MaxValue, hi = double.MinValue;
-                foreach (object vo in (object[])b.GetVertices() ?? new object[0])
-                {
-                    var pt = (double[])((Vertex)vo).GetPoint(); double dd = pt[0] * n0[0] + pt[1] * n0[1] + pt[2] * n0[2];
-                    lo = Math.Min(lo, dd); hi = Math.Max(hi, dd);
-                }
-                t = hi - lo;
+                t = SpreadAlong(b, n0);
             }
             bool isFlat = err == 0 && b != null && n0 != null && t > 0 && volume / big > 0.7 * t && volume / big < 1.3 * t;
             if (isFlat)
@@ -2113,9 +2141,13 @@ public static class StackToSolidWorks
         return new[] { p2 * ex[0] + q2 * en[0] + r * up[0], p2 * ex[1] + q2 * en[1] + r * up[1], p2 * ex[2] + q2 * en[2] + r * up[2] };
     }
     static double[] TurnP(Frame fr, double[] pt, double a) { double[] v = TurnV(fr, Sub(pt, fr.O), a); return new[] { fr.O[0] + v[0], fr.O[1] + v[1], fr.O[2] + v[2] }; }
+    // Bought-out and machined pieces stay solid however plate-like they look: fasteners, pipe fittings, rods, lamps
+    static readonly System.Text.RegularExpressions.Regex SolidNames = new System.Text.RegularExpressions.Regex(
+        @"\b(bolt|nut|washer|plug|socket|nipple|pipe|rod|spike|handle|lamp|dome|insulator)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static bool TryMakeSheet(ModelDoc2 doc, Body2 b, string name, out bool spoiled)
     {
         spoiled = false;
+        if (SolidNames.IsMatch(name)) { Log("    " + name + ": bought-out / machined piece, kept solid"); return false; }
         // a flat plate: the largest face is planar and volume / area is a plate thickness
         Face2 big = null; double area = 0;
         foreach (object o in (object[])b.GetFaces()) { var f = (Face2)o; double a = f.GetArea(); if (a > area) { area = a; big = f; } }
@@ -2169,6 +2201,97 @@ public static class StackToSolidWorks
     // A rolled or bent flat of even thickness (toe flat ring with its seam, U-shaped cage hoop, canopy cone): sheet metal
     // by Insert Bends, which keeps the shape and finds its bends, fixed on its largest flat face or else a straight edge.
     // Pipes, rods and rolled sections (channel rings) are left as solid structural parts.
+    // A rolled or bent flat (toe flat, cage hoop, rings of flat bar): sketch one side of its end face (lines and arcs
+    // copied from the edges), base flange to the strip's height and thickness, then the copied body is removed.
+    static bool TryStripFlange(ModelDoc2 doc, Body2 b, string name, double t, double[] cyl, double v0)
+    {
+        double[] ax = Unit(new[] { cyl[3], cyl[4], cyl[5] });
+        Face2 top = null; double best = double.MinValue;
+        foreach (object o in (object[])b.GetFaces())
+        {
+            var f = (Face2)o; var sf = (Surface)f.GetSurface();
+            if (!sf.IsPlane()) continue;
+            var pp = (double[])sf.PlaneParams;
+            if (Math.Abs(Math.Abs(pp[0] * ax[0] + pp[1] * ax[1] + pp[2] * ax[2]) - 1) > 1e-6) continue;
+            double h = pp[3] * ax[0] + pp[4] * ax[1] + pp[5] * ax[2];
+            if (h > best) { best = h; top = f; }
+        }
+        if (top == null) { Log("  " + name + ": strip: no end face across the axis"); return false; }
+        double depth = SpreadAlong(b, ax);
+        // the outer loop of the end face: two long sides joined by the short ends (the seam or the bar's ends)
+        object[] loops = (object[])top.GetLoops();
+        Loop2 outer = null;
+        foreach (object lo in loops) if (((Loop2)lo).IsOuter()) outer = (Loop2)lo;
+        if (outer == null) { Log("  " + name + ": strip: no outer loop"); return false; }
+        var es = new List<Edge>();
+        foreach (object eo in (object[])outer.GetEdges()) es.Add((Edge)eo);
+        Func<Edge, double> len = delegate (Edge e) { var cv = (Curve)e.GetCurve(); var cp = (CurveParamData)e.GetCurveParams3(); return cv.GetLength3(cp.UMinValue, cp.UMaxValue); };
+        int n = es.Count, s0 = -1;
+        for (int i = 0; i < n; i++) if (len(es[i]) < 1.5 * t) { s0 = i; break; }
+        if (s0 < 0) { Log("  " + name + ": strip: no short end edge (" + n + " edges)"); return false; }
+        var chain = new List<Edge>();
+        for (int k = 1; k < n; k++) { Edge e = es[(s0 + k) % n]; if (len(e) < 1.5 * t) break; chain.Add(e); }
+        if (chain.Count == 0) { Log("  " + name + ": strip: empty side"); return false; }
+        string lastName = Last(doc) == null ? "" : Last(doc).Name;
+        Action undo = delegate
+        {
+            for (int g = 0; g < 10; g++) { Feature lf = Last(doc); if (lf == null || lf.Name == lastName) break; string ln = lf.Name; Delete(doc, lf); Feature a2 = Last(doc); if (a2 != null && a2.Name == ln) break; }
+            ClearSheetMetalLeftovers(doc);
+        };
+        doc.ClearSelection2(true);
+        if (!((Entity)top).Select4(false, null)) { Log("  " + name + ": strip: could not select the end face"); return false; }
+        // a plane on the end face (a sketch straight on an imported body's face is refused in a hidden part)
+        var rp = doc.FeatureManager.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Coincident, 0, 0, 0, 0, 0) as Feature;
+        if (rp == null) { Feature lf = Last(doc); if (lf != null && lf.GetTypeName2() == "RefPlane" && lf.Name != lastName) rp = lf; }
+        doc.ClearSelection2(true);
+        if (rp == null || !rp.Select2(false, 0)) { Log("  " + name + ": strip: no plane on the end face"); undo(); return false; }
+        SketchManager sk = doc.SketchManager;
+        sk.InsertSketch(true);
+        if (sk.ActiveSketch == null) { Log("  " + name + ": strip: no sketch on the end face"); undo(); return false; }
+        sk.AddToDB = true;
+        foreach (Edge e in chain)
+        {
+            var cv = (Curve)e.GetCurve(); var cp = (CurveParamData)e.GetCurveParams3();
+            var a = (double[])e.Evaluate2(cp.UMinValue, 0); var z = (double[])e.Evaluate2(cp.UMaxValue, 0); var m = (double[])e.Evaluate2((cp.UMinValue + cp.UMaxValue) / 2, 0);
+            double[] pa = ToSketch(sk, new[] { a[0], a[1], a[2] }), pz = ToSketch(sk, new[] { z[0], z[1], z[2] }), pm = ToSketch(sk, new[] { m[0], m[1], m[2] });
+            if (cv.IsLine()) sk.CreateLine(pa[0], pa[1], 0, pz[0], pz[1], 0);
+            else sk.Create3PointArc(pa[0], pa[1], 0, pz[0], pz[1], 0, pm[0], pm[1], 0);
+        }
+        sk.AddToDB = false;
+        sk.InsertSketch(true);
+        Feature sketch = Last(doc);
+        foreach (bool flipT in new[] { false, true })
+            foreach (bool flipD in new[] { true, false })
+            {
+                doc.ClearSelection2(true);
+                sketch.Select2(false, 0);
+                Feature fl = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, flipT, t, depth, 0, flipD, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
+                    0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+                if (fl == null) continue;
+                Body2 nb = BodyOf(fl);
+                double v = nb == null ? 0 : ((double[])nb.GetMassProperties(1))[3];
+                double[] c0 = BodyCentre(b), c1 = nb == null ? null : BodyCentre(nb);
+                bool same = c1 != null && Math.Abs(v / v0 - 1) < 1e-4 && Math.Sqrt(Sq(c0[0] - c1[0]) + Sq(c0[1] - c1[1]) + Sq(c0[2] - c1[2])) < 0.0005;
+                if (same)
+                {
+                    // remove the copied body: the flange is the part now
+                    doc.ClearSelection2(true);
+                    var sd = (SelectData)((SelectionMgr)doc.SelectionManager).CreateSelectData();
+                    if (b.Select2(false, sd) && doc.FeatureManager.InsertDeleteBody2(false) != null && Flattens(doc))
+                    {
+                        doc.ClearSelection2(true);
+                        Log("  " + name + ": sheet metal base flange (Flat-Pattern), " + F(t * 1000, 1) + " mm");
+                        return true;
+                    }
+                    break;
+                }
+                Delete(doc, fl); ClearSheetMetalLeftovers(doc);
+            }
+        undo();
+        Log("  " + name + ": base flange did not match the piece");
+        return false;
+    }
+    static double[] BodyCentre(Body2 b) { var mp = (double[])b.GetMassProperties(1); return new[] { mp[0], mp[1], mp[2] }; }
     static bool TryRolledSheet(ModelDoc2 doc, Body2 b, string name, out bool spoiled)
     {
         spoiled = false;
@@ -2206,6 +2329,13 @@ public static class StackToSolidWorks
         }
         double t = tcyl > 0 ? tcyl : tEst;
         Log("  " + name + ": rolled/bent flat " + F(t * 1000, 2) + " mm, trying sheet metal");
+        // first choice: a real sheet-metal base flange drawn on the strip's end face (it has a Flat-Pattern, so the
+        // shop's Flatten works); Insert Bends below is the fallback (no Flat-Pattern feature)
+        if (!cone && cyls.Count > 0)
+        {
+            try { if (TryStripFlange(doc, b, name, t, cyls[0], v0)) return true; }
+            catch (Exception ex) { Log("  " + name + ": base flange attempt failed (" + ex.Message + ")"); }
+        }
         try
         {
             doc.ClearSelection2(true);
@@ -2382,6 +2512,7 @@ public static class StackToSolidWorks
         Dictionary<string, string[]> info, List<ModelDoc2> docs, ModelDoc2 multi)
     {
         List<Inst> inst = SplitBodies(sw, partTpl, d, multi, multiFile, Path.GetDirectoryName(asmFile), prefix, info, docs);
+        inst.AddRange(extraInst); extraInst.Clear();
         double mass;
         Log(" " + inst.Count + " components; building " + Path.GetFileName(asmFile));
         docs.Add(BuildSubAssembly(sw, asmTpl, inst, asmFile, desc, d, out mass));
@@ -2789,6 +2920,100 @@ public static class StackToSolidWorks
         return Math.Abs(a) / 2;
     }
     // The canopy cone is a rolled plate: revolved short of a full turn (seam) with a small hole at the apex.
+    // Canopy cone as built (BuildCanopyCone): a lofted-bend plate under the cone's top surface from the rim to a
+    // 50 mm apex hole, thickness normal to the surface, seam gap; volume = angle x (t L (r1 + R) / 2 - t^2 / 2 sin b L)
+    const double CanopyHoleR = 0.025;
+    static void CanopyGeo(AccPiece q, out double R, out double ya, out double yr, out double t, out double beta)
+    {
+        ya = q.Poly[0][1]; R = q.Poly[1][0]; yr = q.Poly[1][1];
+        double tv = q.Poly[1][1] - q.Poly[2][1];
+        beta = Math.Atan2(ya - yr, R);
+        t = tv * Math.Cos(beta);
+    }
+    static double CanopyConeVolume(AccPiece q)
+    {
+        double R, ya, yr, t, b; CanopyGeo(q, out R, out ya, out yr, out t, out b);
+        double r1 = CanopyHoleR, L = (R - r1) / Math.Cos(b), ang = 2 * Math.PI - SeamGap / r1;
+        return ang * (t * L * (r1 + R) / 2 - t * t / 2 * Math.Sin(b) * L);
+    }
+    static readonly List<Inst> extraInst = new List<Inst>();   // parts built on their own, added to the next sub-assembly
+    // A rolled / bent flat bar as its own sheet-metal part: base flange from an open profile on the level y, thickness t
+    // to the side that gives the wanted volume, h up. It has a Flat-Pattern, so Flatten works and the blank is known.
+    static string BuildBandPart(ISldWorks sw, string template, Data d, string file, string name, string desc, string size, double y, double t, double h, double want, Action<SketchManager, Frame> draw)
+    {
+        NewPartCtx c = NewPart(sw, template);
+        ModelDoc2 doc = c.Doc;
+        OpenLevelSketch(doc, c.Planes[1], c.Fr, y, name);
+        SketchManager sk = doc.SketchManager;
+        sk.AddToDB = true; draw(sk, c.Fr); sk.AddToDB = false;
+        TryFullyDefine(sk);
+        Feature sketch = CloseSketch(doc, name);
+        Feature made = null; string seen = "";
+        foreach (bool flipT in new[] { false, true })
+            foreach (bool flipD in new[] { false, true })
+            {
+                if (made != null) break;
+                doc.ClearSelection2(true);
+                sketch.Select2(false, 0);
+                Feature f = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, flipT, t, h, 0, flipD, (int)swEndConditions_e.swEndCondBlind, (int)swEndConditions_e.swEndCondBlind,
+                    0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+                if (f == null) { seen += " [none]"; continue; }
+                double v = PartSolidVolume(doc);
+                if (UpRangeX(doc, f, c.Fr, y, y + h) && Math.Abs(v / want - 1) < 1e-4) { made = f; break; }
+                seen += " [" + F(v / want, 4) + "]";
+                Delete(doc, f); ClearSheetMetalLeftovers(doc);
+            }
+        if (made == null) throw new Exception("SOLIDWORKS could not make " + name + " as sheet metal:" + seen);
+        made.Name = name;
+        foreach (Body2 b in BodiesOf(made)) b.Name = name;
+        double vol;
+        FinishPart(sw, doc, d, file, desc, size, out vol);
+        Log("  " + name + ": sheet-metal base flange, " + F(vol * 1e6, 1) + " cm3 against " + F(want * 1e6, 1) + " cm3");
+        try { sw.CloseDoc(doc.GetTitle()); } catch (Exception) { }
+        return file;
+    }
+    static void BuildCanopyCone(ISldWorks sw, string template, Data d, AccPiece q, string file)
+    {
+        double R, ya, yr, t, beta; CanopyGeo(q, out R, out ya, out yr, out t, out beta);
+        double r1 = CanopyHoleR, z1 = ya - (ya - yr) * r1 / R, gap = SeamGap / r1, want = CanopyConeVolume(q);
+        NewPartCtx c = NewPart(sw, template);
+        ModelDoc2 doc = c.Doc;
+        OpenLevelSketch(doc, c.Planes[1], c.Fr, yr, "Canopy rim");
+        SketchManager sk = doc.SketchManager;
+        sk.AddToDB = true; SeamArc(sk, c.Fr, R, yr, gap); sk.AddToDB = false;
+        TryFullyDefine(sk);
+        Feature s1 = CloseSketch(doc, "Canopy rim");
+        OpenLevelSketch(doc, c.Planes[1], c.Fr, z1, "Canopy apex");
+        sk = doc.SketchManager;
+        sk.AddToDB = true; SeamArc(sk, c.Fr, r1, z1, gap); sk.AddToDB = false;
+        TryFullyDefine(sk);
+        Feature s2 = CloseSketch(doc, "Canopy apex");
+        Feature made = null; string seen = "";
+        foreach (int dirType in new[] { 0, 1 })
+            foreach (int mark in new[] { 1, 0 })
+            {
+                if (made != null) break;
+                doc.ClearSelection2(true);
+                s1.Select2(false, mark); s2.Select2(true, mark);
+                Feature f = doc.FeatureManager.InsertSheetMetalLoftedBend2(dirType, t, true, t, false, (int)swLoftedBendFacetOptions_e.swChordTolerance, 0.0005, 4, 0.1, 0.1);
+                if (f == null) { seen += " [no loft " + dirType + mark + "]"; continue; }
+                double v = PartSolidVolume(doc);
+                double[] sp = SpanAlong(doc, f, c.Fr, c.Fr.Up);
+                // the plate lies under the top surface: its highest point is the apex edge of that surface
+                bool under = sp != null && Math.Abs(sp[1] - z1) < 0.001;
+                if (under && Math.Abs(v / want - 1) < 0.01) { made = f; break; }
+                seen += " [" + F(v / want, 4) + (sp == null ? "" : " top " + F(sp[1] - z1, 4)) + "]";
+                Delete(doc, f); ClearSheetMetalLeftovers(doc);
+            }
+        if (made == null) throw new Exception("SOLIDWORKS could not make the canopy cone as sheet metal:" + seen);
+        made.Name = "Canopy cone";
+        foreach (Body2 b in BodiesOf(made)) b.Name = "Canopy cone";
+        double vol;
+        FinishPart(sw, doc, d, file, "Canopy cone", q.Desc, out vol);
+        Log("  canopy cone: lofted bend, " + F(vol * 1e6, 0) + " cm3 against " + F(want * 1e6, 0) + " cm3 (" + F((vol / want - 1) * 100, 3) + " %)");
+        try { sw.CloseDoc(doc.GetTitle()); } catch (Exception) { }
+        extraInst.Add(new Inst(file, 0, 0));
+    }
     static bool RolledRev(AccPiece q) { return q.Kind == "rev" && q.Name.StartsWith("Canopy cone", StringComparison.OrdinalIgnoreCase); }
     static List<double[]> RolledPoly(AccPiece q, out double rmax)
     {
@@ -2808,13 +3033,7 @@ public static class StackToSolidWorks
             case "vcyl": return Math.PI / 4 * (q.Od * q.Od - q.Id * q.Id) * (q.Z1 - q.Z0);
             case "rev":
                 {
-                    if (RolledRev(q))
-                    {
-                        // the canopy cone as built: apex hole and seam (see RolledPoly)
-                        double rmax; List<double[]> pl = RolledPoly(q, out rmax);
-                        double a2 = PolyAreaRZ(pl, out rb);
-                        return RolledAngle(rmax) * Math.Abs(rb) * a2;
-                    }
+                    if (RolledRev(q)) return CanopyConeVolume(q);
                     double a = PolyAreaRZ(q.Poly, out rb); return 2 * Math.PI * Math.Abs(rb) * a;
                 }
         }
@@ -2934,6 +3153,12 @@ public static class StackToSolidWorks
                     s3.CreateCircleByRadius(u * Math.Cos(ar), u * Math.Sin(ar), 0, od / 2);
                     if (id > 0) s3.CreateCircleByRadius(u * Math.Cos(ar), u * Math.Sin(ar), 0, id / 2);
                 }, up);
+            }
+            else if (q.Kind == "rev" && RolledRev(q))
+            {
+                // the canopy cone is its own sheet-metal part (lofted bend, flattens), added to the canopy sub-assembly
+                BuildCanopyCone(sw, template, d, q, Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + " - Canopy cone.SLDPRT"));
+                continue;
             }
             else if (q.Kind == "rev")
             {
@@ -3555,6 +3780,15 @@ public static class StackToSolidWorks
         double[] i4 = P(rl, r), i3 = P(rc, r), im = P(rc + r, 0), i2 = P(rc, -r), i1 = P(rl, -r);
         line(o1, o2); arc(o2, o3, om); line(o3, o4); line(o4, i4); line(i4, i3); arc(i3, i2, im); line(i2, i1); line(i1, o1);
     }
+    static void HoopOuter(SketchManager sk, Frame fr, double rl, double y)   // the hoop's outer edge: leg, half circle, leg
+    {
+        double rc = rl + HoopLeg, R = HoopR;
+        Func<double, double, double[]> P = delegate (double a, double b) { return ToSketch(sk, ToModel(fr, new[] { new[] { a, b } }, y)[0]); };
+        double[] o1 = P(rl, -R), o2 = P(rc, -R), om = P(rc + R, 0), o3 = P(rc, R), o4 = P(rl, R);
+        sk.CreateLine(o1[0], o1[1], 0, o2[0], o2[1], 0);
+        sk.Create3PointArc(o2[0], o2[1], 0, o3[0], o3[1], 0, om[0], om[1], 0);
+        sk.CreateLine(o3[0], o3[1], 0, o4[0], o4[1], 0);
+    }
     static double HoopArea() { return 2 * HoopLeg * FlatT + Math.PI / 2 * (HoopR * HoopR - (HoopR - FlatT) * (HoopR - FlatT)); }
     static double PolyArea(double[][] p)
     {
@@ -3637,11 +3871,15 @@ public static class StackToSolidWorks
             delegate (SketchManager s2) { PolyModel(s2, ToModel(fr, StileRT(L.Rl, 1), l.Bottom)); PolyModel(s2, ToModel(fr, StileRT(L.Rl, -1), l.Bottom)); }, up);
 
         // Cage hoops (plan strips, 50 high) and verticals
-        int hn = 0;
-        foreach (double y in L.Hoops)
+        // the hoop is a bent flat: one sheet-metal part (base flange on its outer edge: leg, half circle, leg) placed at
+        // every hoop level, so it flattens and gives its cut length
+        if (L.Hoops.Count > 0)
         {
-            ExtrudeAt(doc, planes[1], y, FlatW, true, "Cage hoop " + (++hn),
-                delegate (SketchManager s2) { HoopSketch(s2, fr, L.Rl, y); }, up);
+            double y0h = L.Hoops[0];
+            string hf = Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + " - Cage hoop.SLDPRT");
+            BuildBandPart(sw, template, d, hf, "Cage hoop", "Cage hoop", "ISF " + Mm(FlatW * 1000) + " x " + Mm(FlatT * 1000) + ", 2 x " + Mm(HoopLeg * 1000) + " legs + half circle R " + Mm(HoopR * 1000), y0h, FlatT, FlatW, HoopArea() * FlatW,
+                delegate (SketchManager hs, Frame f2) { HoopOuter(hs, f2, L.Rl, y0h); });
+            foreach (double y in L.Hoops) extraInst.Add(new Inst(hf, 0, y - y0h));
         }
         foreach (Body2 b in BodyList(doc)) if (b.Name.StartsWith("Cage hoop ")) b.Name = "Cage hoop#" + b.Name.Substring(10);
         if (L.Hoops.Count > 0)
@@ -3803,6 +4041,7 @@ public static class StackToSolidWorks
         sheetNotes.Clear();
         fastenerCache.Clear();
         flatFails.Clear();
+        extraInst.Clear();
         // A many-body part (platform, ladder, accessory, staircase, strakes) turned into separate parts and a sub-assembly.
         // If SOLIDWORKS refuses, the many-body part is kept and the summary says so.
         Func<ModelDoc2, string, string, double, double> split = delegate (ModelDoc2 multi, string multiFile, string desc, double massIn)
@@ -3819,6 +4058,7 @@ public static class StackToSolidWorks
             catch (Exception ex)
             {
                 Log(" FAILED: " + ex.Message + " | " + ex.StackTrace);
+                extraInst.Clear();
                 sheetNotes.Add(pre + " kept as one part (" + ex.Message + ")");
                 docs.Add(multi);
                 files.Add(multiFile);

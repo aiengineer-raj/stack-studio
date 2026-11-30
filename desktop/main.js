@@ -557,7 +557,9 @@ async function buildSolidWorksModel() {
   const strPart = parts.find((p) => p.no === 'Strakes');   // swept along helices: SOLIDWORKS approximates the helix, so it is held to 0.5 % not 0.01 %
   const stPart = parts.find((p) => p.no === 'Staircase');   // rails wound on a tapered shell: held to 1 %
   const accParts = parts.filter((p) => /^Acc:/.test(p.no));   // accessories: not part of the calculation's steel
-  const worst = Math.max(...parts.filter((p) => p !== strPart && p !== stPart).map((p) => Math.abs(pct(p.volume, p.expected))));
+  const canPart = parts.find((p) => p.no === 'Acc:Canopy');   // lofted-bend cone (sheet metal that flattens): held to 0.5 %
+  const worst = Math.max(...parts.filter((p) => p !== strPart && p !== stPart && p !== canPart).map((p) => Math.abs(pct(p.volume, p.expected))));
+  const canOk = !canPart || Math.abs(pct(canPart.volume, canPart.expected)) < 0.5;
   const stOk = !stPart || Math.abs(pct(stPart.volume, stPart.expected)) < 1;
   const strOk = !strPart || Math.abs(pct(strPart.volume, strPart.expected)) < 0.5;
   const strExpKg = strPart ? strPart.expected * rho : 0;
@@ -582,7 +584,7 @@ async function buildSolidWorksModel() {
   const smNotes = lines.filter((l) => l.startsWith('NOTE|'));
   // the sections' own expected steel: shell, flanges and the flange joints' bolts, washers and nuts
   const secExpKg = parts.filter((p) => /^\d/.test(p.no)).reduce((s, p) => s + p.expected * rho, 0);
-  const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), secExpKg + baseExpKg + platExpKg + ladExpKg)) < 0.02;   // 0.02 %: the rolled shell plates leave a 0.2 mm seam
+  const ok = worst < 0.01 && strOk && stOk && canOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), secExpKg + baseExpKg + platExpKg + ladExpKg)) < 0.02;   // 0.02 %: the rolled shell plates leave a 0.2 mm seam
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
     title: 'Stack Studio',

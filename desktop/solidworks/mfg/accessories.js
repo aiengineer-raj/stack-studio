@@ -79,8 +79,8 @@ function accessoryParts(dd, options) {
       { k: 'slab', name: 'Manhole top plate', desc: 'PLATE 150 x 400 x 12 THK', th, v0: -w2, v1: w2, poly: box(r0t, r1, zc - h2 - t, zc - h2) },
       { k: 'slab', name: 'Manhole door flat', desc: 'FLAT ISF 75 x 12 THK x 662 LG. (SR 32)', th, v0: fw2 - fl, v1: fw2, poly: box(r1, rf, zc - fh2, zc + fh2) },
       { k: 'slab', name: 'Manhole door flat', desc: 'FLAT ISF 75 x 12 THK x 662 LG. (SR 32)', th, v0: -fw2, v1: -fw2 + fl, poly: box(r1, rf, zc - fh2, zc + fh2) },
-      { k: 'slab', name: 'Manhole door flat 2', desc: 'FLAT ISF 75 x 12 THK x 400 LG. (SR 32A)', th, v0: -w2, v1: w2, poly: box(r1, rf, zc + fh2 - fl, zc + fh2) },
-      { k: 'slab', name: 'Manhole door flat 2', desc: 'FLAT ISF 75 x 12 THK x 400 LG. (SR 32A)', th, v0: -w2, v1: w2, poly: box(r1, rf, zc - fh2, zc - fh2 + fl) },
+      { k: 'slab', name: 'Manhole cross flat', desc: 'FLAT ISF 75 x 12 THK x 400 LG. (SR 32A)', th, v0: -w2, v1: w2, poly: box(r1, rf, zc + fh2 - fl, zc + fh2) },
+      { k: 'slab', name: 'Manhole cross flat', desc: 'FLAT ISF 75 x 12 THK x 400 LG. (SR 32A)', th, v0: -w2, v1: w2, poly: box(r1, rf, zc - fh2, zc - fh2 + fl) },
       { k: 'slab', name: 'Manhole cover', desc: 'COVER PLATE 662 x 562 x 12 THK, 8 holes Ø' + M.hole, th, v0: -fw2, v1: fw2, poly: box(rf, rc, zc - fh2, zc + fh2) }];
     const holes = [];
     for (const hx of [-M.px, 0, M.px]) for (const hy of [-M.py, 0, M.py]) if (hx || hy) holes.push([hx / 1000, zc + hy / 1000]);
