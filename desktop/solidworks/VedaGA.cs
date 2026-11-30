@@ -256,4 +256,287 @@ public static class VedaGA
         }
         return "";
     }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Linked parts sheet of the manufacturing drawing: a second sheet whose views are real SOLIDWORKS views of the
+    // chimney assembly - the elevation and detail views of the base, a flange joint and a platform - with a
+    // parts-only bill of materials and a balloon (item number) on every part. Balloons, quantities and weights
+    // follow the model: rebuild the model and the sheet updates. W, H: sheet size in mm.
+    public static string AddPartsSheet(ISldWorks sw, IMathUtility mu, ModelDoc2 doc, ModelDoc2 asm, string asmFile, double W, double H)
+    {
+        var dd = (DrawingDoc)doc;
+        var log = new System.Text.StringBuilder();
+        var box = (double[])((AssemblyDoc)asm).GetBox(0);
+        if (box == null || box.Length < 6) throw new Exception("SOLIDWORKS did not give the size of the chimney assembly.");
+        double[] ext = { box[3] - box[0], box[4] - box[1], box[5] - box[2] };
+        int up = 0; for (int k = 1; k < 3; k++) if (ext[k] > ext[up]) up = k;
+        double height = ext[up];
+        double[] pBot = { (box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2 }, pTop = (double[])pBot.Clone();
+        pBot[up] = box[up]; pTop[up] = box[up + 3];
+        double w = W / 1000, h = H / 1000;
+
+        // the new sheet uses the first sheet's format (the Veda title block)
+        var first = (Sheet)dd.GetCurrentSheet();
+        string firstName = first.GetName(), fmt = "";
+        try { fmt = first.GetTemplateName() ?? ""; } catch (Exception) { }
+        int nElev = ScaleFor(height * 1000, H - 130);
+        string sheetName = "PARTS";
+        bool made = dd.NewSheet4(sheetName, (int)swDwgPaperSizes_e.swDwgPapersUserDefined, (int)swDwgTemplates_e.swDwgTemplateCustom,
+            1, nElev, true, fmt, w, h, "", 0, 0, 0, 0, 0, 0);
+        if (!made) throw new Exception("SOLIDWORKS could not add the parts sheet (sheet format " + (fmt == "" ? "none" : fmt) + ").");
+        dd.ActivateSheet(sheetName);
+        var sheet = (Sheet)dd.GetCurrentSheet();
+        log.AppendLine("sheet " + sheet.GetName() + " " + W + " x " + H + ", format " + fmt);
+
+        // Elevation along the left edge, base 60 mm above the bottom of the sheet
+        double ex = Math.Max(0.07, 0.09 * w);
+        View elev = PlaceAxial(dd, doc, mu, asmFile, pBot, pTop, true, ex, h / 2);
+        if (elev == null) throw new Exception("Could not place the elevation view on the parts sheet.");
+        SetScale(doc, elev, nElev);
+        double[] sb = ToSheet(mu, elev, pBot), st = ToSheet(mu, elev, pTop);
+        if (st[1] < sb[1]) { elev.Angle = Math.PI; doc.EditRebuild3(); }
+        Move(elev, mu, pBot, ex, 0.060);
+        sheet.SetScale(1, nElev, false, false);
+        doc.EditRebuild3();
+        Label(doc, elev, "ELEVATION");
+
+        // Parts-only bill of materials, top right: item no., description, qty, size, material, weight
+        string bomTpl = BomTemplate(sw);
+        string cfg = asm.ConfigurationManager.ActiveConfiguration.Name;
+        var bomAnn = (BomTableAnnotation)elev.InsertBomTable4(false, w - 0.010, h - 0.010,
+            (int)swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_TopRight, (int)swBomType_e.swBomType_PartsOnly,
+            cfg, bomTpl, false, (int)swNumberingType_e.swNumberingType_Flat, false);
+        string bomName = "";
+        int rows = 0;
+        if (bomAnn != null)
+        {
+            var tbl = (TableAnnotation)bomAnn;
+            for (int c = tbl.ColumnCount - 1; c >= 0; c--)
+                if (string.Equals((tbl.get_Text(0, c) ?? "").Trim(), "PART NUMBER", StringComparison.OrdinalIgnoreCase)) tbl.DeleteColumn2(c, false);
+            foreach (string[] col in new[] { new[] { "SIZE", "Size" }, new[] { "MATERIAL", "Material" }, new[] { "WEIGHT", "Weight" } })
+            {
+                int at = tbl.ColumnCount;
+                if (tbl.InsertColumn2((int)swTableItemInsertPosition_e.swTableItemInsertPosition_Last, 0, col[0],
+                    (int)swInsertTableColumnWidthStyle_e.swInsertColumn_DefaultWidth))
+                    bomAnn.SetColumnCustomProperty(at, col[1]);
+            }
+            double[] wd = { 0.012, 0.080, 0.010, 0.090, 0.026, 0.022 };
+            for (int c = 0; c < tbl.ColumnCount && c < wd.Length; c++) tbl.SetColumnWidth(c, wd[c], 0);
+            tbl.Title = "PARTS LIST";
+            tbl.TitleVisible = true;
+            rows = tbl.RowCount - 1;
+            try { bomName = bomAnn.BomFeature.Name; } catch (Exception) { }
+        }
+        log.AppendLine("parts list " + rows + " rows" + (bomName == "" ? "" : " (" + bomName + ")"));
+
+        // Detail views: the base, the lowest flange joint and the first platform, found from the top-level parts
+        double rShell = 0, zJoint = double.NaN, zP = double.NaN, pW = 0, pH = 0, bW = 0, bH = 0;
+        double[] baseC = null;
+        var comps = ((AssemblyDoc)asm).GetComponents(true) as object[];
+        double zS1Top = double.NaN;
+        if (comps != null)
+            foreach (object o in comps)
+            {
+                var c = o as Component2;
+                if (c == null) continue;
+                var b = c.GetBox(false, false) as double[];
+                if (b == null || b.Length < 6) continue;
+                string nm = c.Name2 ?? "";
+                double half = 0; for (int k = 0; k < 3; k++) if (k != up) half = Math.Max(half, (b[k + 3] - b[k]) / 2);
+                if (nm.Contains(" - Base-")) { baseC = new[] { (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2 }; bW = half; bH = b[up + 3] - b[up]; }
+                else if (nm.Contains(" - S1-")) { zS1Top = b[up + 3]; }
+                else if (nm.Contains(" - S2-")) { rShell = rShell == 0 ? half : Math.Min(rShell, half); }
+                else if (nm.Contains(" - P1-")) { zP = (b[up] + b[up + 3]) / 2; pW = half; pH = b[up + 3] - b[up]; }
+            }
+        zJoint = zS1Top;
+        // The lateral model direction that runs across the sheet in the elevation, pointing right
+        double[] dir = new double[3];
+        {
+            double best = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                if (k == up) continue;
+                double[] q = (double[])pBot.Clone(); q[k] += 1;
+                double dx = ToSheet(mu, elev, q)[0] - ToSheet(mu, elev, pBot)[0];
+                if (Math.Abs(dx) > Math.Abs(best)) { best = dx; dir = new double[3]; dir[k] = Math.Sign(dx); }
+            }
+        }
+        var details = new List<object[]>();   // target point, model radius, label
+        if (baseC != null) details.Add(new object[] { baseC, Math.Max(0.3, 0.55 * Math.Max(2 * bW, bH)), "BASE" });
+        if (!double.IsNaN(zJoint) && rShell > 0)
+        {
+            double[] t = (double[])pBot.Clone(); t[up] = zJoint; for (int k = 0; k < 3; k++) t[k] += dir[k] * rShell * 0.95;
+            details.Add(new object[] { t, 0.22, "FLANGE JOINT" });
+        }
+        if (!double.IsNaN(zP) && pW > 0)
+        {
+            double r0 = rShell > 0 ? rShell : 0.5 * pW;
+            double[] t = (double[])pBot.Clone(); t[up] = zP; for (int k = 0; k < 3; k++) t[k] += dir[k] * (r0 + pW) / 2;
+            details.Add(new object[] { t, Math.Max(0.4, 0.6 * Math.Max(pW - r0 + 0.3, pH)), "PLATFORM" });
+        }
+        // free area for details: between the elevation and the parts list, stacked from the top
+        double colX0 = ex + 0.06, colX1 = w - 0.010 - 0.240;
+        if (colX1 - colX0 < 0.15) colX1 = colX0 + 0.15;
+        double room = Math.Min(colX1 - colX0, (h - 0.12) / Math.Max(1, details.Count)) * 1000 * 0.8;
+        var dviews = new List<View>();
+        double yNext = h - 0.030;
+        string letters = "ABCDEFGH";
+        for (int i = 0; i < details.Count; i++)
+        {
+            var t = (double[])details[i][0]; double r = (double)details[i][1];
+            int n = ScaleFor(2 * r * 1000, room);
+            double size = 2 * r / n;
+            double cy = yNext - size / 2 - 0.010;
+            View dv = DetailAt(doc, dd, mu, elev, t, r, n, (colX0 + colX1) / 2, cy, letters[i].ToString(), log);
+            if (dv != null)
+            {
+                dviews.Add(dv);
+                log.AppendLine("detail " + letters[i] + " (" + details[i][2] + ") 1:" + n);
+                var o = dv.GetOutline() as double[];
+                yNext = (o != null && o.Length >= 4 ? o[1] : cy - size / 2) - 0.025;
+            }
+            else { log.AppendLine("detail " + letters[i] + " (" + details[i][2] + ") could not be made"); yNext = cy - size / 2 - 0.025; }
+        }
+        dd.ActivateSheet(sheetName);
+        doc.EditRebuild3();
+
+        // Balloons: one per part in each view, numbered from the parts list
+        int nBalloons = 0;
+        var all = new List<View>(); all.Add(elev); all.AddRange(dviews);
+        foreach (View v in all)
+        {
+            try { if (bomName != "") v.SetKeepLinkedToBOM(true, bomName); } catch (Exception) { }
+            doc.ClearSelection2(true);
+            if (!doc.Extension.SelectByID2(v.GetName2(), "DRAWINGVIEW", 0, 0, 0, false, 0, null, 0)) continue;
+            AutoBalloonOptions opt = dd.CreateAutoBalloonOptions();
+            opt.Layout = (int)swBalloonLayoutType_e.swDetailingBalloonLayout_Square;
+            opt.IgnoreMultiple = true;
+            opt.Style = (int)swBalloonStyle_e.swBS_Circular;
+            opt.Size = rows > 99 ? (int)swBalloonFit_e.swBF_3Chars : (int)swBalloonFit_e.swBF_2Chars;
+            opt.UpperTextContent = (int)swBalloonTextContent_e.swBalloonTextItemNumber;
+            var made2 = dd.AutoBalloon5(opt) as object[];
+            int k2 = made2 == null ? 0 : made2.Length;
+            if (k2 == 0 && v != elev) k2 = BalloonEach(doc, v, rows, log);
+            nBalloons += k2;
+            log.AppendLine("balloons " + v.GetName2() + ": " + k2);
+        }
+        doc.ClearSelection2(true);
+        doc.ForceRebuild3(false);
+        dd.ActivateSheet(firstName);
+        return "PARTS|" + rows + "|" + dviews.Count + "|" + nBalloons + "\n" + log.ToString();
+    }
+
+    // Balloons one by one (when automatic ballooning gives none, as in a detail view): one per distinct part seen in
+    // the view, its leader on a visible edge of the part, the balloons stacked in a column to the right of the view.
+    static int BalloonEach(ModelDoc2 doc, View v, int rows, System.Text.StringBuilder log)
+    {
+        var comps = v.GetVisibleComponents() as object[];
+        if (comps == null) { log.AppendLine("  no visible parts in " + v.GetName2()); return 0; }
+        var ol = (double[])v.GetOutline();
+        var seen = new HashSet<string>();
+        var sm = (SelectionMgr)doc.SelectionManager;
+        var notes = new List<Annotation>();
+        foreach (object o in comps)
+        {
+            var c = o as Component2;
+            if (c == null) continue;
+            string key = (c.GetPathName() ?? "").ToLowerInvariant() + "|" + c.ReferencedConfiguration;
+            if (!seen.Add(key)) continue;
+            var ents = v.GetVisibleEntities2(c, (int)swViewEntityType_e.swViewEntityType_Edge) as object[];
+            if (ents == null || ents.Length == 0) continue;
+            doc.ClearSelection2(true);
+            var sd = (SelectData)sm.CreateSelectData();
+            sd.View = v;
+            if (!((Entity)ents[0]).Select4(false, sd)) continue;
+            var n = doc.InsertBOMBalloon2((int)swBalloonStyle_e.swBS_Circular,
+                rows > 99 ? (int)swBalloonFit_e.swBF_3Chars : (int)swBalloonFit_e.swBF_2Chars,
+                (int)swBalloonTextContent_e.swBalloonTextItemNumber, "", (int)swBalloonTextContent_e.swBalloonTextCustom, "") as Note;
+            if (n != null) notes.Add((Annotation)n.GetAnnotation());
+        }
+        doc.ClearSelection2(true);
+        // a tidy column right of the view, top to bottom in the order of the leaders' heights (no crossing leaders)
+        var hy = new Dictionary<Annotation, double>();
+        foreach (Annotation a in notes)
+        {
+            double yy = 0;
+            try { var lp = a.GetLeaderPointsAtIndex(0) as double[]; if (lp != null && lp.Length >= 2) yy = lp[1]; } catch (Exception) { }
+            hy[a] = yy;
+        }
+        notes.Sort(delegate (Annotation a1, Annotation a2) { return hy[a2].CompareTo(hy[a1]); });
+        double step = 0.014, x = ol[2] + 0.020, y0 = (ol[1] + ol[3]) / 2 + step * (notes.Count - 1) / 2;
+        for (int i = 0; i < notes.Count; i++)
+            try { notes[i].SetPosition2(x, y0 - i * step, 0); } catch (Exception) { }
+        return notes.Count;
+    }
+
+    // A detail view of parent around model point t (radius r, model metres) at 1:n, centred on sheet point (x, y).
+    // The circle is sketched in the parent view; the sketch coordinates of a view are tried in the likely forms and
+    // the result checked: the detail view must show t near its middle.
+    static View DetailAt(ModelDoc2 doc, DrawingDoc dd, IMathUtility mu, View parent, double[] t, double r, int n, double x, double y, string label, System.Text.StringBuilder log)
+    {
+        double[] c = ToSheet(mu, parent, t);
+        var sr = parent.ScaleRatio as double[];
+        double vs = sr != null && sr.Length > 1 && sr[0] > 0 ? sr[1] / sr[0] : 1;
+        double rs = r / vs;
+        double[] o = ToSheet(mu, parent, new double[] { 0, 0, 0 });
+        var tries = new List<double[]>();
+        // The view sketch's own transform gives the circle's sketch coordinates (checked on the PC: other forms
+        // land elsewhere). Tried twice: the first circle after another detail view is sometimes refused.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            try
+            {
+                var sk = parent.GetSketch() as Sketch;
+                if (sk == null) continue;
+                MathTransform xf = sk.ModelToSketchTransform;
+                var p0 = (double[])((MathPoint)((MathPoint)mu.CreatePoint(new[] { c[0], c[1], 0.0 })).MultiplyTransform(xf)).ArrayData;
+                var p1 = (double[])((MathPoint)((MathPoint)mu.CreatePoint(new[] { c[0] + rs, c[1], 0.0 })).MultiplyTransform(xf)).ArrayData;
+                double rr = Math.Sqrt((p1[0] - p0[0]) * (p1[0] - p0[0]) + (p1[1] - p0[1]) * (p1[1] - p0[1]));
+                tries.Add(new[] { p0[0], p0[1], rr });
+            }
+            catch (Exception) { }
+        }
+        for (int i = 0; i < tries.Count; i++)
+        {
+            double[] h = tries[i];
+            doc.ClearSelection2(true);
+            dd.ActivateSheet(((Sheet)dd.GetCurrentSheet()).GetName());
+            dd.ActivateView(parent.GetName2());
+            bool db = doc.SketchManager.AddToDB;
+            doc.SketchManager.AddToDB = true;   // no snapping to the drawn edges
+            var seg = doc.SketchManager.CreateCircleByRadius(h[0], h[1], 0, h[2]);
+            doc.SketchManager.AddToDB = db;
+            if (seg == null) { log.AppendLine("  try " + i + ": no circle"); continue; }
+            doc.ClearSelection2(true);
+            seg.Select4(false, null);
+            var dv = dd.CreateDetailViewAt4(x, y, 0, 0, 1, n, label, 1, true, false, false, 5) as View;
+            if (dv == null)
+            {
+                log.AppendLine("  try " + i + ": no view");
+                doc.ClearSelection2(true);
+                if (seg.Select4(false, null)) doc.EditDelete();
+                continue;
+            }
+            doc.EditRebuild3();
+            var ol = dv.GetOutline() as double[];
+            double[] at = ToSheet(mu, dv, t);
+            double size = 2 * r / n;
+            // the outline is the drawn geometry inside the circle (smaller than the circle): the target must be inside it
+            bool ok = ol != null && ol.Length >= 4
+                && at[0] > ol[0] - 0.1 * size && at[0] < ol[2] + 0.1 * size && at[1] > ol[1] - 0.1 * size && at[1] < ol[3] + 0.1 * size
+                && (ol[2] - ol[0]) < 1.5 * size;
+            // A new detail view's transform is not always ready to read back; the circle itself is placed by the
+            // sketch's own transform, so a view of the right size centred where it was asked for is also accepted.
+            if (!ok && ol != null && ol.Length >= 4)
+                ok = Math.Abs((ol[0] + ol[2]) / 2 - x) < 0.3 * size && Math.Abs((ol[1] + ol[3]) / 2 - y) < 0.3 * size
+                    && (ol[2] - ol[0]) < 1.2 * size && (ol[2] - ol[0]) > 0.1 * size;
+            log.AppendLine("  try " + i + ": outline " + (ol == null ? "-" : string.Format(IC, "{0:0.000},{1:0.000}..{2:0.000},{3:0.000}", ol[0], ol[1], ol[2], ol[3]))
+                + string.Format(IC, " target {0:0.000},{1:0.000}", at[0], at[1]) + (ok ? " ok" : " wrong"));
+            if (ok) { dv.SetName2("Detail " + label); return dv; }
+            doc.ClearSelection2(true);
+            if (doc.Extension.SelectByID2(dv.GetName2(), "DRAWINGVIEW", 0, 0, 0, false, 0, null, 0)) doc.EditDelete();
+            doc.ClearSelection2(true);
+        }
+        return null;
+    }
 }

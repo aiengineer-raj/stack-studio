@@ -479,6 +479,8 @@ public static class StackToSolidWorks
 
     static void Prop(CustomPropertyManager pm, string name, string value)
     {
+        // the material library's name is not part of the steel grade shown in a parts list
+        if (name == "Material" && value != null) value = value.Replace(" (Stack Studio)", "").Trim();
         pm.Add3(name, (int)swCustomInfoType_e.swCustomInfoText, value, (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
     }
 
@@ -1508,7 +1510,7 @@ public static class StackToSolidWorks
     public class Inst { public string File; public double Rot, Dz, Ta, Tb; public Inst(string f, double rot, double dz) { File = f; Rot = rot; Dz = dz; } }   // Ta, Tb: further move along Ex and En
     // Build log next to the assembly, written as the build goes, so a SOLIDWORKS crash still shows the last step.
     static string buildLog;
-    static void Log(string what)
+    internal static void Log(string what)
     {
         if (buildLog == null) return;
         try { File.AppendAllText(buildLog, DateTime.Now.ToString("HH:mm:ss") + "  " + what + System.Environment.NewLine); } catch (Exception) { }
@@ -3710,6 +3712,7 @@ public static class StackToSolidWorks
         {
             if (d.Ga != null) { d.Mfg.TbDir = d.Ga.TbDir; d.Mfg.TbSpec = d.Ga.TbSpec; d.Mfg.TbLogo = d.Ga.TbLogo; }
             d.Mfg.Props.Add(new[] { "Weight", Math.Round(amass).ToString("#,##0", IC) });   // title block weight = the model's mass
+            d.Mfg.Asm = asm; d.Mfg.Mu = mathUtil; d.Mfg.AsmFile = d.Asm;
             Log("Manufacturing drawing");
             try { output.AppendLine(VedaMfg.Build(sw, Path.Combine(dir, stem), d.Mfg)); }
             catch (Exception ex) { output.AppendLine("MFGERR|" + ex.Message.Replace("\r", " ").Replace("\n", " ")); }

@@ -19,6 +19,8 @@ public static class VedaMfg
     {
         public string File = "", Template = "", TbDir = "", TbSpec = "", TbLogo = "";
         public List<string[]> Props = new List<string[]>();
+        // the chimney assembly, open in SOLIDWORKS, for the linked parts sheet (none: the plotted sheet only)
+        public ModelDoc2 Asm = null; public IMathUtility Mu = null; public string AsmFile = "";
     }
 
     public static string Build(ISldWorks sw, string stem, Settings s)
@@ -165,7 +167,21 @@ public static class VedaMfg
             }
             doc.ClearSelection2(true);
 
-            // 4. title block (drawing properties) and save
+            // 4. linked parts sheet: model views, parts list and balloons (a failure keeps the plotted sheet)
+            string partsInfo = "";
+            if (s.Asm != null && s.Mu != null && s.AsmFile != "")
+            {
+                try
+                {
+                    string r = VedaGA.AddPartsSheet(sw, s.Mu, doc, s.Asm, s.AsmFile, W, H);
+                    int nl = r.IndexOf('\n');
+                    partsInfo = nl < 0 ? r : r.Substring(0, nl);
+                    StackToSolidWorks.Log("Parts sheet: " + r.Replace("\n", "\r\n  "));
+                }
+                catch (Exception ex) { partsInfo = "PARTSERR|" + ex.Message; StackToSolidWorks.Log("Parts sheet failed: " + ex.Message); }
+            }
+
+            // 5. title block (drawing properties) and save
             CustomPropertyManager pm = doc.Extension.get_CustomPropertyManager("");
             foreach (string[] pr in s.Props)
                 pm.Add3(pr[0], (int)swCustomInfoType_e.swCustomInfoText, pr[1], (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
@@ -187,15 +203,20 @@ public static class VedaMfg
                 try
                 {
                     int e2 = 0, w2 = 0;
+                    object pdfData = null;   // every sheet (the plotted sheet and the parts sheet) in the one PDF
+                    try { var pd = (ExportPdfData)sw.GetExportFileData((int)swExportDataFileType_e.swExportPdfData); if (pd != null && pd.SetSheets((int)swExportDataSheetsToExport_e.swExportData_ExportAllSheets, null)) pdfData = pd; } catch (Exception) { }
                     ok = doc.Extension.SaveAs3(tryPdf, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
-                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent | (int)swSaveAsOptions_e.swSaveAsOptions_Copy, null, null, ref e2, ref w2);
+                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent | (int)swSaveAsOptions_e.swSaveAsOptions_Copy, pdfData, null, ref e2, ref w2);
                     ok = ok && File.Exists(tryPdf) && File.GetLastWriteTime(tryPdf) > DateTime.Now.AddMinutes(-2);
                 }
                 catch (Exception) { }
                 if (ok) { pdf = tryPdf; break; }
             }
             sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPDFExportInColor, pdfColour);
-            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf;
+            string partsNote = partsInfo.StartsWith("PARTS|")
+                ? "\r\nNOTE|Parts sheet: " + partsInfo.Split('|')[1] + " parts listed, " + partsInfo.Split('|')[2] + " detail views, " + partsInfo.Split('|')[3] + " balloons (linked to the model)."
+                : partsInfo.StartsWith("PARTSERR|") ? "\r\nNOTE|Parts sheet not made: " + partsInfo.Substring(9).Replace("\r", " ").Replace("\n", " ") : "";
+            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf + partsNote;
         }
         finally
         {

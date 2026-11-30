@@ -579,7 +579,7 @@ async function buildSolidWorksModel() {
   const gaErr = lines.find((l) => l.startsWith('GAERR|'));
   const mfgLine = (lines.find((l) => l.startsWith('MFG|')) || '').split('|').filter(Boolean);
   const mfgErr = lines.find((l) => l.startsWith('MFGERR|'));
-  const smNote = lines.find((l) => l.startsWith('NOTE|'));
+  const smNotes = lines.filter((l) => l.startsWith('NOTE|'));
   const ok = worst < 0.01 && strOk && stOk && Math.abs(pct(asmKg - (strPart ? strPart.mass : 0) - (stPart ? stPart.mass : 0) - accParts.reduce((s, p) => s + p.mass, 0), exp.total + baseExpKg + platExpKg + ladExpKg)) < 0.02;   // 0.02 %: the rolled shell plates leave a 0.2 mm seam
   dialog.showMessageBox(win, {
     type: ok ? 'info' : 'warning',
@@ -589,7 +589,7 @@ async function buildSolidWorksModel() {
     detail: [
       `Assembly: ${asmLine[1]}`,
       'Every section, the base, each platform, the ladder, the staircase, the strakes and each accessory is a sub-assembly of separate parts (flat plates in sheet metal with flat patterns; sections, pipes and formed pieces as solid parts; identical pieces share one part file), each fixed in place.',
-      ...(smNote ? [smNote.slice(5)] : []),
+      ...smNotes.map((l) => l.slice(5)),
       `SOLIDWORKS: ${last[1] || ''}`,
       '',
       'Section   EL (m)            SOLIDWORKS kg   Expected kg   Difference',
