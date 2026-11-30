@@ -1619,6 +1619,41 @@ public static class StackToSolidWorks
     // the flat blank measured and written to the part (FlatSize, FlatArea), then folded again. A part that does not
     // flatten is reported. Parts without a flat pattern (sections, pipes, solids) are left alone.
     static readonly List<string> flatFails = new List<string>();
+    // true when the part's flat pattern unsuppresses without error and gives a single flat body; folded again after
+    static bool Flattens(ModelDoc2 doc)
+    {
+        Feature flat = null;
+        for (Feature f = (Feature)doc.FirstFeature(); f != null; f = (Feature)f.GetNextFeature())
+            if (f.GetTypeName2() == "FlatPattern") flat = f;
+        if (flat == null) return false;
+        try
+        {
+            flat.SetSuppression2((int)swFeatureSuppressionAction_e.swUnSuppressFeature, (int)swInConfigurationOpts_e.swThisConfiguration, null);
+            doc.ForceRebuild3(false);
+            bool warn;
+            if (flat.GetErrorCode2(out warn) != 0) return false;
+            object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
+            if (bs == null || bs.Length != 1) return false;
+            var b = (Body2)bs[0];
+            double v = ((double[])b.GetMassProperties(1))[3], big = 0; double[] n0 = null;
+            foreach (object fo in (object[])b.GetFaces())
+            {
+                var fc = (Face2)fo; var sf = (Surface)fc.GetSurface();
+                if (sf.IsPlane() && fc.GetArea() > big) { big = fc.GetArea(); var pr = (double[])sf.PlaneParams; n0 = new[] { pr[0], pr[1], pr[2] }; }
+            }
+            if (n0 == null) return false;
+            double lo = double.MaxValue, hi = double.MinValue;
+            foreach (object vo in (object[])b.GetVertices() ?? new object[0])
+            { var pt = (double[])((Vertex)vo).GetPoint(); double dd = Dot(pt, n0); lo = Math.Min(lo, dd); hi = Math.Max(hi, dd); }
+            double t = hi - lo;
+            return t > 0 && v / big > 0.7 * t && v / big < 1.3 * t;
+        }
+        catch (Exception) { return false; }
+        finally
+        {
+            try { flat.SetSuppression2((int)swFeatureSuppressionAction_e.swSuppressFeature, (int)swInConfigurationOpts_e.swThisConfiguration, null); doc.ForceRebuild3(false); } catch (Exception) { }
+        }
+    }
     static void FlatCheck(ModelDoc2 doc, CustomPropertyManager pp, string name, double volume)
     {
         Feature flat = null;
@@ -1912,6 +1947,45 @@ public static class StackToSolidWorks
                     seen += " [" + F(v / want, 4) + "]";
                     Delete(doc, f); ClearSheetMetalLeftovers(doc);
                 }
+        }
+        // The shop presses Flatten on every shell plate: a sheet-metal plate that does not flatten is remade as a rolled
+        // plate (the zone revolved short of a full turn by the seam, then Insert Bends), which SOLIDWORKS unrolls.
+        if (made != null && !Flattens(doc))
+        {
+            Log("  " + name + ": " + (cyl ? "base flange" : "lofted bend") + " does not flatten, remaking as a rolled plate (Insert Bends)");
+            Delete(doc, made); ClearSheetMetalLeftovers(doc);
+            made = null;
+        }
+        if (made == null)
+        {
+            var zr = new List<Zone> { z };
+            List<double[]> pr = Profile(zr);
+            Feature before = Last(doc); string beforeName = before == null ? "" : before.Name;
+            Feature rv = Revolve(doc, c.Planes[0], c.Axis, name, delegate (SketchManager sk2)
+            {
+                var pts = new double[pr.Count][];
+                for (int i = 0; i < pr.Count; i++) pts[i] = ToSketch(sk2, At(c.Fr, pr[i][0], 0, pr[i][1]));
+                PolyS(sk2, pts);
+            }, 2 * Math.PI - gap);
+            bool spoiled;
+            Body2 rb = rv == null ? null : BodyOf(rv);
+            if (rb != null && TryRolledSheet(doc, rb, name, out spoiled) && Flattens(doc)) { made = rv; seen += " [rolled: ok]"; }
+            else
+            {
+                seen += " [rolled: no]";
+                // remove what this attempt added (back to the feature that was last before it)
+                for (int guard = 0; guard < 20; guard++)
+                {
+                    Feature lf = Last(doc);
+                    if (lf == null || lf.Name == beforeName) break;
+                    string ln = lf.Name;
+                    Delete(doc, lf);
+                    Feature again = Last(doc);
+                    if (again != null && again.Name == ln) break;   // could not delete: stop
+                }
+                ClearSheetMetalLeftovers(doc);
+                rv = null;
+            }
         }
         if (made == null)
         {
