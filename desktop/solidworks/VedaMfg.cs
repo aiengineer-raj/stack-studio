@@ -650,7 +650,7 @@ public static class VedaMfg
         }
         doc.ClearSelection2(true);
         if (keep == null) return null;
-        ElevViewName = keptName; UpAxis = up;
+        ElevViewName = keptName; UpAxis = up; MainElev = keep;
         VedaGA.SetScale(doc, keep, n);
         VedaGA.Move(keep, mu, o, ax / 1000, y0 / 1000);
         doc.EditRebuild3();
@@ -662,6 +662,7 @@ public static class VedaMfg
     }
 
     internal static string ElevViewName = "";   // the named view the main elevation was made from
+    internal static View MainElev = null;          // the model elevation on sheet 1 (details are taken from it)
     internal static int UpAxis = 1;               // the model axis along the stack
 
     // A detail as a view of one of the chimney's model files: M|name|file|orient|x|y|anchor|n|rot
@@ -671,6 +672,36 @@ public static class VedaMfg
         var dd = (DrawingDoc)doc;
         string name = p[1], file = Path.Combine(Path.GetDirectoryName(asmFile), Path.GetFileNameWithoutExtension(asmFile) + " - " + p[2]), orient = p[3];
         double px = D(p[4]), py = D(p[5]), n = D(p[7]);
+        if (orient == "detail")
+        {
+            // a detail view of the model elevation: around the point at elevation el, rm to the right of the axis
+            if (MainElev == null || !p[6].StartsWith("det:")) { log.AppendLine("detail " + name + ": no model elevation to take it from"); return null; }
+            string[] dp = p[6].Substring(4).Split(',');
+            double del = D(dp[0]) / 1000, drm = D(dp[1]) / 1000, drd = D(dp[2]) / 1000;
+            double[] org = { 0, 0, 0 }, dirv = new double[3]; double best = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                if (k == UpAxis) continue;
+                double[] q = { 0, 0, 0 }; q[k] = 1;
+                double dx = VedaGA.ToSheet(mu, MainElev, q)[0] - VedaGA.ToSheet(mu, MainElev, org)[0];
+                if (Math.Abs(dx) > Math.Abs(best)) { best = dx; dirv = new double[3]; dirv[k] = Math.Sign(dx); }
+            }
+            double[] tg = new double[3];
+            for (int k = 0; k < 3; k++) tg[k] = dirv[k] * drm;
+            tg[UpAxis] = del;
+            var dv = VedaGA.DetailAt(doc, dd, mu, MainElev, tg, drd, Math.Max(1, (int)Math.Round(n)), px / 1000, py / 1000, "E", log);
+            if (dv == null) { log.AppendLine("detail " + name + ": the detail view could not be made"); return null; }
+            try { dv.ScaleRatio = new double[] { 1, n }; } catch (Exception) { }
+            doc.EditRebuild3();
+            VedaGA.Move(dv, mu, tg, px / 1000, py / 1000);
+            doc.EditRebuild3();
+            double[] chk = VedaGA.ToSheet(mu, dv, tg);
+            el = new Elev(dv, doc, mu, MainElev.ReferencedDocument as ModelDoc2, log);
+            el.Ax = px;
+            log.AppendLine(string.Format(IC, "detail {0}: detail of the elevation at EL {1:0.000}, {2:0} mm out, 1:{3:0.##}; centre at {4:0.0}, {5:0.0} mm (wanted {6:0.0}, {7:0.0})",
+                name, del, drm * 1000, n, chk[0] * 1000, chk[1] * 1000, px, py));
+            return dv;
+        }
         if (!File.Exists(file)) { log.AppendLine("detail " + name + ": no file " + Path.GetFileName(file)); return null; }
         double[] o = { 0, 0, 0 }, up = { 0, 0, 0 }; up[UpAxis] = 1;
         var names = new List<string>();
@@ -812,9 +843,11 @@ public static class VedaMfg
         why = "";
         string dir = p[1], text = string.Join("|", p, 10, p.Length - 10);
         double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]), tp = D(p[8]);
+        int flags = 0; int.TryParse(p[9], out flags);
+        bool sym = (flags & 2) != 0;   // a schedule symbol (FLG. OD., T THK): the dimension follows the model, the text stays
         var m = OneValue.Match(text.Trim());
-        if (!m.Success) { why = "text is not one value"; return false; }
-        double want = D(m.Groups[2].Value);
+        if (!sym && !m.Success) { why = "text is not one value"; return false; }
+        double want = sym ? double.NaN : D(m.Groups[2].Value);
         const double tol = 0.35, reach = 60;
         EdgeRef a = null, b = null; string ca = "", cb = "";
         double[] q;
@@ -864,6 +897,20 @@ public static class VedaMfg
         if (dim == null) { why = "SOLIDWORKS made no dimension (" + ca + " / " + cb + ")"; return false; }
         double got = double.NaN;
         try { got = ((Dimension)dim.GetDimension2(0)).SystemValue * 1000; } catch (Exception) { }
+        if (sym)
+        {
+            dim.SetText((int)swDimensionTextParts_e.swDimensionTextAll, text);
+            try
+            {
+                var ann = (Annotation)dim.GetAnnotation();
+                var tf = (TextFormat)ann.GetTextFormat(0);
+                tf.CharHeight = h / 1000; tf.TypeFaceName = "Arial"; tf.WidthFactor = 0.85;
+                ann.SetTextFormat(0, false, tf);
+            }
+            catch (Exception) { }
+            why = string.Format(IC, "{0}, measures {1:0.#}", ca + (cb != "" && cb != ca ? " / " + cb : ""), got);
+            return true;
+        }
         if (double.IsNaN(got) || Math.Abs(got - want) > 0.6)
         {
             why = string.Format(IC, "model gives {0:0.#} ({1} / {2})", got, ca, cb);

@@ -81,7 +81,7 @@ function toText(doc) {
   for (const b of doc.items) if (b.t === 'BL' && finiteItem(b)) out.push(['B', b.k, f(b.target[0]), f(b.target[1]), f(b.c[0]), f(b.c[1]), f(b.r), b.nums.join(','), b.reg || 'elev'].join('|'));
   // model detail views (after the layout moved and scaled them)
   for (const e of doc.items) if (e.t === 'K' && finiteItem(e))
-    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : 'axis:' + f(e.el || 0), f(e.n), e.rot ? e.rot.map(f).join(',') : '', (e.hide || []).join(',')].join('|'));
+    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : e.det ? 'det:' + f(e.el) + ',' + f(e.det[0]) + ',' + f(e.det[1]) : 'axis:' + f(e.el || 0), f(e.n), e.rot ? e.rot.map(f).join(',') : '', (e.hide || []).join(',')].join('|'));
   let tag = '';
   for (const e of doc.items) {
     if (!finiteItem(e)) continue;
@@ -91,7 +91,7 @@ function toText(doc) {
     else if (e.t === 'F') out.push(['P', 1, 0.18, 'solid', e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));   // filled heads as outlines
     else if (e.t === 'C') out.push(['C', f(e.c[0]), f(e.c[1]), f(e.r), e.w, e.s].join('|'));
     else if (e.t === 'A') out.push(['A', f(e.c[0]), f(e.c[1]), f(e.r), f(e.a0), f(e.a1), e.w, e.s].join('|'));
-    else if (e.t === 'D') out.push(['D', e.dir, f(e.p1[0]), f(e.p1[1]), f(e.p2[0]), f(e.p2[1]), f(e.at), e.h, f(e.tp), e.noExt ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
+    else if (e.t === 'D') out.push(['D', e.dir, f(e.p1[0]), f(e.p1[1]), f(e.p2[0]), f(e.p2[1]), f(e.at), e.h, f(e.tp), (e.noExt ? 1 : 0) + (e.sym ? 2 : 0), e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
     else if (e.t === 'T') out.push(['T', f(e.p[0]), f(e.p[1]), e.h, e.a, e.rot || 0, e.u ? 1 : 0, e.s.replace(/[|\r\n]+/g, ' ')].join('|'));
   }
   return out.join('\r\n') + '\r\n';
@@ -157,7 +157,7 @@ class Sheet {
     const tl = String(text).length * h * 0.62;
     // text along the dimension line: centred, or past the upper/right end when it does not fit between the arrows
     const tp = b - a >= tl + 3 ? (a + b) / 2 : opt.low ? a - 4 - tl / 2 : b + 4 + tl / 2;
-    const e = { t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, tp };
+    const e = { t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, sym: !!opt.sym, tp };
     if (this.ev && !this.ann && !this.btag) e.tag = 'ed';
     else if (this.mreg && !this.ann && !this.btag) e.tag = 'md:' + this.mreg;
     this.items.push(e);
@@ -467,16 +467,22 @@ function stage2(S, dd, report) {
   // --- FLANGE DETAILS with schedule (cell x 607-745, y 1009-1177) ---
   if (dd.flanges.length) {
     S.group('flange');
-    const c = [690, 1128], R = 27, r = 20, n = 16;
-    S.circle(c, R, LW.med); S.circle(c, r, LW.med); S.circle(c, (R + r) / 2, LW.thin, 'center');
+    // the lowest flange ring, drawn in proportion (and, in SOLIDWORKS, the ring part itself seen from above);
+    // the schedule below gives every joint's sizes, so the dimensions carry the schedule's symbols
+    const f0 = dd.flanges.slice().sort((p, q) => p.el - q.el)[0];
+    const c = [690, 1128], R = 27, kf = 2 * R / f0.od, r = f0.id / 2 * kf, rp = f0.pcd / 2 * kf, n = f0.n;
+    S.mreg = 'flplan';
+    S.modelView({ name: 'flplan', file: 'Flange EL ' + f0.el.toFixed(3) + '.SLDPRT', orient: 'plan', p: c, el: f0.el * 1000, n: 1 / kf, rot: [90 - 180 / n, 360 / n] });
+    S.circle(c, R, LW.med); S.circle(c, r, LW.med); S.annot(() => S.circle(c, rp, LW.thin, 'center'));
     for (let i = 0; i < n; i++) {
       const a = Math.PI / 2 - (i + 0.5) * 2 * Math.PI / n;
-      S.circle([c[0] + (R + r) / 2 * Math.cos(a), c[1] + (R + r) / 2 * Math.sin(a)], 0.8, LW.thin);
+      S.circle([c[0] + rp * Math.cos(a), c[1] + rp * Math.sin(a)], Math.max(0.5, f0.hole / 2 * kf), LW.thin);
     }
-    S.line([c[0] - R - 4, c[1]], [c[0] + R + 4, c[1]], LW.thin, 'center'); S.line([c[0], c[1] - R - 4], [c[0], c[1] + R + 4], LW.thin, 'center');
-    S.dim([c[0] - R, c[1] - R], [c[0] - R, c[1] + R], 'v', c[0] - R - 9, 'FLG. OD.');
-    S.dim([c[0] - r, c[1] - r], [c[0] - r, c[1] + r], 'v', c[0] - R - 3, 'FLG. ID.');
-    const hp = [c[0] + (R + r) / 2 * Math.cos(Math.PI / 2 - Math.PI / n), c[1] + (R + r) / 2 * Math.sin(Math.PI / 2 - Math.PI / n)];
+    S.annot(() => { S.line([c[0] - R - 4, c[1]], [c[0] + R + 4, c[1]], LW.thin, 'center'); S.line([c[0], c[1] - R - 4], [c[0], c[1] + R + 4], LW.thin, 'center'); });
+    S.dim([c[0], c[1] - R], [c[0], c[1] + R], 'v', c[0] - R - 9, 'FLG. OD.', { sym: true });
+    S.dim([c[0], c[1] - r], [c[0], c[1] + r], 'v', c[0] - R - 3, 'FLG. ID.', { sym: true });
+    S.mreg = null;
+    const hp = [c[0] + rp * Math.cos(Math.PI / 2 - Math.PI / n), c[1] + rp * Math.sin(Math.PI / 2 - Math.PI / n)];
     S.leader(hp, [c[0] - 22, c[1] + R + 9], ["'N' HOLES Ø'D2' FOR BOLTS", "AT 'D1' PCD."], TXT.label);
     S.title([c[0], c[1] - R - 9], 'FLANGE DETAILS', 4.5);
     const rows = [['P.NO.', 'EL (M)', 'FLG. OD', 'FLG. ID', 'THK', "PCD 'D1'", 'BOLT', "HOLE 'D2'", "'N'", 'QTY.']];
@@ -557,23 +563,37 @@ function stage2(S, dd, report) {
     report.stage2.push('flange gussets: ' + [...variants.values()].map((v) => v.qty + ' x ' + v.w).join(', '));
   }
 
-  // --- TYP. DETAIL AT 'E' (flange joint), cell x 475-541, y 1093-1177 ---
-  {
+  // --- TYP. DETAIL AT 'E' (flange joint), cell x 475-541, y 1093-1177: the lowest joint to scale (in SOLIDWORKS a
+  //     detail view of the model elevation around it), shell on the left, rings and gussets to the right ---
+  if (dd.flanges.length) {
     S.group('detailE');
-    const x = 500, y = 1135, t = 4, gap = 1;
-    S.line([x - 1.2, y - 32], [x - 1.2, y + 32], LW.med); S.line([x + 1.2, y - 32], [x + 1.2, y + 32], LW.med);   // shell
-    for (const sg of [1, -1]) {
-      const yr = y + sg * gap / 2, yr2 = yr + sg * t;
-      S.rect(x + 1.2, Math.min(yr, yr2), x + 16, Math.max(yr, yr2), LW.med);                         // ring
-      S.poly([[x + 1.2, yr2], [x + 1.2, y + sg * 26], [x + 7, yr2]], false, LW.thin);               // gusset
-      S.line([x + 10, Math.min(yr, yr2) - 0.8], [x + 10, Math.max(yr, yr2) + 0.8], LW.thin, 'center'); // bolt
-    }
-    S.dim([x + 16, y + gap / 2], [x + 16, y + gap / 2 + t], 'v', x + 22, 'T/2', {});
-    S.dim([x + 16, y - gap / 2 - t], [x + 16, y + gap / 2 + t], 'v', x + 28, 'T THK', {});
-    S.leader([x + 1.5, y], [x - 6, y + 22], ['CERAMIC', 'TAPE'], TXT.label, -1, [S.pno('tape')]);
-    S.text([x - 3, y - 26], 'CHIMNEY', TXT.label, 'R'); S.text([x - 3, y - 29.5], 'INSIDE', TXT.label, 'R');
-    S.title([508, 1097], "TYP.DETAIL AT 'E'", 4);
-    report.stage2.push("typical detail at 'E'");
+    const f0 = dd.flanges.slice().sort((p, q) => p.el - q.el)[0];
+    const T = f0.t, rsB = outerRAt(dd.zones, f0.el, -1), rsT = outerRAt(dd.zones, f0.el, 1), ro = f0.od / 2;
+    const zB = dd.zones.find((z) => Math.abs(z.elTop - f0.el) < 1e-6) || dd.zones[0], zT = dd.zones.find((z) => Math.abs(z.elBottom - f0.el) < 1e-6) || zB;
+    const r0 = Math.min(rsB - zB.t, rsT - zT.t) - 40, r1 = ro + 30, hh = T + GH + 30;   // region shown: shell to ring edge, gussets
+    const rDet = Math.max((r1 - r0) / 2, hh) * 1.05, nE = [2, 2.5, 3, 4, 5, 7.5, 10, 15, 20].find((v) => 2 * rDet / v <= 62) || 25, k = 1 / nE;
+    const rm = (r0 + r1) / 2, cx = 508, cy = 1135;
+    const X = (rr) => cx + (rr - rm) * k, Y = (v) => cy + v * k;                        // v: mm above the joint
+    S.mreg = 'detE';
+    S.modelView({ name: 'detE', file: '', orient: 'detail', p: [cx, cy], el: f0.el * 1000, n: nE, det: [rm, rDet] });
+    // shell walls (below and above), rings (each T thick, meeting at the joint), gusset outline, bolt centre line
+    S.rect(X(rsB - zB.t), Y(-hh), X(rsB), Y(-T), LW.med); S.rect(X(rsT - zT.t), Y(T), X(rsT), Y(hh), LW.med);
+    S.rect(X(rsB - zB.t), Y(-T), X(ro), Y(0), LW.med); S.rect(X(rsT - zT.t), Y(0), X(ro), Y(T), LW.med);
+    S.annot(() => {
+      for (const sg of [-1, 1]) {                                                        // flange gussets (not in the model)
+        const rs = sg < 0 ? rsB : rsT;
+        S.poly([[X(rs), Y(sg * T)], [X(rs), Y(sg * (T + GH))], [X(rs + GTOP), Y(sg * (T + GH))], [X(ro - GCLR), Y(sg * (T + GCH))], [X(ro - GCLR), Y(sg * T)]], false, LW.thin);
+      }
+      S.line([X(f0.pcd / 2), Y(-T - 6)], [X(f0.pcd / 2), Y(T + 6)], LW.thin, 'center');
+    });
+    S.dim([X(ro), Y(0)], [X(ro), Y(T)], 'v', X(ro) + 6, 'T/2', { sym: true });
+    S.dim([X(ro), Y(-T)], [X(ro), Y(T)], 'v', X(ro) + 12, 'T THK', { sym: true });
+    S.mreg = null;
+    S.leader([X(rsB - zB.t / 2), Y(0)], [X(rsB) - 14, Y(0) + 20], ['CERAMIC', 'TAPE'], TXT.label, -1, [S.pno('tape')]);
+    S.text([X(rsB - zB.t) - 3, Y(-hh) + 3], 'CHIMNEY', TXT.label, 'R'); S.text([X(rsB - zB.t) - 3, Y(-hh) - 0.5], 'INSIDE', TXT.label, 'R');
+    S.title([cx, cy - 38], "TYP.DETAIL AT 'E'", 4);
+    S.text([cx, cy - 43], 'SCALE 1:' + fmt(nE), 2.5, 'C');
+    report.stage2.push("typical detail at 'E' (lowest joint, EL " + fmt(f0.el, 1) + ', 1:' + nE + ')');
   }
 
   // --- welding details (Veda standard), cells: 10 mm and above (x 745-832, y 1009-1177), 10 mm less (x 12-141,
