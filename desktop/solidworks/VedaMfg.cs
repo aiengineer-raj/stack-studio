@@ -641,6 +641,16 @@ public static class VedaMfg
         try { if (dim.Diametric) dim.Diametric = false; } catch (Exception) { }
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, m.Groups[1].Value);
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, m.Groups[3].Value);
+        // a diameter sign SOLIDWORKS put into any text part of an edge-on circle's dimension is taken out
+        foreach (int part in new[] { 1, 2, 3, 4, 5 })
+        {
+            try
+            {
+                string tx = dim.GetText(part) ?? "";
+                if (tx.Contains("<MOD-DIAM>")) { dim.SetText(part, tx.Replace("<MOD-DIAM>", "")); el.Log.AppendLine("    removed the diameter sign from text part " + part); }
+            }
+            catch (Exception) { }
+        }
         try
         {
             var ann = (Annotation)dim.GetAnnotation();
