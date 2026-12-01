@@ -717,6 +717,32 @@ public static class VedaMfg
         keep.ScaleRatio = new double[] { 1, n };
         doc.EditRebuild3();
         var model = keep.ReferencedDocument as ModelDoc2;
+        // parts not shown in this detail (e.g. the foundation bolts and nuts in the chair)
+        if (p.Length > 9 && p[9] != "")
+        {
+            string[] pats = p[9].Split(',');
+            int hidden = 0;
+            Action<DrawingComponent> walk = null;
+            walk = delegate (DrawingComponent dc)
+            {
+                var kids = dc.GetChildren() as object[];
+                if (kids == null) return;
+                foreach (object ko in kids)
+                {
+                    var k = ko as DrawingComponent;
+                    if (k == null) continue;
+                    string nm = "";
+                    try { nm = k.Name ?? ""; } catch (Exception) { }
+                    bool hit = false;
+                    foreach (string pt in pats) if (pt != "" && nm.IndexOf(pt, StringComparison.OrdinalIgnoreCase) >= 0) hit = true;
+                    if (hit) { try { k.Visible = false; hidden++; } catch (Exception) { } }
+                    else walk(k);
+                }
+            };
+            try { var root = keep.RootDrawingComponent; if (root != null) walk(root); } catch (Exception ex) { log.AppendLine("  hiding parts failed: " + ex.Message); }
+            doc.EditRebuild3();
+            log.AppendLine("  " + hidden + " parts hidden (" + p[9] + ")");
+        }
         Action anchor = delegate
         {
             if (p[6].StartsWith("axis:"))
@@ -824,6 +850,16 @@ public static class VedaMfg
         doc.ClearSelection2(true);
         if (!el.Select(a, false) || (b != null && !el.Select(b, true))) { doc.ClearSelection2(true); why = "edges could not be selected"; return false; }
         var dim = dir == "h" ? (DisplayDimension)doc.AddHorizontalDimension2(tp / 1000, at / 1000, 0) : (DisplayDimension)doc.AddVerticalDimension2(at / 1000, tp / 1000, 0);
+        if (dim == null && b == null && a.X.Length > 1 && Math.Abs(a.X[0] - a.X[a.X.Length - 1]) + Math.Abs(a.Y[0] - a.Y[a.Y.Length - 1]) < 0.01)
+        {
+            // a whole circle seen square-on: its diameter, shown as a straight dimension across it
+            doc.ClearSelection2(true);
+            if (el.Select(a, false))
+            {
+                dim = doc.AddDiameterDimension2(dir == "h" ? tp / 1000 : at / 1000, dir == "h" ? at / 1000 : tp / 1000, 0) as DisplayDimension;
+                if (dim != null) try { dim.DisplayAsLinear = true; } catch (Exception) { }
+            }
+        }
         doc.ClearSelection2(true);
         if (dim == null) { why = "SOLIDWORKS made no dimension (" + ca + " / " + cb + ")"; return false; }
         double got = double.NaN;
@@ -841,6 +877,17 @@ public static class VedaMfg
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, m.Groups[1].Value);
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, m.Groups[3].Value);
         // a diameter sign SOLIDWORKS put into any text part of an edge-on circle's dimension is taken out
+        try
+        {
+            bool dia = dim.Diametric;
+            if (dia || text.Contains("O.D"))
+            {
+                var sb = new System.Text.StringBuilder();
+                for (int part = 0; part <= 6; part++) { try { sb.Append(part + "=[" + dim.GetText(part) + "] "); } catch (Exception) { } }
+                el.Log.AppendLine("    text parts (type " + dim.Type2 + ", diametric " + dia + "): " + sb.ToString());
+            }
+        }
+        catch (Exception) { }
         foreach (int part in new[] { 1, 2, 3, 4, 5 })
         {
             try

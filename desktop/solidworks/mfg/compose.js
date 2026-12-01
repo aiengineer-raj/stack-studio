@@ -81,7 +81,7 @@ function toText(doc) {
   for (const b of doc.items) if (b.t === 'BL' && finiteItem(b)) out.push(['B', b.k, f(b.target[0]), f(b.target[1]), f(b.c[0]), f(b.c[1]), f(b.r), b.nums.join(','), b.reg || 'elev'].join('|'));
   // model detail views (after the layout moved and scaled them)
   for (const e of doc.items) if (e.t === 'K' && finiteItem(e))
-    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : 'axis:' + f(e.el || 0), f(e.n), e.rot ? e.rot.map(f).join(',') : ''].join('|'));
+    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : 'axis:' + f(e.el || 0), f(e.n), e.rot ? e.rot.map(f).join(',') : '', (e.hide || []).join(',')].join('|'));
   let tag = '';
   for (const e of doc.items) {
     if (!finiteItem(e)) continue;
@@ -390,7 +390,7 @@ function stage2(S, dd, report) {
     S.leader(gl, [c[0] - 42, c[1] + 22], [b.gussetN + ' NOS. EQUISPACED', 'GUSSET PLATES ' + fmt(b.gussetT) + ' THK'], TXT.label, -1);
     // the chair: the base sub-assembly seen side-on, the base plate's underside (EL -plate) on the drawn line
     S.mreg = 'bpsec';
-    S.modelView({ name: 'bpsec', file: 'Base.SLDASM', orient: 'elev', p: [405, 1041], el: -b.plateT, n: 25 });
+    S.modelView({ name: 'bpsec', file: 'Base.SLDASM', orient: 'elev', p: [405, 1041], el: -b.plateT, n: 25, hide: ['Foundation bolt', 'Anchor plate', 'nut', 'Washer'] });
     chairSection(S, [405, 1041], k, dd, L, b.plateT, b.topT);
     S.balloon([405 - (b.plateOd + b.plateId) / 4 * k, 1041 + b.plateT * k / 2], [352, 1036], S.pno('base'));
     S.balloon([405 - (b.topOd + L.topId) / 4 * k, 1041 + (b.plateT + b.gussetH + b.topT / 2) * k], [352, 1066], S.pno('top'));
