@@ -887,7 +887,7 @@ public static class VedaMfg
         el = new Elev(keep, doc, mu, model, log);
         el.Ax = px;
         // turn a plan so a hole sits at the drawn angle (the holes are equispaced: the nearest one is turned)
-        if (p.Length > 8 && p[8] != "")
+        if (p.Length > 8 && p[8].Contains(","))   // a hole turned to an angle (not 'elev' / 'out', done above)
         {
             string[] rr = p[8].Split(',');
             double want = D(rr[0]), pitch = D(rr[1]);
