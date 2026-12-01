@@ -852,12 +852,12 @@ public static class VedaMfg
         var dim = dir == "h" ? (DisplayDimension)doc.AddHorizontalDimension2(tp / 1000, at / 1000, 0) : (DisplayDimension)doc.AddVerticalDimension2(at / 1000, tp / 1000, 0);
         if (dim == null && b == null && a.X.Length > 1 && Math.Abs(a.X[0] - a.X[a.X.Length - 1]) + Math.Abs(a.Y[0] - a.Y[a.Y.Length - 1]) < 0.01)
         {
-            // a whole circle seen square-on: its diameter, shown as a straight dimension across it
+            // a whole circle seen square-on: its diameter
             doc.ClearSelection2(true);
             if (el.Select(a, false))
             {
+                // a diameter dimension (shown as a straight one it read as the radius): text where Veda's was
                 dim = doc.AddDiameterDimension2(dir == "h" ? tp / 1000 : at / 1000, dir == "h" ? at / 1000 : tp / 1000, 0) as DisplayDimension;
-                if (dim != null) try { dim.DisplayAsLinear = true; } catch (Exception) { }
             }
         }
         doc.ClearSelection2(true);
