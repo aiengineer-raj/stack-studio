@@ -608,7 +608,7 @@ async function buildSolidWorksModel() {
         `  plates have their bolt holes; gussets run from the shell to the plate edge; the top plate clears the shell (ID shell OD + 2 mm where the design ID ${cad.base.topId} mm would cut into it).`
       ] : []),
       ...(platParts.length ? [
-        `Platforms ${kg(platParts.reduce((s, p) => s + p.mass, 0))} kg in the model (Veda standard A23 1067 members) against ${kg(platBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation (${(cad.platformUnitWeight || 160)} kg/m2). Knee braces, pad plates and the ladder opening are not modelled yet.`
+        `Platforms ${kg(platParts.reduce((s, p) => s + p.mass, 0))} kg in the model (Veda standard A23 1067 members) against ${kg(platBom.reduce((s, x) => s + x.totalMass, 0))} kg allowed in the calculation (${(cad.platformUnitWeight || 160)} kg/m2). Knee braces with their pads and cleats (full platforms) and the ladder opening are modelled; the cleats' bolts are not.`
       ] : []),
       ...(dwgLine.length ? ['', `GA drawing: ${dwgLine[1]} (A1, Veda title block; elevation at 1:${dwgLine[2]}, bill of materials with ${dwgLine[3]} rows).`]
         : gaErr ? ['', 'The GA drawing could not be made: ' + gaErr.slice(6)] : []),

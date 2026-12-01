@@ -980,16 +980,16 @@ function stage3(S, dd, report, opts, elev) {
         S.line([X(sg * Lp.rs), Yv(-PLT.deckT - PLT.chD)], [X(sg * (Lp.rout - PLT.chB)), Yv(-PLT.deckT - PLT.chD)], LW.thin);   // radial
         for (const o of [-1, 1]) S.line([X(sg * Lp.rpost) + o * PLT.p32 / 2 * ke, Yv(0)], [X(sg * Lp.rpost) + o * PLT.p32 / 2 * ke, Yv(PLT.railH - PLT.p32 / 2)], LW.thin);
         S.rect(X(sg * Lp.rout), Yv(0), X(sg * (Lp.rout + PLT.toeT)), Yv(PLT.toeH), LW.thin);   // toe flat
-        // knee brace (centre line and the angle's edges), cleats: not modelled, kept drawn
-        S.ann++;
+        // knee brace (centre line and the angle's edges), cleats: in the model (full platforms)
+        const drawnOnly = Lp.part; if (drawnOnly) S.ann++;
         const a = [X(sg * Lp.rL), Yv(Lp.yL)], b2 = [X(sg * Lp.rU), Yv(Lp.yU)], ux = (b2[0] - a[0]), uy = (b2[1] - a[1]), ln = Math.hypot(ux, uy);
         const u = [ux / ln, uy / ln], nn = [-u[1], u[0]], ex = B.end * ke, hw = 37.5 * ke;
         const A0 = [a[0] - u[0] * ex, a[1] - u[1] * ex], A1 = [b2[0] + u[0] * ex, b2[1] + u[1] * ex];
-        S.line(A0, A1, LW.thin, 'center');
+        S.annot(() => S.line(A0, A1, LW.thin, 'center'));
         S.poly([[A0[0] + nn[0] * hw, A0[1] + nn[1] * hw], [A1[0] + nn[0] * hw, A1[1] + nn[1] * hw], [A1[0] - nn[0] * hw, A1[1] - nn[1] * hw], [A0[0] - nn[0] * hw, A0[1] - nn[1] * hw]], true, LW.med);
         S.rect(X(sg * Lp.rs), Yv(Lp.yL - B.cleatH / 2), X(sg * (Lp.rs + B.padT + B.cleatW)), Yv(Lp.yL + B.cleatH / 2), LW.thin);
         S.rect(X(sg * (Lp.rout - PLT.chB - B.cleatW)), Yv(-PLT.deckT - PLT.chD - B.cleatH), X(sg * (Lp.rout - PLT.chB)), Yv(-PLT.deckT - PLT.chD), LW.thin);
-        S.ann--;
+        if (drawnOnly) S.ann--;
       }
       S.line([X(-Lp.rout), Yv(0)], [X(Lp.rout), Yv(0)], LW.med); S.line([X(-Lp.rout), Yv(-PLT.deckT)], [X(Lp.rout), Yv(-PLT.deckT)], LW.thin);
       for (const [v, d] of [[PLT.railH - PLT.p32 / 2, PLT.p32], [PLT.midH, PLT.p20]]) for (const o of [-1, 1]) S.line([X(-Lp.rpost), Yv(v + o * d / 2)], [X(Lp.rpost), Yv(v + o * d / 2)], LW.thin);

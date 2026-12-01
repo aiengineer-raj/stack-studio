@@ -1181,6 +1181,13 @@ public static class StackToSolidWorks
             extraInst.Add(new Inst(tf, 0, 0));
             platformToeLess = thru != null ? (RolledAngle(L.Rout) - (2 * Math.PI - gapT)) / 2 * (Sq(L.Rout + ToeT) - Sq(L.Rout)) * ToeH : 0;
         }
+        platformBraceVol = 0;
+        {
+            var ba = new List<double>();
+            for (int k = 0; k < Radials; k++) ba.Add(Math.PI / 6 + 2 * Math.PI * k / Radials);
+            try { PlatformBraces(sw, template, d, p, L, file, ba); }
+            catch (Exception ex) { platformBraceVol = 0; Log("  knee braces failed: " + ex.Message); sheetNotes.Add("Knee braces on P" + p.No + " not modelled (" + ex.Message + ")"); }
+        }
         Revolve(doc, front, axis, "Top rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + RailH - P32 / 2, P32, T32); });
         Revolve(doc, front, axis, "Mid rail", delegate (SketchManager sk) { Ring(sk, L.Rpost, p.El + MidH, P20, T20); });
 
@@ -2878,6 +2885,126 @@ public static class StackToSolidWorks
         return Path.Combine(dir, stem + " - Flange gusset EL " + F(fl.El, 3) + (side > 0 ? " above" : " below") + ".SLDPRT");
     }
 
+    // ---- Platform knee braces (Veda A26 1071 / A23 1067): one ISA 75 x 75 x 5 under each radial, from the hole in a
+    // cleat on the shell (detail X: 120 x 75 x 6 pad on the shell, 75 x 75 x 6 flat cleat) up at 30 deg to the hole in a
+    // 75 x 75 x 8 cleat under the ring channel (detail Z), 30 past each hole. The brace's web lies against the cleats
+    // (brace on one side of the radial plane, cleats on the other); its ends are trimmed clear of the ring channel and
+    // the pad. Each is its own part, modelled at the first radial and used at every radial.
+    const double BrAng = 30, BrEnd = 0.030, BrEdge = 0.025, BrLeg = 0.075, BrT = 0.005, BrGauge = 0.040;
+    const double CxW = 0.075, CxH = 0.075, CxT = 0.006, PadH = 0.120, PadT = 0.006, CzW = 0.075, CzH = 0.075, CzT = 0.008;
+    static double platformBraceVol = 0;
+    static double PolyArea(List<double[]> q)
+    {
+        double a = 0;
+        for (int i = 0; i < q.Count; i++) { double[] p0 = q[i], p1 = q[(i + 1) % q.Count]; a += p0[0] * p1[1] - p1[0] * p0[1]; }
+        return Math.Abs(a) / 2;
+    }
+    // keep the part of polygon q (r, z) where k[0]*r + k[1]*z <= k[2]
+    static List<double[]> Clip(List<double[]> q, double[] k)
+    {
+        var o = new List<double[]>();
+        for (int i = 0; i < q.Count; i++)
+        {
+            double[] a = q[i], b = q[(i + 1) % q.Count];
+            double fa = k[0] * a[0] + k[1] * a[1] - k[2], fb = k[0] * b[0] + k[1] * b[1] - k[2];
+            if (fa <= 0) o.Add(a);
+            if ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) { double t = fa / (fa - fb); o.Add(new[] { a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t }); }
+        }
+        return o;
+    }
+    static Feature ExtrudeSide(ModelDoc2 doc, Feature sketch, double depth, bool flip, string name)
+    {
+        doc.ClearSelection2(true);
+        sketch.Select2(false, 0);
+        Feature e = doc.FeatureManager.FeatureExtrusion3(true, flip, false, (int)swEndConditions_e.swEndCondBlind, 0, depth, 0,
+            false, false, false, false, 0, 0, false, false, false, false, true, true, true, 0, 0, false);
+        if (e == null) throw new Exception("SOLIDWORKS could not extrude " + name + ".");
+        e.Name = name;
+        return e;
+    }
+    // one plate part in the plane through the axis at 0 deg: profile (r, z), extruded to one side (side +1 / -1) or both
+    static string PlatePart(ISldWorks sw, string template, Data d, string file, string name, string desc, string size, List<double[]> rz, double t, int side, out double vol)
+    {
+        NewPartCtx c = NewPart(sw, template);
+        ModelDoc2 doc = c.Doc;
+        doc.ClearSelection2(true);
+        c.Planes[0].Select2(false, 0);
+        SketchManager sk = doc.SketchManager;
+        sk.InsertSketch(true);
+        sk.AddToDB = true;
+        var m = new double[rz.Count][];
+        for (int i = 0; i < rz.Count; i++) m[i] = At(c.Fr, rz[i][0], 0, rz[i][1]);
+        PolyModel(sk, m);
+        sk.AddToDB = false;
+        Feature ps = CloseSketch(doc, name);
+        Feature f = side == 0 ? ExtrudeMid(doc, ps, t, name) : ExtrudeSide(doc, ps, t, side < 0, name);
+        foreach (Body2 b in BodiesOf(f)) b.Name = name;
+        FinishPart(sw, doc, d, file, desc, size, out vol);
+        try { sw.CloseDoc(doc.GetTitle()); } catch (Exception) { }
+        return file;
+    }
+    static void PlatformBraces(ISldWorks sw, string template, Data d, Platform p, PlatformLayout L, string file, List<double> angles)
+    {
+        platformBraceVol = 0;
+        string stemP = Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file));
+        double zCb = L.Ycb, rU = L.Rout - ChB - CzW / 2, zU = zCb - BrEdge;
+        double rL = L.Rs + PadT + CxW - BrEdge, zL = zU - (rU - rL) * Math.Tan(BrAng * Math.PI / 180);
+        double ux = rU - rL, uz = zU - zL, ul = Math.Sqrt(ux * ux + uz * uz); ux /= ul; uz /= ul;
+        double nx = -uz, nz = ux;   // in the plane, square to the brace, pointing up and in
+        Func<double, double, double, double, List<double[]>> strip = delegate (double n0, double n1, double s0, double s1)
+        {
+            var q = new List<double[]>();
+            foreach (double[] st in new[] { new[] { s0, n0 }, new[] { s1, n0 }, new[] { s1, n1 }, new[] { s0, n1 } })
+                q.Add(new[] { rL + ux * st[0] + nx * st[1], zL + uz * st[0] + nz * st[1] });
+            // trimmed clear of the ring channel's underside and of the pad on the shell
+            q = Clip(q, new[] { 0.0, 1.0, zCb - 0.002 });
+            q = Clip(q, new[] { -1.0, 0.0, -(L.Rs + PadT + 0.002) });
+            return q;
+        };
+        double sA = -BrEnd, sB = ul + BrEnd;
+        var web = strip(-BrGauge, BrLeg - BrGauge, sA, sB);
+        var fl = strip(-BrGauge, -BrGauge + BrT, sA, sB);
+        // the angle: web BrT thick on side +1, the leg along its heel BrLeg wide on the same side
+        string bf = stemP + " - Knee brace.SLDPRT";
+        {
+            NewPartCtx c = NewPart(sw, template);
+            ModelDoc2 doc = c.Doc;
+            Feature[] sk2 = new Feature[2];
+            int i2 = 0;
+            foreach (List<double[]> q in new[] { web, fl })
+            {
+                doc.ClearSelection2(true);
+                c.Planes[0].Select2(false, 0);
+                doc.SketchManager.InsertSketch(true);
+                doc.SketchManager.AddToDB = true;
+                var m = new double[q.Count][];
+                for (int i = 0; i < q.Count; i++) m[i] = At(c.Fr, q[i][0], 0, q[i][1]);
+                PolyModel(doc.SketchManager, m);
+                doc.SketchManager.AddToDB = false;
+                sk2[i2] = CloseSketch(doc, i2 == 0 ? "Brace web" : "Brace leg");
+                ExtrudeSide(doc, sk2[i2], i2 == 0 ? BrT : BrLeg, false, i2 == 0 ? "Knee brace" : "Knee brace leg");
+                i2++;
+            }
+            foreach (Body2 b in (object[])((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, false)) b.Name = "Knee brace";
+            double v;
+            FinishPart(sw, doc, d, bf, "Knee brace", "ISA 75 x 75 x 5 x " + Mm((sB - sA) * 1000) + " LG (" + Mm(ul * 1000) + " c/c holes, IS 808)", out v);
+            try { sw.CloseDoc(doc.GetTitle()); } catch (Exception) { }
+        }
+        double bv = PolyArea(web) * BrT + PolyArea(fl) * (BrLeg - BrT);
+        // pad on the shell, cleat on it (detail X), cleat under the ring channel (detail Z): on the other side of the plane
+        double v1, v2, v3;
+        var pad = new List<double[]> { new[] { L.Rs, zL - PadH / 2 }, new[] { L.Rs + PadT, zL - PadH / 2 }, new[] { L.Rs + PadT, zL + PadH / 2 }, new[] { L.Rs, zL + PadH / 2 } };
+        var cx = new List<double[]> { new[] { L.Rs + PadT, zL - CxH / 2 }, new[] { L.Rs + PadT + CxW, zL - CxH / 2 }, new[] { L.Rs + PadT + CxW, zL + CxH / 2 }, new[] { L.Rs + PadT, zL + CxH / 2 } };
+        var cz = new List<double[]> { new[] { rU - CzW / 2, zCb - CzH }, new[] { rU + CzW / 2, zCb - CzH }, new[] { rU + CzW / 2, zCb }, new[] { rU - CzW / 2, zCb } };
+        string pf = PlatePart(sw, template, d, stemP + " - Brace pad.SLDPRT", "Brace pad", "Pad plate on the shell (knee brace, detail X)", "120 x 75 x 6 THK", pad, CxW, 0, out v1);
+        string xf = PlatePart(sw, template, d, stemP + " - Brace cleat X.SLDPRT", "Brace cleat X", "Knee brace cleat on the shell (detail X)", "FLAT 75 x 6 THK x 75 LG, hole 18", cx, CxT, -1, out v2);
+        string zf = PlatePart(sw, template, d, stemP + " - Brace cleat Z.SLDPRT", "Brace cleat Z", "Knee brace cleat under the ring (detail Z)", "75 x 75 x 8 THK, hole 18", cz, CzT, -1, out v3);
+        foreach (double a in angles)
+            foreach (string f in new[] { bf, pf, xf, zf }) extraInst.Add(new Inst(f, a, 0));
+        platformBraceVol = angles.Count * (bv + PolyArea(pad) * CxW + PolyArea(cx) * CxT + PolyArea(cz) * CzT);
+        Log("  knee braces on P" + p.No + ": " + angles.Count + " x ISA 75x75x5, " + Mm(ul * 1000) + " c/c holes, with pads and cleats");
+    }
+
     static List<Inst> BuildBaseParts(ISldWorks sw, string template, Data d, string dir, string stem, List<ModelDoc2> docs)
     {
         BaseChair b = d.Base; BaseLayout L = Layout(d);
@@ -4347,12 +4474,14 @@ public static class StackToSolidWorks
             string file = Path.Combine(dir, stem + " - P" + pl.No + ".SLDPRT");
             double mass, volume;
             Log("BuildPlatform " + Path.GetFileName(file));
+            platformBraceVol = 0;   // a part platform has none
             ModelDoc2 md = BuildPlatform(sw, partTpl, d, pl, file, out mass, out volume);
             mass = split(md, file, "Platform P" + pl.No + " at EL " + F(pl.El, 3) + " m", mass);
             volume = mass / d.Density;
             file = files[files.Count - 1];
             double ev = 0; foreach (double v in PlatformVolumes(d, pl)) ev += v;
             ev -= platformCut + platformToeLess;   // the ladder opening (measured cut) and the toe flat's gap at it
+            ev += platformBraceVol;                // knee braces, pads and cleats (own parts in the platform sub-assembly)
             output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + volume.ToString("R", IC) + "|" + ev.ToString("R", IC) + "|P" + pl.No + "|" + F(pl.El - DeckT - ChD, 3) + "|" + F(pl.El + RailH, 3));
             release();
         }
