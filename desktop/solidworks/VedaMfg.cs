@@ -77,6 +77,7 @@ public static class VedaMfg
                     if (mElev != null)
                     {
                         var el = new Elev(mElev, doc, s.Mu, s.Asm, elog);
+                        el.Ax = elevAt[0];
                         int nd = 0, nb = 0;
                         for (int i = 0; i < rows.Length; i++)
                         {
@@ -503,6 +504,27 @@ public static class VedaMfg
             return best;
         }
 
+        // A horizontal-looking edge running from xa to xb at height y (a circle seen edge-on, ends at its diameter)
+        public EdgeRef Span(double xa, double xb, double y, double tol, out string comp)
+        {
+            EdgeRef best = null; double bs = double.MaxValue; comp = "";
+            double lo = Math.Min(xa, xb), hi = Math.Max(xa, xb);
+            foreach (CompRef c in Comps)
+            {
+                if (y < c.B[1] - tol || y > c.B[3] + tol || hi < c.B[0] - tol || lo > c.B[2] + tol) continue;
+                foreach (EdgeRef r in EdgesOf(c))
+                {
+                    if (!Kind(r, 1)) continue;
+                    double sc = Math.Abs(r.X0 - lo) + Math.Abs(r.X1 - hi) + Math.Abs((r.Y0 + r.Y1) / 2 - y);
+                    if (Math.Abs(r.X0 - lo) > tol || Math.Abs(r.X1 - hi) > tol || Math.Abs((r.Y0 + r.Y1) / 2 - y) > tol) continue;
+                    if (sc < bs) { bs = sc; best = r; comp = c.Name; }
+                }
+            }
+            return best;
+        }
+
+        public double Ax;   // stack axis on the sheet, mm
+
         public bool Select(EdgeRef r, bool append)
         {
             var sd = (SelectData)((SelectionMgr)Doc.SelectionManager).CreateSelectData();
@@ -584,10 +606,9 @@ public static class VedaMfg
         double[] q;
         if (dir == "h")
         {
-            // both ends on one edge seen as a horizontal line (a circle edge-on): its length
-            var e1 = el.Near(x1, y1, tol, 1, out q, out ca); var e2 = el.Near(x2, y2, tol, 1, out q, out cb);
-            if (e1 != null && e1 == e2) a = e1;
-            else
+            // both ends are the ends of one edge seen as a horizontal line (a circle edge-on): its length
+            if (Math.Abs(y1 - y2) < 0.05) { a = el.Span(x1, x2, y1, tol, out ca); cb = ""; }
+            if (a == null)
             {
                 a = el.Near(x1, y1, tol, 2, out q, out ca) ?? el.Level(x1, y1, false, tol, reach, out ca);
                 b = el.Near(x2, y2, tol, 2, out q, out cb) ?? el.Level(x2, y2, false, tol, reach, out cb);
@@ -616,6 +637,8 @@ public static class VedaMfg
             return false;
         }
         try { dim.SetPrecision3(m.Groups[2].Value.Contains(".") ? 1 : 0, 0, 0, 0); } catch (Exception) { }
+        // Veda's words round the linked value; SOLIDWORKS' own diameter sign on a circle seen edge-on is turned off
+        try { if (dim.Diametric) dim.Diametric = false; } catch (Exception) { }
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, m.Groups[1].Value);
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, m.Groups[3].Value);
         try
@@ -638,18 +661,36 @@ public static class VedaMfg
         string[] nums = p[7].Split(',');
         double[] q; string comp;
         var e = el.Near(tx, ty, 1.2, 0, out q, out comp);
-        if (e == null) { why = "no model edge at the arrow"; return false; }
         var doc = el.Doc;
         doc.ClearSelection2(true);
-        // picked at the nearest point of the edge, so the leader lands there; else the edge itself
         bool sel = false;
-        try { sel = doc.Extension.SelectByID2("", "EDGE", q[0] / 1000, q[1] / 1000, 0, false, 0, null, 0); } catch (Exception) { }
-        if (sel)
+        if (e != null)
         {
-            var o = ((SelectionMgr)doc.SelectionManager).GetSelectedObject6(1, -1);
-            if (!(o is Edge)) { doc.ClearSelection2(true); sel = false; }
+            // picked at the nearest point of the edge, so the leader lands there; else the edge itself
+            try { sel = doc.Extension.SelectByID2("", "EDGE", q[0] / 1000, q[1] / 1000, 0, false, 0, null, 0); } catch (Exception) { }
+            if (sel)
+            {
+                var o = ((SelectionMgr)doc.SelectionManager).GetSelectedObject6(1, -1);
+                if (!(o is Edge)) { doc.ClearSelection2(true); sel = false; }
+            }
+            if (!sel) sel = el.Select(e, false);
         }
-        if (!sel && !el.Select(e, false)) { why = "edge could not be selected"; return false; }
+        if (!sel)
+        {
+            // no edge there (a shell or cone seen side-on shows only its silhouette): the silhouette at the arrow,
+            // else the part's face just inside it (towards the stack axis)
+            double dx = el.Ax - tx, dl = Math.Abs(dx) < 1e-6 ? 1 : Math.Abs(dx);
+            string[] kinds = { "SILHOUETTE", "FACE", "FACE" };
+            double[] inset = { 0, 0.6, 1.5 };
+            for (int k = 0; k < kinds.Length && !sel; k++)
+            {
+                double px = tx + dx / dl * inset[k];
+                doc.ClearSelection2(true);
+                try { sel = doc.Extension.SelectByID2("", kinds[k], px / 1000, ty / 1000, 0, false, 0, null, 0); } catch (Exception) { sel = false; }
+                if (sel) comp = kinds[k].ToLowerInvariant();
+            }
+            if (!sel) { doc.ClearSelection2(true); why = "no model edge, silhouette or face at the arrow"; return false; }
+        }
         var lead = MakeBalloon(doc, nums[0], cx, cy, true);
         if (lead == null) { why = "no balloon made"; return false; }
         if (lead.GetLeaderCount() < 1)
