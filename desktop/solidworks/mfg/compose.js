@@ -75,8 +75,14 @@ function toText(doc) {
   // items with a missing number (NaN) are left out and listed, so one bad value never spoils the sheet
   for (const n of (doc.report && doc.report.badItems) || []) out.push('R|bad|' + n);
   if (doc.dd) out.push('R|dd|' + JSON.stringify(doc.dd));
+  // the elevation: stack axis x, EL 0 y (sheet mm) and scale, for the model's own elevation view
+  if (doc.elev) out.push(['E', f(doc.elev.ax), f(doc.elev.y0), doc.elev.n].join('|'));
+  // elevation balloons: target, balloon centre, radius, item numbers (its drawn items carry the tag eb:k)
+  (doc.balloons || []).forEach((b, k) => out.push(['B', k, f(b.target[0]), f(b.target[1]), f(b.c[0]), f(b.c[1]), f(b.r), b.nums.join(',')].join('|')));
+  let tag = '';
   for (const e of doc.items) {
     if (!finiteItem(e)) continue;
+    if ((e.tag || '') !== tag) { tag = e.tag || ''; out.push('G|' + (tag || '-')); }   // tag of the items that follow
     if (e.t === 'L') out.push(['L', f(e.a[0]), f(e.a[1]), f(e.b[0]), f(e.b[1]), e.w, e.s].join('|'));
     else if (e.t === 'P') out.push(['P', e.closed ? 1 : 0, e.w, e.s, e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));
     else if (e.t === 'F') out.push(['P', 1, 0.18, 'solid', e.pts.map((p) => f(p[0]) + ',' + f(p[1])).join(';')].join('|'));   // filled heads as outlines
@@ -105,19 +111,24 @@ function fmt(v, dp) {
 }
 
 class Sheet {
-  constructor() { this.items = []; this.groups = []; this.open = null; }
+  constructor() { this.items = []; this.groups = []; this.open = null; this.ev = false; this.ann = 0; this.btag = null; this.balloons = []; }
+  // Items of the main elevation are tagged so the SOLIDWORKS plotter can put the model's own elevation view in their
+  // place: 'eg' = geometry (left out when the model view is there), 'ed' = dimension (made between model edges when
+  // they can be found), 'eb:k' = balloon k (its leader attached to a model edge). Texts and leaders stay as drawn.
+  _push(e) { if (this.btag) e.tag = this.btag; else if (this.ev && !this.ann) e.tag = 'eg'; this.items.push(e); return e; }
+  annot(fn) { this.ann++; try { return fn(); } finally { this.ann--; } }
   // Details are drawn anywhere and grouped; the layout (arrange()) then moves each group into a ruled cell.
   group(name) {
     if (this.open) { this.open.i1 = this.items.length; if (this.open.i1 > this.open.i0) this.groups.push(this.open); }
     this.open = name ? { name, i0: this.items.length, i1: null } : null;
   }
-  line(a, b, w = LW.med, s = 'solid') { this.items.push({ t: 'L', a, b, w, s }); }
-  poly(pts, closed = false, w = LW.med, s = 'solid') { this.items.push({ t: 'P', pts, closed, w, s }); }
+  line(a, b, w = LW.med, s = 'solid') { this._push({ t: 'L', a, b, w, s }); }
+  poly(pts, closed = false, w = LW.med, s = 'solid') { this._push({ t: 'P', pts, closed, w, s }); }
   rect(x1, y1, x2, y2, w = LW.med, s = 'solid') { this.poly([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], true, w, s); }
-  circle(c, r, w = LW.med, s = 'solid') { this.items.push({ t: 'C', c, r, w, s }); }
-  arc(c, r, a0, a1, w = LW.med, s = 'solid') { this.items.push({ t: 'A', c, r, a0, a1, w, s }); }
-  fill(pts) { this.items.push({ t: 'F', pts }); }
-  text(p, s, h = TXT.label, a = 'L', rot = 0, u = false) { this.items.push({ t: 'T', p, h, s: String(s), a, rot, u }); }
+  circle(c, r, w = LW.med, s = 'solid') { this._push({ t: 'C', c, r, w, s }); }
+  arc(c, r, a0, a1, w = LW.med, s = 'solid') { this._push({ t: 'A', c, r, a0, a1, w, s }); }
+  fill(pts) { this._push({ t: 'F', pts }); }
+  text(p, s, h = TXT.label, a = 'L', rot = 0, u = false) { this.ann++; this._push({ t: 'T', p, h, s: String(s), a, rot, u }); this.ann--; }
 
   arrow(tip, dir, len = 2.5, wid = 0.85) {           // filled arrow head, dir = unit vector pointing at the tip
     const [dx, dy] = dir, bx = tip[0] - dx * len, by = tip[1] - dy * len, nx = -dy * wid / 2, ny = dx * wid / 2;
@@ -132,13 +143,22 @@ class Sheet {
     const tl = String(text).length * h * 0.62;
     // text along the dimension line: centred, or past the upper/right end when it does not fit between the arrows
     const tp = b - a >= tl + 3 ? (a + b) / 2 : opt.low ? a - 4 - tl / 2 : b + 4 + tl / 2;
-    this.items.push({ t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, tp });
+    const e = { t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, tp };
+    if (this.ev && !this.ann && !this.btag) e.tag = 'ed';
+    this.items.push(e);
   }
 
   // Item balloons (Veda: Ø7 circles, P.No. inside), side by side to the right of c; leader from target to the first.
   balloon(target, c, nums, r = 3.3) {
     nums = (Array.isArray(nums) ? nums : [nums]).filter((v) => v != null);
     if (!nums.length) return;
+    if (target && this.ev && !this.ann && !this.btag) {   // an elevation balloon: kept apart for the model view
+      const k = this.balloons.length;
+      this.balloons.push({ target, c, nums, r });
+      this.btag = 'eb:' + k;
+      try { this.balloon(target, c, nums, r); } finally { this.btag = null; }
+      return;
+    }
     if (target) {
       const dx = c[0] - target[0], dy = c[1] - target[1], d = Math.hypot(dx, dy) || 1;
       this.line(target, [c[0] - dx / d * r, c[1] - dy / d * r], LW.thin);
@@ -149,6 +169,7 @@ class Sheet {
 
   // Fillet weld symbol: arrow at the joint, reference line, triangle on it with the leg size, "TYP" on the tail.
   weld(target, knee, size) {
+    this.ann++; try {
     const side = knee[0] >= target[0] ? 1 : -1, end = [knee[0] + side * 12, knee[1]];
     this.leader(target, knee, [], TXT.label, side);
     this.line(knee, end, LW.thin);
@@ -156,6 +177,7 @@ class Sheet {
     this.poly([[tx - 1.4, knee[1]], [tx - 1.4, knee[1] + 2.4], [tx + 1.4, knee[1]]], false, LW.thin);
     this.text([tx - side * 2.6, knee[1] + 0.6], String(size), 2.2, side > 0 ? 'R' : 'L');
     this.text([end[0] + side * 1, knee[1] - 0.8], 'TYP', 2, side > 0 ? 'L' : 'R');
+    } finally { this.ann--; }
   }
 
   title(p, s, h = TXT.title) { this.text(p, s, h, 'C', 0, true); }
@@ -163,6 +185,7 @@ class Sheet {
   // Leader: an open arrow at the target, a line to the shoulder, then the text lines (Veda style: text on a short
   // horizontal shoulder). Open arrow heads (two lines) so every back-end draws them the same.
   leader(target, shoulder, lines, h = TXT.label, side = 1, nums) {
+    this.ann++; try {
     const dx = shoulder[0] - target[0], dy = shoulder[1] - target[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
     const a = 2.2, w = 0.7;
     this.line(target, shoulder, LW.thin);
@@ -174,6 +197,7 @@ class Sheet {
     const ns = (nums || []).filter((v, i, a) => v != null && a.indexOf(v) === i);
     const wb = Math.max(0, ...lines.map((t) => String(t).length)) * h * 0.74;   // generous: text widths differ between fonts
     if (ns.length) this.balloon(null, [side > 0 ? shoulder[0] + wb + 5 : shoulder[0] - wb - 5 - (ns.length - 1) * 6.6, shoulder[1] + 1.8], ns);
+    } finally { this.ann--; }
   }
 
   // Hatch: parallel lines at `deg` degrees, `gap` apart, clipped to a polygon (even-odd), as plain lines so every
@@ -198,6 +222,7 @@ class Sheet {
 
   // Angle mark: an arc of radius r about c from a0 to a1 degrees with open arrows at both ends and a label.
   angleMark(c, r, a0, a1, label, r0 = 0) {
+    this.ann++; try {
     this.arc(c, r, a0, a1, LW.thin);
     if (r0 > 0) for (const ang of [a0, a1]) { const t = ang * Math.PI / 180; this.line([c[0] + r0 * Math.cos(t), c[1] + r0 * Math.sin(t)], [c[0] + (r + 1.5) * Math.cos(t), c[1] + (r + 1.5) * Math.sin(t)], LW.thin); }
     for (const [ang, sg] of [[a0, 1], [a1, -1]]) {
@@ -208,6 +233,7 @@ class Sheet {
     }
     const m = (a0 + a1) / 2 * Math.PI / 180;
     this.text([c[0] + (r + 2) * Math.cos(m), c[1] + (r + 2) * Math.sin(m)], label, TXT.label, 'C');
+    } finally { this.ann--; }
   }
 
   // Break mark (zig-zag) across a plate edge from p (bottom) to q (top)
@@ -218,6 +244,7 @@ class Sheet {
 
   // Table: top-left corner (x, y), column widths, rows of cell texts (first row = header), row height.
   table(x, y, widths, rows, rowH = 7, h = TXT.label) {
+    this.ann++; try {
     const W = widths.reduce((a, b) => a + b, 0), H = rows.length * rowH;
     this.rect(x, y - H, x + W, y, LW.med);
     for (let r = 1; r < rows.length; r++) this.line([x, y - r * rowH], [x + W, y - r * rowH], r === 1 ? LW.med : LW.thin);
@@ -228,6 +255,7 @@ class Sheet {
       cx += w;
     });
     return H;
+    } finally { this.ann--; }
   }
 
 }
@@ -713,11 +741,13 @@ function stage3(S, dd, report, opts, elev) {
   const quarter = Math.abs(((aL % 180) + 180) % 180) < 1e-6;           // ladder on the 0°-180° line: opening dims drawn
 
   // knee braces on the main elevation (both sides)
+  S.ev = !!elev;
   if (elev) for (const p of plats) {
     const Lp = platformLayout(dd, p), el = p.el * 1000;
     for (const sg of [-1, 1]) if (platRadials(p, aL).some((d) => Math.cos((d - aL - (sg < 0 ? 0 : 180)) * Math.PI / 180) > 0.97))
       S.line([elev.ax + sg * Lp.rL * elev.k, elev.Y(el + Lp.yL)], [elev.ax + sg * Lp.rU * elev.k, elev.Y(el + Lp.yU)], LW.thin);
   }
+  S.ev = false;
   if (plats.length) {
     const p = plats.reduce((a, q) => (q.el > a.el ? q : a)), Lp = platformLayout(dd, p);
     const n = pickScale(p.od, 125), k = 1 / n, opening = ladderAt(p);
@@ -1372,6 +1402,7 @@ function stairDetails(S, dd, report, opts, elev) {
   const sx = (deg, r) => -Math.cos(deg * Math.PI / 180) * r, front = (deg) => Math.cos((deg - 270) * Math.PI / 180);
   // --- on the main elevation: steps that face the viewer (or stand out past the shell), the top rail ---
   if (elev) {
+    S.ev = true;
     const { ax, Y, k } = elev, x = (r) => ax + r * k;
     let run = [];
     const flush = () => { if (run.length > 1) S.poly(run, false, LW.thin); run = []; };
@@ -1389,6 +1420,7 @@ function stairDetails(S, dd, report, opts, elev) {
     for (const st of L.steps.slice(Math.floor(n / 4), Math.ceil(n / 2))) if (Math.abs(sx(st.a, st.od / 2 + 850)) > Math.abs(sx(sm.a, sm.od / 2 + 850))) sm = st;
     const xo = sx(sm.a, sm.od / 2 + 850), sg = xo < 0 ? -1 : 1, q = [x(xo), Y(sm.z * 1000)];
     S.leader(q, [q[0] + sg * 16, q[1] + 6], ['SPIRAL LADDER', '(SEE DETAILS)'], TXT.label, sg, [P('st7'), P('st8')]);
+    S.ev = false;
   }
   // --- STEP PLAN VIEW (1:10) ---
   S.group('stairplan');
@@ -1504,11 +1536,13 @@ function strakeDetails(S, dd, report, opts, elev) {
   };
   // --- on the main elevation ---
   if (elev) {
+    S.ev = true;
     const { ax, Y, k } = elev, step = St.pitch / 1000 / 36;
     pcs.forEach((q, j) => { for (let kk = 0; kk < St.starts; kk++)
       for (const run of railRuns((xx) => ax + xx * k, (zz) => Y(zz * 1000), q, kk, (zz) => outerR(dd.zones, zz), 0, step)) S.poly(run, false, LW.thin); });
     const zl = (pcs[0].z0 + pcs[0].z1) / 2, rl = outerR(dd.zones, zl) + St.width;
     S.balloon([ax - rl * k, Y(zl * 1000)], [ax - rl * k - 12, Y(zl * 1000) + 8], pcs.map((q, j) => P('strake:' + j)));
+    S.ev = false;
   }
   // --- HELICAL STRAKES DATA and SECTION N-N ---
   const zN = (pcs[0].z0 + pcs[0].z1) / 2, rN = outerR(dd.zones, zN);
@@ -1626,6 +1660,7 @@ function stage5(S, dd, report, opts, elev) {
   // --- on the elevation: canopy, manhole, drain, lifting hooks, flange gussets, sampling port, LA, insulators,
   //     aviation lamp, junction boxes (positions as on A26 1071 Alt1) ---
   if (elev) {
+    S.ev = true;
     const { ax, Y, k } = elev, Ht = dd.totalHeight * 1000, x = (r) => ax + r * k;
     const tg = Math.tan(ACC.canopy.angle * Math.PI / 180), topPl = b.gussetH + b.topT;   // top of the top plate above EL 0
     const sx = (deg, r) => -Math.cos(deg * Math.PI / 180) * r;                          // plan angle -> elevation x (view from 270°)
@@ -1638,12 +1673,14 @@ function stage5(S, dd, report, opts, elev) {
     S.rect(x(-M.fw / 2), Y(yc - M.fh / 2), x(M.fw / 2), Y(yc + M.fh / 2), LW.thin);
     S.rect(x(-M.w / 2), Y(yc - M.h / 2), x(M.w / 2), Y(yc + M.h / 2), LW.thin, 'hidden');
     const rB = outerR(dd.zones, yc / 1000);
-    for (const sg of [-1, 1]) {
-      const xm = x(sg * (rB + 120));
-      S.line([xm, Y(yc)], [xm, Y(yc) - 5], LW.thin); S.arrow([xm, Y(yc) - 5], [0, -1], 1.6);
-      S.text([xm + sg * 1.5, Y(yc) + 1], 'M', 2.5, sg > 0 ? 'L' : 'R');
-    }
-    S.line([x(-rB - 120), Y(yc)], [x(rB + 120), Y(yc)], LW.thin, 'center');
+    S.annot(() => {                                                   // section mark M-M: an annotation
+      for (const sg of [-1, 1]) {
+        const xm = x(sg * (rB + 120));
+        S.line([xm, Y(yc)], [xm, Y(yc) - 5], LW.thin); S.arrow([xm, Y(yc) - 5], [0, -1], 1.6);
+        S.text([xm + sg * 1.5, Y(yc) + 1], 'M', 2.5, sg > 0 ? 'L' : 'R');
+      }
+      S.line([x(-rB - 120), Y(yc)], [x(rB + 120), Y(yc)], LW.thin, 'center');
+    });
     S.balloon([x(M.fw / 2), Y(yc)], [x(rB) + 9, Y(yc) + 10], [P('mhcover')]);
     // drain nozzle at 180° just above the top plate (A26 1071: 137 above it)
     const yd = topPl + ACC.drain.above, rD = outerR(dd.zones, yd / 1000);
@@ -1706,6 +1743,7 @@ function stage5(S, dd, report, opts, elev) {
       }
     }
     report.stage5.push('on the elevation: canopy, manhole (M-M), drain, lifting hooks, flange gussets, sampling port, lightning arrester and insulators, aviation lamp, junction boxes');
+    S.ev = false;
   }
 
   // --- DETAILS OF MANHOLE (1:10): front and section ---
@@ -2235,7 +2273,8 @@ function compose(dd, options) {
   // centre line
   S.line([ax, Y(-ped - dd.base.plateT) - 6], [ax, Y(H) + 8], LW.thin, 'center');
 
-  // shell: outer surface solid, inner surface hidden, zone joints
+  // shell: outer surface solid, inner surface hidden, zone joints (the elevation proper: tagged for the model view)
+  S.ev = true;
   for (const z of zones) {
     const yb = Y(z.elBottom * 1000), yt = Y(z.elTop * 1000);
     for (const sg of [-1, 1]) {
@@ -2269,11 +2308,13 @@ function compose(dd, options) {
   const bp = b.plateT, gTop = b.gussetH, tTop = b.gussetH + b.topT, yPed = -bp - ped;
   const boltTop = tTop + b.boltProj, boltBot = boltTop - b.boltL;
   const pedHalf = b.plateOd / 2 + 150;
+  S.ev = false;                                                      // the concrete pedestal is not in the model
   S.rect(ax - pedHalf * k, Y(yPed), ax + pedHalf * k, Y(-bp), LW.med);
   for (let i = 0; i < 9; i++) {                                     // concrete marks
     const fx = ax + (-pedHalf + (i + 0.5) * 2 * pedHalf / 9) * k, fy = Y(yPed) + ((i * 37) % 10 + 2) / 14 * ped * k;
     S.poly([[fx, fy], [fx + 0.9, fy], [fx + 0.45, fy + 0.8]], true, LW.thin);
   }
+  S.ev = true;
   S.rect(ax - b.plateOd / 2 * k, Y(-bp), ax + b.plateOd / 2 * k, Y(0), LW.thick);
   S.rect(ax - b.topOd / 2 * k, Y(gTop), ax + b.topOd / 2 * k, Y(tTop), LW.thick);
   for (let i = 0; i < b.gussetN; i++) {                              // gussets in view (front half)
@@ -2289,7 +2330,7 @@ function compose(dd, options) {
     S.rect(xb - 0.85 * b.boltD * k, Y(tTop), xb + 0.85 * b.boltD * k, Y(tTop + 0.8 * b.boltD), LW.thin);
   }
   // ground line and level
-  S.line([ax - (pedHalf + 900) * k, Y(yPed)], [ax + (pedHalf + 1400) * k, Y(yPed)], LW.thin);
+  S.annot(() => S.line([ax - (pedHalf + 900) * k, Y(yPed)], [ax + (pedHalf + 1400) * k, Y(yPed)], LW.thin));
   S.text([ax + (pedHalf + 250) * k, Y(yPed) + 1], 'FFL+0.000', TXT.label, 'L');
 
   // base dimensions below: I.D., P.C.D., O.D.; chair height and pedestal on the right
@@ -2317,7 +2358,8 @@ function compose(dd, options) {
   S.line([X(b.plateOd / 2) + 1, Y(0)], [xAll + 2, Y(0)], LW.dim);
 
   // top: shell diameter
-  S.dim([X(-rTop), Y(H)], [X(rTop), Y(H)], 'h', Y(H) + 10, 'Ø' + fmt(zones[zones.length - 1].idTop));
+  const idT = zones[zones.length - 1].idTop;                        // on the inner edge: the model dimension is the I.D.
+  S.dim([X(-idT / 2), Y(H)], [X(idT / 2), Y(H)], 'h', Y(H) + 10, 'Ø' + fmt(idT));
 
   // ---- platforms (Veda standard A23 1067 members, as modelled) ----
   const P = STD.platform;
@@ -2390,7 +2432,9 @@ function compose(dd, options) {
     S.text([xs(rOut) - 2, Y((lb + lt) / 2)], 'CAGE LADDER', TXT.label, 'C', 90);
   }
 
+  S.ev = false;
   S.title([ax + 12, regionBottom + 8], 'ELEVATION');
+  const elevAt = { ax, y0: Y(0), n };
 
   // ---------------- PLAN (top of the left column): orientation ----------------
   const pc = [118, 1118], pk = 1 / 25;
@@ -2498,7 +2542,7 @@ function compose(dd, options) {
   if (yBom < yE - 20) regions.push({ x1: xB, y1: yBom, x2: Wt, y2: yE });     // over a short BOM
   arrange(S, regions, report);
 
-  return { sheet: { w: SHEET.w, h: SHEET.h, margin: SHEET.margin, size: 'A0', scale: n }, items: S.items, report, dd };
+  return { sheet: { w: SHEET.w, h: SHEET.h, margin: SHEET.margin, size: 'A0', scale: n }, items: S.items, report, dd, elev: elevAt, balloons: S.balloons };
 }
 
 // Left edge used for the far-left dimension lines of the elevation

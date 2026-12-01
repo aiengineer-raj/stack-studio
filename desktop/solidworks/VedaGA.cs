@@ -172,7 +172,7 @@ public static class VedaGA
         return "DWG|" + file + "|" + nElev + "|" + (bomAnn == null ? 0 : ((TableAnnotation)bomAnn).RowCount - 1);
     }
 
-    static double[] ToSheet(IMathUtility mu, View v, double[] p)
+    internal static double[] ToSheet(IMathUtility mu, View v, double[] p)
     {
         var pt = (MathPoint)mu.CreatePoint(new double[] { p[0], p[1], p[2] });
         var xf = (MathTransform)v.ModelToViewTransform;
@@ -181,7 +181,7 @@ public static class VedaGA
     }
 
     // Moves a view so that model point p lands on sheet point (x, y).
-    static void Move(View v, IMathUtility mu, double[] p, double x, double y)
+    internal static void Move(View v, IMathUtility mu, double[] p, double x, double y)
     {
         double[] at = ToSheet(mu, v, p);
         var pos = (double[])v.Position;
@@ -209,7 +209,7 @@ public static class VedaGA
     }
 
     // Scale of a view, set explicitly (not "use sheet scale") and read back, so the label always tells the truth.
-    static void SetScale(ModelDoc2 doc, View v, int n)
+    internal static void SetScale(ModelDoc2 doc, View v, int n)
     {
         v.UseSheetScale = 0;
         v.ScaleRatio = new double[] { 1, n };

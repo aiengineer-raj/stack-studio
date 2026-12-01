@@ -38,6 +38,18 @@ public static class VedaMfg
         try { File.Copy(s.File, stem + " - MFG data.txt", true); } catch (Exception) { }   // kept for checking the plot
         double W = 841, H = 1189; int scale = 0;
         foreach (string r in rows) if (r.StartsWith("S|")) { string[] p = r.Split('|'); W = D(p[1]); H = D(p[2]); if (p.Length > 4) int.TryParse(p[4], out scale); }
+        // tag of each row (G| rows set it for the rows after them) and the elevation's place (E row)
+        var tagOf = new string[rows.Length];
+        double[] elevAt = null;
+        {
+            string t = "";
+            for (int i = 0; i < rows.Length; i++)
+            {
+                if (rows[i].StartsWith("G|")) { t = rows[i].Substring(2) == "-" ? "" : rows[i].Substring(2); continue; }
+                tagOf[i] = t;
+                if (rows[i].StartsWith("E|")) { string[] p = rows[i].Split('|'); elevAt = new[] { D(p[1]), D(p[2]), D(p[3]) }; }
+            }
+        }
 
         try { sw.CloseDoc(stem + " - MFG.SLDDRW"); } catch (Exception) { }   // an earlier copy left open would block the save
         var doc = (ModelDoc2)sw.NewDocument(tpl, (int)swDwgPaperSizes_e.swDwgPapersUserDefined, W / 1000, H / 1000);
@@ -50,6 +62,58 @@ public static class VedaMfg
         {
             var sheet = (Sheet)dd.GetCurrentSheet();
             if (scale > 0) sheet.SetScale(1, scale, false, false);   // title block SCALE = the elevation's scale
+
+            // 0. the model's own elevation in place of the drawn one, with dimensions and balloons on the model
+            View mElev = null;
+            var linked = new HashSet<int>();          // dimension rows made on the model
+            var linkedB = new HashSet<string>();      // balloon tags (eb:k) attached to the model
+            string elevInfo = "";
+            if (s.Asm != null && s.Mu != null && s.AsmFile != "" && elevAt != null)
+            {
+                var elog = new System.Text.StringBuilder();
+                try
+                {
+                    mElev = PlaceElevation(doc, s.Mu, s.Asm, s.AsmFile, elevAt[0], elevAt[1], (int)Math.Round(elevAt[2]), elog);
+                    if (mElev != null)
+                    {
+                        var el = new Elev(mElev, doc, s.Mu, s.Asm, elog);
+                        int nd = 0, nb = 0;
+                        for (int i = 0; i < rows.Length; i++)
+                        {
+                            if (tagOf[i] != "ed" || !rows[i].StartsWith("D|")) continue;
+                            nd++;
+                            string why;
+                            bool ok = false;
+                            try { ok = LinkDim(el, rows[i].Split('|'), out why); } catch (Exception ex) { why = "error " + ex.Message; }
+                            if (ok) linked.Add(i);
+                            elog.AppendLine("  dimension " + rows[i].Substring(rows[i].LastIndexOf('|') + 1) + ": " + (ok ? "on the model (" + why + ")" : "drawn (" + why + ")"));
+                        }
+                        foreach (string r in rows)
+                        {
+                            if (!r.StartsWith("B|")) continue;
+                            string[] p = r.Split('|');
+                            nb++;
+                            string why;
+                            bool ok = false;
+                            try { ok = LinkBalloon(el, p, out why); } catch (Exception ex) { why = "error " + ex.Message; }
+                            if (ok) linkedB.Add("eb:" + p[1]);
+                            elog.AppendLine("  balloon " + p[7] + ": " + (ok ? "on the model (" + why + ")" : "drawn (" + why + ")"));
+                        }
+                        elevInfo = "\r\nNOTE|Elevation from the model: " + linked.Count + " of " + nd + " dimensions and " + linkedB.Count + " of " + nb + " balloons on the model (they follow it when it changes).";
+                    }
+                    else elevInfo = "\r\nNOTE|Elevation drawn (no model view stood upright).";
+                }
+                catch (Exception ex) { elevInfo = "\r\nNOTE|Elevation drawn (model view failed: " + ex.Message.Replace("\r", " ").Replace("\n", " ") + ")"; elog.AppendLine("failed: " + ex.Message); }
+                StackToSolidWorks.Log("MFG elevation: " + elog.ToString().Replace("\n", "\r\n  "));
+                if (scale > 0) sheet.SetScale(1, scale, false, false);   // a view going in resets the sheet scale
+                doc.ClearSelection2(true);
+            }
+            Func<int, bool> skip = delegate (int i)
+            {
+                string t = tagOf[i] ?? "";
+                if (mElev != null && t == "eg") return true;
+                return t.StartsWith("eb:") && linkedB.Contains(t);
+            };
             // Sketch geometry on a sheet is held in model size: SOLIDWORKS shows it shrunk by the sheet scale, so
             // sketch coordinates are multiplied by the scale (annotations - notes, dimension texts - are in paper size).
             double f = 1;
@@ -70,8 +134,10 @@ public static class VedaMfg
 
             // 1. geometry
             sm.AddToDB = true; sm.DisplayWhenAdded = false;
-            foreach (string r in rows)
+            for (int ri = 0; ri < rows.Length; ri++)
             {
+                string r = rows[ri];
+                if (skip(ri)) continue;
                 string[] p = r.Split('|');
                 switch (p[0])
                 {
@@ -129,9 +195,10 @@ public static class VedaMfg
                 lm.SetCurrentLayer("");
             }
             catch (Exception) { lm = null; }
-            foreach (string r in rows)
+            for (int ri = 0; ri < rows.Length; ri++)
             {
-                if (!r.StartsWith("D|")) continue;
+                string r = rows[ri];
+                if (!r.StartsWith("D|") || linked.Contains(ri) || skip(ri)) continue;
                 string[] p = r.Split('|');
                 double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]), tp = D(p[8]);
                 string text = string.Join("|", p, 10, p.Length - 10);
@@ -158,9 +225,10 @@ public static class VedaMfg
             }
 
             // 3. texts
-            foreach (string r in rows)
+            for (int ri = 0; ri < rows.Length; ri++)
             {
-                if (!r.StartsWith("T|")) continue;
+                string r = rows[ri];
+                if (!r.StartsWith("T|") || skip(ri)) continue;
                 string[] p = r.Split('|');
                 Note(doc, D(p[1]), D(p[2]), D(p[3]), p[4], D(p[5]), p[6] == "1", string.Join("|", p, 7, p.Length - 7));
                 nTexts++;
@@ -226,7 +294,7 @@ public static class VedaMfg
             string partsNote = partsInfo.StartsWith("PARTS|")
                 ? "\r\nNOTE|Parts sheet: " + partsInfo.Split('|')[1] + " parts listed, " + partsInfo.Split('|')[2] + " detail views, " + partsInfo.Split('|')[3] + " balloons (linked to the model)."
                 : partsInfo.StartsWith("PARTSERR|") ? "\r\nNOTE|Parts sheet not made: " + partsInfo.Substring(9).Replace("\r", " ").Replace("\n", " ") : "";
-            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf + partsNote + flatInfo;
+            return "MFG|" + file + "|" + nLines + "|" + nDims + "|" + nTexts + "|" + pdf + elevInfo + partsNote + flatInfo;
         }
         finally
         {
@@ -276,4 +344,343 @@ public static class VedaMfg
         note.SetText(text);
         doc.ClearSelection2(true);
     }
+
+    // ---------------- the model's own elevation on the manufacturing sheet ----------------
+    // The composed sheet marks its elevation: geometry (G|eg), dimensions (G|ed) and balloons (B rows, G|eb:k). With
+    // the chimney assembly open, the model's elevation view goes where the drawn one was (same scale, stack axis and
+    // EL 0 at the same place on the sheet), each dimension is made between the model edges at its two ends (so it is
+    // a reference dimension that follows the model), and each balloon's leader is attached to the model edge under
+    // its arrow. Anything that cannot be matched to the model is plotted as before.
+
+    class EdgeRef { public Edge E; public double[] X, Y; public double X0, X1, Y0, Y1; }
+    class CompRef { public Component2 V; public double[] T; public double[] B; public List<EdgeRef> Edges; public string Name; }
+
+    class Elev
+    {
+        public View V; public ModelDoc2 Doc; public IMathUtility Mu; public double[] VT; bool comVT;
+        public List<CompRef> Comps = new List<CompRef>();
+        public System.Text.StringBuilder Log;
+
+        static double[] Xf(double[] t, double[] p)
+        {
+            double s = t.Length > 12 && t[12] != 0 ? t[12] : 1;
+            return new[] { (p[0] * t[0] + p[1] * t[3] + p[2] * t[6]) * s + t[9],
+                           (p[0] * t[1] + p[1] * t[4] + p[2] * t[7]) * s + t[10],
+                           (p[0] * t[2] + p[1] * t[5] + p[2] * t[8]) * s + t[11] };
+        }
+        // model (assembly) point -> sheet mm
+        public double[] Sheet(double[] p)
+        {
+            double[] q = comVT ? VedaGA.ToSheet(Mu, V, p) : Xf(VT, p);
+            return new[] { q[0] * 1000, q[1] * 1000 };
+        }
+
+        public Elev(View v, ModelDoc2 doc, IMathUtility mu, ModelDoc2 asm, System.Text.StringBuilder log)
+        {
+            V = v; Doc = doc; Mu = mu; Log = log;
+            VT = (double[])((MathTransform)v.ModelToViewTransform).ArrayData;
+            double[] a = Xf(VT, new[] { 0.3, 1.7, -0.9 }), b = VedaGA.ToSheet(mu, v, new[] { 0.3, 1.7, -0.9 });
+            comVT = Math.Abs(a[0] - b[0]) + Math.Abs(a[1] - b[1]) > 1e-7;
+            if (comVT) log.AppendLine("  view transform read point by point");
+            var asmComps = new List<Component2>();
+            var all = ((AssemblyDoc)asm).GetComponents(false) as object[];
+            if (all != null) foreach (object o in all) { var c = o as Component2; if (c != null) asmComps.Add(c); }
+            var vis = v.GetVisibleComponents() as object[];
+            if (vis == null) return;
+            foreach (object o in vis)
+            {
+                var c = o as Component2;
+                if (c == null) continue;
+                string path = c.GetPathName() ?? "";
+                if (path.EndsWith(".SLDASM", StringComparison.OrdinalIgnoreCase)) continue;
+                string vn = c.Name2 ?? "";
+                Component2 ac = null;
+                foreach (Component2 x in asmComps)
+                {
+                    string an = x.Name2 ?? "";
+                    if (an != "" && (vn == an || vn.EndsWith("/" + an, StringComparison.OrdinalIgnoreCase))) { ac = x; break; }
+                }
+                if (ac == null) continue;
+                double[] t = null, bx = null;
+                try { t = (double[])ac.Transform2.ArrayData; } catch (Exception) { }
+                try { bx = ac.GetBox(false, false) as double[]; } catch (Exception) { }
+                if (t == null || bx == null || bx.Length < 6) continue;
+                double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+                for (int k = 0; k < 8; k++)
+                {
+                    double[] q = Sheet(new[] { (k & 1) == 0 ? bx[0] : bx[3], (k & 2) == 0 ? bx[1] : bx[4], (k & 4) == 0 ? bx[2] : bx[5] });
+                    x0 = Math.Min(x0, q[0]); x1 = Math.Max(x1, q[0]); y0 = Math.Min(y0, q[1]); y1 = Math.Max(y1, q[1]);
+                }
+                Comps.Add(new CompRef { V = c, T = t, B = new[] { x0, y0, x1, y1 }, Name = Path.GetFileNameWithoutExtension(path) });
+            }
+            log.AppendLine("  " + Comps.Count + " parts in the elevation view");
+        }
+
+        List<EdgeRef> EdgesOf(CompRef c)
+        {
+            if (c.Edges != null) return c.Edges;
+            c.Edges = new List<EdgeRef>();
+            object[] ents = null;
+            try { ents = V.GetVisibleEntities2(c.V, (int)swViewEntityType_e.swViewEntityType_Edge) as object[]; } catch (Exception) { }
+            if (ents == null) return c.Edges;
+            foreach (object eo in ents)
+            {
+                var e = eo as Edge;
+                if (e == null) continue;
+                try
+                {
+                    var cp = (CurveParamData)e.GetCurveParams3();
+                    const int N = 12;
+                    var r = new EdgeRef { E = e, X = new double[N + 1], Y = new double[N + 1], X0 = double.MaxValue, Y0 = double.MaxValue, X1 = double.MinValue, Y1 = double.MinValue };
+                    for (int j = 0; j <= N; j++)
+                    {
+                        var ev = e.Evaluate2(cp.UMinValue + (cp.UMaxValue - cp.UMinValue) * j / N, 0) as double[];
+                        double[] q = Sheet(Xf(c.T, new[] { ev[0], ev[1], ev[2] }));
+                        r.X[j] = q[0]; r.Y[j] = q[1];
+                        r.X0 = Math.Min(r.X0, q[0]); r.X1 = Math.Max(r.X1, q[0]); r.Y0 = Math.Min(r.Y0, q[1]); r.Y1 = Math.Max(r.Y1, q[1]);
+                    }
+                    c.Edges.Add(r);
+                }
+                catch (Exception) { }
+            }
+            return c.Edges;
+        }
+
+        static double SegDist(double px, double py, double ax, double ay, double bx, double by, out double qx, out double qy)
+        {
+            double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 < 1e-12 ? 0 : ((px - ax) * dx + (py - ay) * dy) / l2;
+            t = Math.Max(0, Math.Min(1, t)); qx = ax + t * dx; qy = ay + t * dy;
+            return Math.Sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy));
+        }
+
+        // kind: 0 any edge, 1 one that shows as a horizontal line, 2 a vertical line
+        static bool Kind(EdgeRef r, int kind)
+        {
+            double w = r.X1 - r.X0, h = r.Y1 - r.Y0;
+            return kind == 0 || (kind == 1 ? h < 0.05 && w > 0.2 : w < 0.05 && h > 0.2);
+        }
+
+        // The visible edge passing nearest the sheet point (mm), within tol; q = the nearest point on it
+        public EdgeRef Near(double px, double py, double tol, int kind, out double[] q, out string comp)
+        {
+            EdgeRef best = null; double bd = tol; q = null; comp = "";
+            foreach (CompRef c in Comps)
+            {
+                if (px < c.B[0] - tol || px > c.B[2] + tol || py < c.B[1] - tol || py > c.B[3] + tol) continue;
+                foreach (EdgeRef r in EdgesOf(c))
+                {
+                    if (!Kind(r, kind) || px < r.X0 - bd || px > r.X1 + bd || py < r.Y0 - bd || py > r.Y1 + bd) continue;
+                    for (int j = 0; j + 1 < r.X.Length; j++)
+                    {
+                        double qx, qy, d = SegDist(px, py, r.X[j], r.Y[j], r.X[j + 1], r.Y[j + 1], out qx, out qy);
+                        if (d < bd) { bd = d; best = r; q = new[] { qx, qy }; comp = c.Name; }
+                    }
+                }
+            }
+            return best;
+        }
+
+        // A horizontal-looking edge at the point's height (vertical dimensions) or a vertical-looking edge at its
+        // x (horizontal dimensions), the nearest along the line, within reach mm
+        public EdgeRef Level(double px, double py, bool horizontal, double tol, double reach, out string comp)
+        {
+            EdgeRef best = null; double bs = double.MaxValue; comp = "";
+            foreach (CompRef c in Comps)
+            {
+                if (horizontal ? (py < c.B[1] - tol || py > c.B[3] + tol || px < c.B[0] - reach || px > c.B[2] + reach)
+                               : (px < c.B[0] - tol || px > c.B[2] + tol || py < c.B[1] - reach || py > c.B[3] + reach)) continue;
+                foreach (EdgeRef r in EdgesOf(c))
+                {
+                    if (!Kind(r, horizontal ? 1 : 2)) continue;
+                    double off = horizontal ? Math.Abs((r.Y0 + r.Y1) / 2 - py) : Math.Abs((r.X0 + r.X1) / 2 - px);
+                    if (off > tol) continue;
+                    double gap = horizontal ? Math.Max(0, Math.Max(r.X0 - px, px - r.X1)) : Math.Max(0, Math.Max(r.Y0 - py, py - r.Y1));
+                    if (gap > reach) continue;
+                    double score = off * 20 + gap;
+                    if (score < bs) { bs = score; best = r; comp = c.Name; }
+                }
+            }
+            return best;
+        }
+
+        public bool Select(EdgeRef r, bool append)
+        {
+            var sd = (SelectData)((SelectionMgr)Doc.SelectionManager).CreateSelectData();
+            sd.View = V;
+            return ((Entity)r.E).Select4(append, sd);
+        }
+    }
+
+    // Places the model's elevation: the view (front, back, right or left) in which the stack stands upright and the
+    // ladder is on the left, as drawn; scale 1:n; the stack axis at ax and EL 0 at y0 (sheet mm).
+    static View PlaceElevation(ModelDoc2 doc, IMathUtility mu, ModelDoc2 asm, string asmFile, double ax, double y0, int n, System.Text.StringBuilder log)
+    {
+        var dd = (DrawingDoc)doc;
+        var box = (double[])((AssemblyDoc)asm).GetBox(0);
+        if (box == null || box.Length < 6) throw new Exception("SOLIDWORKS did not give the size of the chimney assembly.");
+        double[] ext = { box[3] - box[0], box[4] - box[1], box[5] - box[2] };
+        int up = 0; for (int k = 1; k < 3; k++) if (ext[k] > ext[up]) up = k;
+        double[] o = { 0, 0, 0 }, top = { 0, 0, 0 }; top[up] = 1;
+        double[] lad = null;
+        var comps = ((AssemblyDoc)asm).GetComponents(true) as object[];
+        if (comps != null)
+            foreach (object co in comps)
+            {
+                var c = co as Component2;
+                if (c == null || (c.Name2 ?? "").IndexOf(" - Ladder", StringComparison.Ordinal) < 0) continue;
+                var b = c.GetBox(false, false) as double[];
+                if (b != null && b.Length >= 6) { lad = new[] { (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2 }; break; }
+            }
+        View keep = null; string keptName = "";
+        foreach (string name in new[] { "*Front", "*Back", "*Right", "*Left", "*Top", "*Bottom" })
+        {
+            var v = (View)dd.CreateDrawViewFromModelView3(asmFile, name, ax / 1000, y0 / 1000, 0);
+            if (v == null) continue;
+            double[] p0 = VedaGA.ToSheet(mu, v, o), p1 = VedaGA.ToSheet(mu, v, top);
+            double dx = p1[0] - p0[0], dy = p1[1] - p0[1], len = Math.Sqrt(dx * dx + dy * dy);
+            bool upright = len > 1e-9 && Math.Abs(dx) < 0.02 * len;
+            if (upright && dy < 0) { v.Angle = Math.PI; doc.EditRebuild3(); }
+            bool left = true;
+            if (upright && lad != null) { double lx = VedaGA.ToSheet(mu, v, lad)[0] - VedaGA.ToSheet(mu, v, o)[0]; left = lx < -1e-4; }
+            if (upright && left) { keep = v; keptName = name; break; }
+            if (upright && keep == null) { keep = v; keptName = name; continue; }   // kept in case no view has the ladder on the left
+            doc.ClearSelection2(true);
+            if (doc.Extension.SelectByID2(v.GetName2(), "DRAWINGVIEW", 0, 0, 0, false, 0, null, 0)) doc.EditDelete();
+            doc.ClearSelection2(true);
+        }
+        // a kept right-hand view that lost to a later one is deleted
+        foreach (object vo in (object[])((Sheet)dd.GetCurrentSheet()).GetViews() ?? new object[0])
+        {
+            var v = vo as View;
+            if (v == null || v == keep) continue;
+            doc.ClearSelection2(true);
+            if (doc.Extension.SelectByID2(v.GetName2(), "DRAWINGVIEW", 0, 0, 0, false, 0, null, 0)) doc.EditDelete();
+        }
+        doc.ClearSelection2(true);
+        if (keep == null) return null;
+        VedaGA.SetScale(doc, keep, n);
+        VedaGA.Move(keep, mu, o, ax / 1000, y0 / 1000);
+        doc.EditRebuild3();
+        try { keep.SetName2("ELEVATION (MODEL)"); } catch (Exception) { }
+        double[] chk = VedaGA.ToSheet(mu, keep, o);
+        log.AppendLine(string.Format(IC, "elevation: model view {0} at 1:{1}, EL 0 on the axis at {2:0.0}, {3:0.0} mm (wanted {4:0.0}, {5:0.0}){6}",
+            keptName, n, chk[0] * 1000, chk[1] * 1000, ax, y0, lad == null ? ", no ladder" : ""));
+        return keep;
+    }
+
+    static readonly System.Text.RegularExpressions.Regex OneValue = new System.Text.RegularExpressions.Regex(@"^(\D*?)(\d+(?:\.\d+)?)(\D*)$");
+
+    // One elevation dimension between model edges. Returns true when made; the reason otherwise.
+    static bool LinkDim(Elev el, string[] p, out string why)
+    {
+        why = "";
+        string dir = p[1], text = string.Join("|", p, 10, p.Length - 10);
+        double x1 = D(p[2]), y1 = D(p[3]), x2 = D(p[4]), y2 = D(p[5]), at = D(p[6]), h = D(p[7]), tp = D(p[8]);
+        var m = OneValue.Match(text.Trim());
+        if (!m.Success) { why = "text is not one value"; return false; }
+        double want = D(m.Groups[2].Value);
+        const double tol = 0.35, reach = 60;
+        EdgeRef a = null, b = null; string ca = "", cb = "";
+        double[] q;
+        if (dir == "h")
+        {
+            // both ends on one edge seen as a horizontal line (a circle edge-on): its length
+            var e1 = el.Near(x1, y1, tol, 1, out q, out ca); var e2 = el.Near(x2, y2, tol, 1, out q, out cb);
+            if (e1 != null && e1 == e2) a = e1;
+            else
+            {
+                a = el.Near(x1, y1, tol, 2, out q, out ca) ?? el.Level(x1, y1, false, tol, reach, out ca);
+                b = el.Near(x2, y2, tol, 2, out q, out cb) ?? el.Level(x2, y2, false, tol, reach, out cb);
+                if (a == null || b == null || a == b) { why = "no model edges at both ends"; return false; }
+            }
+        }
+        else
+        {
+            a = el.Near(x1, y1, tol, 1, out q, out ca) ?? el.Level(x1, y1, true, tol, reach, out ca);
+            b = el.Near(x2, y2, tol, 1, out q, out cb) ?? el.Level(x2, y2, true, tol, reach, out cb);
+            if (a == null || b == null || a == b) { why = "no model edges at both ends"; return false; }
+        }
+        var doc = el.Doc;
+        doc.ClearSelection2(true);
+        if (!el.Select(a, false) || (b != null && !el.Select(b, true))) { doc.ClearSelection2(true); why = "edges could not be selected"; return false; }
+        var dim = dir == "h" ? (DisplayDimension)doc.AddHorizontalDimension2(tp / 1000, at / 1000, 0) : (DisplayDimension)doc.AddVerticalDimension2(at / 1000, tp / 1000, 0);
+        doc.ClearSelection2(true);
+        if (dim == null) { why = "SOLIDWORKS made no dimension (" + ca + " / " + cb + ")"; return false; }
+        double got = double.NaN;
+        try { got = ((Dimension)dim.GetDimension2(0)).SystemValue * 1000; } catch (Exception) { }
+        if (double.IsNaN(got) || Math.Abs(got - want) > 0.6)
+        {
+            why = string.Format(IC, "model gives {0:0.#} ({1} / {2})", got, ca, cb);
+            try { var an = (Annotation)dim.GetAnnotation(); an.Select3(false, null); doc.EditDelete(); } catch (Exception) { }
+            doc.ClearSelection2(true);
+            return false;
+        }
+        try { dim.SetPrecision3(m.Groups[2].Value.Contains(".") ? 1 : 0, 0, 0, 0); } catch (Exception) { }
+        dim.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, m.Groups[1].Value);
+        dim.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, m.Groups[3].Value);
+        try
+        {
+            var ann = (Annotation)dim.GetAnnotation();
+            var tf = (TextFormat)ann.GetTextFormat(0);
+            tf.CharHeight = h / 1000; tf.TypeFaceName = "Arial"; tf.WidthFactor = 0.85;
+            ann.SetTextFormat(0, false, tf);
+        }
+        catch (Exception) { }
+        why = ca + (cb != "" && cb != ca ? " / " + cb : "");
+        return true;
+    }
+
+    // One elevation balloon: its leader attached to the model edge under the arrow, the balloon where it was drawn.
+    // Several item numbers: the first carries the leader, the others sit beside it.
+    static bool LinkBalloon(Elev el, string[] p, out string why)
+    {
+        double tx = D(p[2]), ty = D(p[3]), cx = D(p[4]), cy = D(p[5]), r = D(p[6]);
+        string[] nums = p[7].Split(',');
+        double[] q; string comp;
+        var e = el.Near(tx, ty, 1.2, 0, out q, out comp);
+        if (e == null) { why = "no model edge at the arrow"; return false; }
+        var doc = el.Doc;
+        doc.ClearSelection2(true);
+        // picked at the nearest point of the edge, so the leader lands there; else the edge itself
+        bool sel = false;
+        try { sel = doc.Extension.SelectByID2("", "EDGE", q[0] / 1000, q[1] / 1000, 0, false, 0, null, 0); } catch (Exception) { }
+        if (sel)
+        {
+            var o = ((SelectionMgr)doc.SelectionManager).GetSelectedObject6(1, -1);
+            if (!(o is Edge)) { doc.ClearSelection2(true); sel = false; }
+        }
+        if (!sel && !el.Select(e, false)) { why = "edge could not be selected"; return false; }
+        var lead = MakeBalloon(doc, nums[0], cx, cy, true);
+        if (lead == null) { why = "no balloon made"; return false; }
+        if (lead.GetLeaderCount() < 1)
+        {
+            try { lead.Select3(false, null); doc.EditDelete(); } catch (Exception) { }
+            why = "the balloon did not attach"; return false;
+        }
+        for (int i = 1; i < nums.Length; i++) MakeBalloon(doc, nums[i], cx + 2 * r * i, cy, false);
+        doc.ClearSelection2(true);
+        why = comp;
+        return true;
+    }
+
+    static Annotation MakeBalloon(ModelDoc2 doc, string text, double cx, double cy, bool leader)
+    {
+        if (!leader) doc.ClearSelection2(true);
+        var note = doc.InsertNote(text) as Note;
+        doc.ClearSelection2(true);
+        if (note == null) return null;
+        var ann = (Annotation)note.GetAnnotation();
+        try
+        {
+            var tf = (TextFormat)ann.GetTextFormat(0);
+            tf.CharHeight = 0.0025; tf.TypeFaceName = "Arial"; tf.WidthFactor = 0.85;
+            ann.SetTextFormat(0, false, tf);
+        }
+        catch (Exception) { }
+        note.SetBalloon((int)swBalloonStyle_e.swBS_Circular, (int)swBalloonFit_e.swBF_2Chars);
+        if (!leader) ann.SetLeader3((int)swLeaderStyle_e.swNO_LEADER, 0, true, false, false, false);
+        ann.SetPosition2(cx / 1000, cy / 1000, 0);
+        return ann;
+    }
+
 }
