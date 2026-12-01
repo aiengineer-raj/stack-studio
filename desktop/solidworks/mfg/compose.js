@@ -78,7 +78,10 @@ function toText(doc) {
   // the elevation: stack axis x, EL 0 y (sheet mm) and scale, for the model's own elevation view
   if (doc.elev) out.push(['E', f(doc.elev.ax), f(doc.elev.y0), doc.elev.n].join('|'));
   // elevation balloons: target, balloon centre, radius, item numbers (its drawn items carry the tag eb:k)
-  (doc.balloons || []).forEach((b, k) => out.push(['B', k, f(b.target[0]), f(b.target[1]), f(b.c[0]), f(b.c[1]), f(b.r), b.nums.join(',')].join('|')));
+  for (const b of doc.items) if (b.t === 'BL' && finiteItem(b)) out.push(['B', b.k, f(b.target[0]), f(b.target[1]), f(b.c[0]), f(b.c[1]), f(b.r), b.nums.join(','), b.reg || 'elev'].join('|'));
+  // model detail views (after the layout moved and scaled them)
+  for (const e of doc.items) if (e.t === 'K' && finiteItem(e))
+    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : 'axis:' + f(e.el || 0), f(e.n), e.rot ? e.rot.map(f).join(',') : ''].join('|'));
   let tag = '';
   for (const e of doc.items) {
     if (!finiteItem(e)) continue;
@@ -99,7 +102,7 @@ function finiteItem(e) {
   const P = (p) => { if (p) nums.push(p[0], p[1]); };
   if (e.t === 'L') { P(e.a); P(e.b); } else if (e.t === 'P' || e.t === 'F') (e.pts || []).forEach(P);
   else if (e.t === 'C') { P(e.c); nums.push(e.r); } else if (e.t === 'A') { P(e.c); nums.push(e.r, e.a0, e.a1); }
-  else if (e.t === 'T') P(e.p); else if (e.t === 'D') { P(e.p1); P(e.p2); nums.push(e.at); if (e.tp != null) nums.push(e.tp); }
+  else if (e.t === 'T' || e.t === 'K') P(e.p); else if (e.t === 'BL') { P(e.target); P(e.c); } else if (e.t === 'D') { P(e.p1); P(e.p2); nums.push(e.at); if (e.tp != null) nums.push(e.tp); }
   return nums.every((v) => Number.isFinite(v));
 }
 
@@ -111,11 +114,22 @@ function fmt(v, dp) {
 }
 
 class Sheet {
-  constructor() { this.items = []; this.groups = []; this.open = null; this.ev = false; this.ann = 0; this.btag = null; this.balloons = []; }
+  constructor() { this.items = []; this.groups = []; this.open = null; this.ev = false; this.mreg = null; this.ann = 0; this.btag = null; this.balloons = []; }
   // Items of the main elevation are tagged so the SOLIDWORKS plotter can put the model's own elevation view in their
   // place: 'eg' = geometry (left out when the model view is there), 'ed' = dimension (made between model edges when
   // they can be found), 'eb:k' = balloon k (its leader attached to a model edge). Texts and leaders stay as drawn.
-  _push(e) { if (this.btag) e.tag = this.btag; else if (this.ev && !this.ann) e.tag = 'eg'; this.items.push(e); return e; }
+  _push(e) {
+    if (this.btag) e.tag = this.btag;
+    else if (this.ev && !this.ann) e.tag = 'eg';
+    else if (this.mreg && !this.ann) e.tag = 'mg:' + this.mreg;
+    this.items.push(e); return e;
+  }
+  // A detail the plotter may draw as a SOLIDWORKS view of a model file instead: its geometry drawn while mreg is set
+  // is tagged mg:<name> (left out when the view is made), its dimensions md:<name> (made on the view's edges when
+  // they can be found), its balloons are attached to the view. o: { name, file, orient: plan | elev | face, p (sheet
+  // point), el (model elevation, mm, on the stack axis, that lands on p) or box [fx, fy] (that point of the part's
+  // outline lands on p), n (scale 1:n), rot [angle, pitch] (deg: a hole off the centre is turned to this angle) }
+  modelView(o) { this.items.push(Object.assign({ t: 'K' }, o)); }
   annot(fn) { this.ann++; try { return fn(); } finally { this.ann--; } }
   // Details are drawn anywhere and grouped; the layout (arrange()) then moves each group into a ruled cell.
   group(name) {
@@ -145,6 +159,7 @@ class Sheet {
     const tp = b - a >= tl + 3 ? (a + b) / 2 : opt.low ? a - 4 - tl / 2 : b + 4 + tl / 2;
     const e = { t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, tp };
     if (this.ev && !this.ann && !this.btag) e.tag = 'ed';
+    else if (this.mreg && !this.ann && !this.btag) e.tag = 'md:' + this.mreg;
     this.items.push(e);
   }
 
@@ -152,9 +167,10 @@ class Sheet {
   balloon(target, c, nums, r = 3.3) {
     nums = (Array.isArray(nums) ? nums : [nums]).filter((v) => v != null);
     if (!nums.length) return;
-    if (target && this.ev && !this.ann && !this.btag) {   // an elevation balloon: kept apart for the model view
+    if (target && (this.ev || this.mreg) && !this.ann && !this.btag) {   // an elevation or model-detail balloon
       const k = this.balloons.length;
-      this.balloons.push({ target, c, nums, r });
+      const rec = { t: 'BL', k, target: target.slice(), c: c.slice(), nums, r, reg: this.ev ? 'elev' : this.mreg };
+      this.balloons.push(rec); this.items.push(rec);   // an item, so the layout moves it with its detail
       this.btag = 'eb:' + k;
       try { this.balloon(target, c, nums, r); } finally { this.btag = null; }
       return;
@@ -300,12 +316,13 @@ function baseLayout(dd) {
 function ringPlan(S, c, k, od, id, pcd, n, hole, gussetN, gussetT, gussetIn) {
   S.circle(c, od / 2 * k, LW.med);
   S.circle(c, id / 2 * k, LW.med);
-  S.circle(c, pcd / 2 * k, LW.thin, 'center');
+  S.annot(() => S.circle(c, pcd / 2 * k, LW.thin, 'center'));   // the P.C.D. line stays over a model view
   for (let i = 0; i < n; i++) {
     const a = Math.PI / 2 - (i + 0.5) * 2 * Math.PI / n, p = [c[0] + pcd / 2 * k * Math.cos(a), c[1] + pcd / 2 * k * Math.sin(a)];
     S.circle(p, Math.max(0.6, hole / 2 * k), LW.thin);
-    S.line([p[0] - 1.6, p[1]], [p[0] + 1.6, p[1]], LW.thin); S.line([p[0], p[1] - 1.6], [p[0], p[1] + 1.6], LW.thin);
+    S.annot(() => { S.line([p[0] - 1.6, p[1]], [p[0] + 1.6, p[1]], LW.thin); S.line([p[0], p[1] - 1.6], [p[0], p[1] + 1.6], LW.thin); });
   }
+  S.ann++;   // gussets (other parts than the plate) and centre lines stay drawn over a model view of the plate
   for (let i = 0; i < gussetN; i++) {
     const a = Math.PI / 2 - i * 2 * Math.PI / gussetN, ca = Math.cos(a), sa = Math.sin(a), t = Math.max(0.35, gussetT / 2 * k);
     const r0 = gussetIn * k, r1 = od / 2 * k;
@@ -315,6 +332,7 @@ function ringPlan(S, c, k, od, id, pcd, n, hole, gussetN, gussetT, gussetIn) {
   const e = od / 2 * k + 4;
   S.line([c[0] - e, c[1]], [c[0] + e, c[1]], LW.thin, 'center');
   S.line([c[0], c[1] - e], [c[0], c[1] + e], LW.thin, 'center');
+  S.ann--;
 }
 
 // Section through the chair (base plate + gussets + top plate, or the template with its thin plates).
@@ -329,9 +347,9 @@ function chairSection(S, c, k, dd, L, plateT, topT, label) {
     S.poly([[x(sg * L.rs0), y(yg)], [x(sg * L.out), y(yg)], [x(sg * L.out), y(yt)], [x(sg * L.rsH), y(yt)]], true, LW.thin);   // gusset in section
     S.line([x(sg * L.rs0), y(yg)], [x(sg * L.rsH), y(yt)], LW.thin, 'hidden');      // shell (outside face)
     const xb = x(sg * b.pcd / 2);
-    S.line([xb, y(yb) - 3], [xb, y(yt + topT) + 3], LW.thin, 'center');
+    S.annot(() => S.line([xb, y(yb) - 3], [xb, y(yt + topT) + 3], LW.thin, 'center'));
   }
-  S.line([c[0], y(yb) - 4], [c[0], y(yt + topT) + 6], LW.thin, 'center');
+  S.annot(() => S.line([c[0], y(yb) - 4], [c[0], y(yt + topT) + 6], LW.thin, 'center'));
   // dimensions: top plate ID above; base ID, PCD, OD below; thicknesses and heights on the right
   const top = y(yt + topT), bot = y(yb);
   S.dim([x(-L.topId / 2), top], [x(L.topId / 2), top], 'h', top + 6, fmt(L.topId) + ' I.D.');
@@ -360,6 +378,9 @@ function stage2(S, dd, report) {
   {
     S.group('baseplate');
     const k = 1 / 25, c = [405, 1128];
+    // plan: the base plate part seen from above, a hole turned to where it is drawn (holes half a pitch off the gussets)
+    S.mreg = 'bpplan';
+    S.modelView({ name: 'bpplan', file: 'Base plate.SLDPRT', orient: 'plan', p: c, el: 0, n: 25, rot: [90 - 180 / b.boltN, 360 / b.boltN] });
     ringPlan(S, c, k, b.plateOd, b.plateId, b.pcd, b.boltN, b.hole, b.gussetN, b.gussetT, L.rs0);
     S.dim([c[0] - b.plateOd / 2 * k, c[1]], [c[0] + b.plateOd / 2 * k, c[1]], 'h', c[1] - b.plateOd / 2 * k - 5, fmt(b.plateOd) + ' O.D.');
     const hp = [c[0] + b.pcd / 2 * k * Math.cos(Math.PI / 2 - Math.PI / b.boltN), c[1] + b.pcd / 2 * k * Math.sin(Math.PI / 2 - Math.PI / b.boltN)];
@@ -367,10 +388,14 @@ function stage2(S, dd, report) {
     const gp = [c[0] + b.plateOd / 2 * k * Math.cos(Math.PI / 2 - 3 * 2 * Math.PI / b.gussetN) * 0.92, c[1] + b.plateOd / 2 * k * Math.sin(Math.PI / 2 - 3 * 2 * Math.PI / b.gussetN) * 0.92];
     const gl = [c[0] - b.plateOd / 2 * k * Math.sin(3 * 2 * Math.PI / b.gussetN) * 0.92, c[1] + b.plateOd / 2 * k * Math.cos(3 * 2 * Math.PI / b.gussetN) * 0.92];
     S.leader(gl, [c[0] - 42, c[1] + 22], [b.gussetN + ' NOS. EQUISPACED', 'GUSSET PLATES ' + fmt(b.gussetT) + ' THK'], TXT.label, -1);
+    // the chair: the base sub-assembly seen side-on, the base plate's underside (EL -plate) on the drawn line
+    S.mreg = 'bpsec';
+    S.modelView({ name: 'bpsec', file: 'Base.SLDASM', orient: 'elev', p: [405, 1041], el: -b.plateT, n: 25 });
     chairSection(S, [405, 1041], k, dd, L, b.plateT, b.topT);
     S.balloon([405 - (b.plateOd + b.plateId) / 4 * k, 1041 + b.plateT * k / 2], [352, 1036], S.pno('base'));
     S.balloon([405 - (b.topOd + L.topId) / 4 * k, 1041 + (b.plateT + b.gussetH + b.topT / 2) * k], [352, 1066], S.pno('top'));
     S.balloon([405 - (L.rs0 + L.out) / 2 * k, 1041 + (b.plateT + b.gussetH * 0.45) * k], [352, 1051], S.pno('gusset'));
+    S.mreg = null;
     S.title([405, 1012], 'DETAILS OF BASE PLATE', 4.5);
     report.stage2.push('base plate details');
   }
@@ -381,12 +406,16 @@ function stage2(S, dd, report) {
     const k = 1 / 10, x0 = 262, y0 = 1027, wB = L.wBottom, wT = L.wTop, off = wT - wB, h = b.gussetH;
     // outer edge vertical (at the plate edge), inner edge along the shell: top wider than bottom on a flared base
     const pts = [[x0 + Math.max(0, -off) * k, y0], [x0 + (Math.max(0, -off) + wB) * k, y0], [x0 + (Math.max(0, -off) + wB) * k, y0 + h * k], [x0 + (Math.max(0, -off) + wB - wT) * k, y0 + h * k]];
+    // the gusset part seen flat, its outer bottom corner on the drawn one
+    S.mreg = 'gusset';
+    S.modelView({ name: 'gusset', file: 'Gusset.SLDPRT', orient: 'face', p: pts[1], box: [1, 0], n: 10 });
     S.poly(pts, true, LW.med);
     S.text([(pts[0][0] + pts[1][0]) / 2, y0 + h * k / 2 - 1], fmt(b.gussetT) + ' THK', TXT.label, 'C');
     S.dim(pts[3], pts[2], 'h', y0 + h * k + 5, fmt(Math.round(wT)));
     S.dim(pts[0], pts[1], 'h', y0 - 5, fmt(Math.round(wB)));
     if (Math.abs(off) >= 1) S.text([pts[0][0] - 2, y0 - 5 + 0.9], fmt(Math.round(Math.abs(off))), TXT.label, 'R');
     S.dim(pts[1], pts[2], 'v', pts[1][0] + 6, fmt(h));
+    S.mreg = null;
     S.text([x0 + 50, y0 + 20], 'QTY :- ' + b.gussetN + ' Nos.', TXT.label, 'L');
     S.balloon(null, [x0 + 76, y0 + 21], S.pno('gusset'));
     S.title([276, 1013], 'DETAILS OF GUSSET', 4.5);
@@ -2121,7 +2150,8 @@ function moveItem(e, dx, dy) {
   if (e.t === 'L') { e.a = m(e.a); e.b = m(e.b); }
   else if (e.t === 'P' || e.t === 'F') e.pts = e.pts.map(m);
   else if (e.t === 'C' || e.t === 'A') e.c = m(e.c);
-  else if (e.t === 'T') e.p = m(e.p);
+  else if (e.t === 'T' || e.t === 'K') e.p = m(e.p);
+  else if (e.t === 'BL') { e.target = m(e.target); e.c = m(e.c); }
   else if (e.t === 'D') {
     e.p1 = m(e.p1); e.p2 = m(e.p2);
     if (e.dir === 'h') { e.at += dy; if (e.tp != null) e.tp += dx; } else { e.at += dx; if (e.tp != null) e.tp += dy; }
@@ -2139,6 +2169,8 @@ function scaleItems(items, i0, i1, c, f) {
     else if (e.t === 'P' || e.t === 'F') e.pts = e.pts.map(P);
     else if (e.t === 'C' || e.t === 'A') { e.c = P(e.c); e.r *= f; }
     else if (e.t === 'T') { e.p = P(e.p); e.h = Math.max(1.8, e.h * f); }
+    else if (e.t === 'K') { e.p = P(e.p); e.n = e.n / f; }
+    else if (e.t === 'BL') { e.target = P(e.target); e.c = P(e.c); e.r *= f; }
     else if (e.t === 'D') {
       e.p1 = P(e.p1); e.p2 = P(e.p2); e.h = Math.max(1.8, e.h * f);
       if (e.dir === 'h') { e.at = c[1] + (e.at - c[1]) * f; if (e.tp != null) e.tp = c[0] + (e.tp - c[0]) * f; }

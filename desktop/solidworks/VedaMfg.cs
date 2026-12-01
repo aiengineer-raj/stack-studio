@@ -67,6 +67,7 @@ public static class VedaMfg
             View mElev = null;
             var linked = new HashSet<int>();          // dimension rows made on the model
             var linkedB = new HashSet<string>();      // balloon tags (eb:k) attached to the model
+            var placedDetails = new HashSet<string>(); // model detail views made (their drawn geometry is left out)
             string elevInfo = "";
             if (s.Asm != null && s.Mu != null && s.AsmFile != "" && elevAt != null)
             {
@@ -93,6 +94,7 @@ public static class VedaMfg
                         {
                             if (!r.StartsWith("B|")) continue;
                             string[] p = r.Split('|');
+                            if (p.Length > 8 && p[8] != "elev") continue;   // a model detail's balloon: with its view
                             nb++;
                             string why;
                             bool ok = false;
@@ -101,6 +103,39 @@ public static class VedaMfg
                             elog.AppendLine("  balloon " + p[7] + ": " + (ok ? "on the model (" + why + ")" : "drawn (" + why + ")"));
                         }
                         elevInfo = "\r\nNOTE|Elevation from the model: " + linked.Count + " of " + nd + " dimensions and " + linkedB.Count + " of " + nb + " balloons on the model (they follow it when it changes).";
+                        // model details (base plate plan, chair, gusset, ...)
+                        int dMade = 0, dDims = 0, dLinked = 0, dBal = 0, dBalL = 0;
+                        var dNames = new List<string>();
+                        foreach (string r in rows)
+                        {
+                            if (!r.StartsWith("M|")) continue;
+                            string[] mp = r.Split('|');
+                            Elev de = null; View dv = null;
+                            try { dv = PlaceDetail(doc, s.Mu, s.AsmFile, mp, elog, out de); } catch (Exception ex) { elog.AppendLine("detail " + mp[1] + " failed: " + ex.Message); }
+                            if (dv == null || de == null) continue;
+                            dMade++; dNames.Add(mp[1]); placedDetails.Add(mp[1]);
+                            for (int i = 0; i < rows.Length; i++)
+                            {
+                                if (tagOf[i] != "md:" + mp[1] || !rows[i].StartsWith("D|")) continue;
+                                dDims++;
+                                string why; bool ok = false;
+                                try { ok = LinkDim(de, rows[i].Split('|'), out why); } catch (Exception ex) { why = "error " + ex.Message; }
+                                if (ok) { linked.Add(i); dLinked++; }
+                                elog.AppendLine("  dimension " + rows[i].Substring(rows[i].LastIndexOf('|') + 1) + ": " + (ok ? "on the model (" + why + ")" : "drawn (" + why + ")"));
+                            }
+                            foreach (string r2 in rows)
+                            {
+                                if (!r2.StartsWith("B|")) continue;
+                                string[] bp = r2.Split('|');
+                                if (bp.Length < 9 || bp[8] != mp[1]) continue;
+                                dBal++;
+                                string why; bool ok = false;
+                                try { ok = LinkBalloon(de, bp, out why); } catch (Exception ex) { why = "error " + ex.Message; }
+                                if (ok) { linkedB.Add("eb:" + bp[1]); dBalL++; }
+                                elog.AppendLine("  balloon " + bp[7] + ": " + (ok ? "on the model (" + why + ")" : "drawn (" + why + ")"));
+                            }
+                        }
+                        if (dMade > 0) elevInfo += "\r\nNOTE|Details from the model (" + string.Join(", ", dNames.ToArray()) + "): " + dLinked + " of " + dDims + " dimensions and " + dBalL + " of " + dBal + " balloons on the model.";
                     }
                     else elevInfo = "\r\nNOTE|Elevation drawn (no model view stood upright).";
                 }
@@ -113,6 +148,7 @@ public static class VedaMfg
             {
                 string t = tagOf[i] ?? "";
                 if (mElev != null && t == "eg") return true;
+                if (t.StartsWith("mg:") && placedDetails.Contains(t.Substring(3))) return true;
                 return t.StartsWith("eb:") && linkedB.Contains(t);
             };
             // Sketch geometry on a sheet is held in model size: SOLIDWORKS shows it shrunk by the sheet scale, so
@@ -383,6 +419,16 @@ public static class VedaMfg
             double[] a = Xf(VT, new[] { 0.3, 1.7, -0.9 }), b = VedaGA.ToSheet(mu, v, new[] { 0.3, 1.7, -0.9 });
             comVT = Math.Abs(a[0] - b[0]) + Math.Abs(a[1] - b[1]) > 1e-7;
             if (comVT) log.AppendLine("  view transform read point by point");
+            if (asm is PartDoc)
+            {
+                // a view of one part: its edges are in the view's own model space
+                double[] pb = null;
+                try { pb = ((PartDoc)asm).GetPartBox(true) as double[]; } catch (Exception) { }
+                if (pb == null || pb.Length < 6) pb = new double[] { -10, -10, -10, 10, 10, 10 };
+                Comps.Add(new CompRef { V = null, T = new double[] { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }, B = SheetBox(pb), Name = Path.GetFileNameWithoutExtension(asm.GetPathName() ?? "") });
+                log.AppendLine("  one part in the view");
+                return;
+            }
             var asmComps = new List<Component2>();
             var all = ((AssemblyDoc)asm).GetComponents(false) as object[];
             if (all != null) foreach (object o in all) { var c = o as Component2; if (c != null) asmComps.Add(c); }
@@ -406,13 +452,7 @@ public static class VedaMfg
                 try { t = (double[])ac.Transform2.ArrayData; } catch (Exception) { }
                 try { bx = ac.GetBox(false, false) as double[]; } catch (Exception) { }
                 if (t == null || bx == null || bx.Length < 6) continue;
-                double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
-                for (int k = 0; k < 8; k++)
-                {
-                    double[] q = Sheet(new[] { (k & 1) == 0 ? bx[0] : bx[3], (k & 2) == 0 ? bx[1] : bx[4], (k & 4) == 0 ? bx[2] : bx[5] });
-                    x0 = Math.Min(x0, q[0]); x1 = Math.Max(x1, q[0]); y0 = Math.Min(y0, q[1]); y1 = Math.Max(y1, q[1]);
-                }
-                Comps.Add(new CompRef { V = c, T = t, B = new[] { x0, y0, x1, y1 }, Name = Path.GetFileNameWithoutExtension(path) });
+                Comps.Add(new CompRef { V = c, T = t, B = SheetBox(bx), Name = Path.GetFileNameWithoutExtension(path) });
             }
             log.AppendLine("  " + Comps.Count + " parts in the elevation view");
         }
@@ -525,6 +565,36 @@ public static class VedaMfg
 
         public double Ax;   // stack axis on the sheet, mm
 
+        // a model box (x0 y0 z0 x1 y1 z1, m) as a box on the sheet (mm)
+        public double[] SheetBox(double[] bx)
+        {
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            for (int k = 0; k < 8; k++)
+            {
+                double[] q = Sheet(new[] { (k & 1) == 0 ? bx[0] : bx[3], (k & 2) == 0 ? bx[1] : bx[4], (k & 4) == 0 ? bx[2] : bx[5] });
+                x0 = Math.Min(x0, q[0]); x1 = Math.Max(x1, q[0]); y0 = Math.Min(y0, q[1]); y1 = Math.Max(y1, q[1]);
+            }
+            return new[] { x0, y0, x1, y1 };
+        }
+
+        // closed edges off the centre (holes): their centres on the sheet
+        public List<double[]> Holes(double cx, double cy, double minOff)
+        {
+            var res = new List<double[]>();
+            foreach (CompRef c in Comps)
+                foreach (EdgeRef r in EdgesOf(c))
+                {
+                    int n = r.X.Length;
+                    if (Math.Abs(r.X[0] - r.X[n - 1]) + Math.Abs(r.Y[0] - r.Y[n - 1]) > 0.01) continue;   // not closed
+                    double w = r.X1 - r.X0, h = r.Y1 - r.Y0;
+                    if (w < 0.05 || Math.Abs(w - h) > 0.15 * w) continue;                                  // not a round hole seen square-on
+                    double mx = (r.X0 + r.X1) / 2, my = (r.Y0 + r.Y1) / 2;
+                    if (Math.Sqrt((mx - cx) * (mx - cx) + (my - cy) * (my - cy)) < minOff) continue;
+                    res.Add(new[] { mx, my, w });
+                }
+            return res;
+        }
+
         public bool Select(EdgeRef r, bool append)
         {
             var sd = (SelectData)((SelectionMgr)Doc.SelectionManager).CreateSelectData();
@@ -580,6 +650,7 @@ public static class VedaMfg
         }
         doc.ClearSelection2(true);
         if (keep == null) return null;
+        ElevViewName = keptName; UpAxis = up;
         VedaGA.SetScale(doc, keep, n);
         VedaGA.Move(keep, mu, o, ax / 1000, y0 / 1000);
         doc.EditRebuild3();
@@ -587,6 +658,123 @@ public static class VedaMfg
         double[] chk = VedaGA.ToSheet(mu, keep, o);
         log.AppendLine(string.Format(IC, "elevation: model view {0} at 1:{1}, EL 0 on the axis at {2:0.0}, {3:0.0} mm (wanted {4:0.0}, {5:0.0}){6}",
             keptName, n, chk[0] * 1000, chk[1] * 1000, ax, y0, lad == null ? ", no ladder" : ""));
+        return keep;
+    }
+
+    internal static string ElevViewName = "";   // the named view the main elevation was made from
+    internal static int UpAxis = 1;               // the model axis along the stack
+
+    // A detail as a view of one of the chimney's model files: M|name|file|orient|x|y|anchor|n|rot
+    static View PlaceDetail(ModelDoc2 doc, IMathUtility mu, string asmFile, string[] p, System.Text.StringBuilder log, out Elev el)
+    {
+        el = null;
+        var dd = (DrawingDoc)doc;
+        string name = p[1], file = Path.Combine(Path.GetDirectoryName(asmFile), Path.GetFileNameWithoutExtension(asmFile) + " - " + p[2]), orient = p[3];
+        double px = D(p[4]), py = D(p[5]), n = D(p[7]);
+        if (!File.Exists(file)) { log.AppendLine("detail " + name + ": no file " + Path.GetFileName(file)); return null; }
+        double[] o = { 0, 0, 0 }, up = { 0, 0, 0 }; up[UpAxis] = 1;
+        var names = new List<string>();
+        if (orient == "elev" && ElevViewName != "") names.Add(ElevViewName);
+        foreach (string nm in orient == "plan" ? new[] { "*Top", "*Bottom", "*Front", "*Back", "*Right", "*Left" } : new[] { "*Front", "*Back", "*Right", "*Left", "*Top", "*Bottom" })
+            if (!names.Contains(nm)) names.Add(nm);
+        View keep = null; double bestArea = -1; string kept = "";
+        var made = new List<View>();
+        foreach (string nm in names)
+        {
+            var v = (View)dd.CreateDrawViewFromModelView3(file, nm, px / 1000, py / 1000, 0);
+            if (v == null) continue;
+            made.Add(v);
+            double[] a0 = VedaGA.ToSheet(mu, v, o), a1 = VedaGA.ToSheet(mu, v, up);
+            double dx = a1[0] - a0[0], dy = a1[1] - a0[1], len = Math.Sqrt(dx * dx + dy * dy);
+            if (orient == "plan") { if (len < 1e-6) { keep = v; kept = nm; break; } continue; }
+            bool upright = len > 1e-9 && Math.Abs(dx) < 0.02 * len;
+            if (!upright) continue;
+            if (dy < 0) { v.Angle = Math.PI; doc.EditRebuild3(); }
+            if (orient == "elev") { keep = v; kept = nm; break; }
+            // face: the view showing the part largest, its far side (from the stack axis) on the right
+            var md = v.ReferencedDocument as ModelDoc2;
+            double[] pb = null;
+            try { pb = ((PartDoc)md).GetPartBox(true) as double[]; } catch (Exception) { }
+            if (pb == null) continue;
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            for (int k = 0; k < 8; k++)
+            {
+                double[] q = VedaGA.ToSheet(mu, v, new[] { (k & 1) == 0 ? pb[0] : pb[3], (k & 2) == 0 ? pb[1] : pb[4], (k & 4) == 0 ? pb[2] : pb[5] });
+                x0 = Math.Min(x0, q[0]); x1 = Math.Max(x1, q[0]); y0 = Math.Min(y0, q[1]); y1 = Math.Max(y1, q[1]);
+            }
+            double area = (x1 - x0) * (y1 - y0) * (((x0 + x1) / 2 > VedaGA.ToSheet(mu, v, o)[0]) ? 1 : 0.5);
+            if (area > bestArea + 1e-9) { bestArea = area; keep = v; kept = nm; }
+        }
+        foreach (View v in made)
+        {
+            if (v == keep) continue;
+            doc.ClearSelection2(true);
+            if (doc.Extension.SelectByID2(v.GetName2(), "DRAWINGVIEW", 0, 0, 0, false, 0, null, 0)) doc.EditDelete();
+        }
+        doc.ClearSelection2(true);
+        if (keep == null) { log.AppendLine("detail " + name + ": no " + orient + " view of " + p[2]); return null; }
+        keep.UseSheetScale = 0;
+        keep.ScaleRatio = new double[] { 1, n };
+        doc.EditRebuild3();
+        var model = keep.ReferencedDocument as ModelDoc2;
+        Action anchor = delegate
+        {
+            if (p[6].StartsWith("axis:"))
+            {
+                double[] at = { 0, 0, 0 }; at[UpAxis] = D(p[6].Substring(5)) / 1000;
+                VedaGA.Move(keep, mu, at, px / 1000, py / 1000);
+            }
+            else
+            {
+                string[] f = p[6].Substring(4).Split(',');
+                double[] bx = model is PartDoc ? ((PartDoc)model).GetPartBox(true) as double[] : ((AssemblyDoc)model).GetBox(0) as double[];
+                double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+                for (int k = 0; k < 8; k++)
+                {
+                    double[] q = VedaGA.ToSheet(mu, keep, new[] { (k & 1) == 0 ? bx[0] : bx[3], (k & 2) == 0 ? bx[1] : bx[4], (k & 4) == 0 ? bx[2] : bx[5] });
+                    x0 = Math.Min(x0, q[0]); x1 = Math.Max(x1, q[0]); y0 = Math.Min(y0, q[1]); y1 = Math.Max(y1, q[1]);
+                }
+                double tx = x0 + D(f[0]) * (x1 - x0), ty = y0 + D(f[1]) * (y1 - y0);
+                var pos = (double[])keep.Position;
+                keep.Position = new double[] { pos[0] + px / 1000 - tx, pos[1] + py / 1000 - ty };
+            }
+            doc.EditRebuild3();
+        };
+        anchor();
+        el = new Elev(keep, doc, mu, model, log);
+        el.Ax = px;
+        // turn a plan so a hole sits at the drawn angle (the holes are equispaced: the nearest one is turned)
+        if (p.Length > 8 && p[8] != "")
+        {
+            string[] rr = p[8].Split(',');
+            double want = D(rr[0]), pitch = D(rr[1]);
+            var hs = el.Holes(px, py, 2);
+            if (hs.Count > 0)
+            {
+                double got = Math.Atan2(hs[0][1] - py, hs[0][0] - px) * 180 / Math.PI;
+                double dlt = want - got; dlt = dlt - pitch * Math.Round(dlt / pitch);
+                if (Math.Abs(dlt) > 0.2)
+                {
+                    keep.Angle = keep.Angle + dlt * Math.PI / 180;
+                    doc.EditRebuild3();
+                    anchor();
+                    el = new Elev(keep, doc, mu, model, log); el.Ax = px;
+                    hs = el.Holes(px, py, 2);
+                    double got2 = hs.Count > 0 ? Math.Atan2(hs[0][1] - py, hs[0][0] - px) * 180 / Math.PI : double.NaN;
+                    double miss = want - got2; miss = miss - pitch * Math.Round(miss / pitch);
+                    if (Math.Abs(miss) > 0.5)
+                    {   // turned the wrong way: the other way round
+                        keep.Angle = keep.Angle - 2 * dlt * Math.PI / 180;
+                        doc.EditRebuild3(); anchor();
+                        el = new Elev(keep, doc, mu, model, log); el.Ax = px;
+                    }
+                }
+                log.AppendLine(string.Format(IC, "  {0} holes found; turned {1:0.0} deg", hs.Count, dlt));
+            }
+            else log.AppendLine("  no holes found to turn the plan by");
+        }
+        try { keep.SetName2("DETAIL " + name.ToUpperInvariant()); } catch (Exception) { }
+        log.AppendLine(string.Format(IC, "detail {0}: {1} {2} at 1:{3:0.##}", name, Path.GetFileName(file), kept, n));
         return keep;
     }
 
@@ -604,7 +792,18 @@ public static class VedaMfg
         const double tol = 0.35, reach = 60;
         EdgeRef a = null, b = null; string ca = "", cb = "";
         double[] q;
-        if (dir == "h")
+        {
+            // both ends on one edge (a straight edge measured along its length, a circle across its diameter)
+            string c1, c2;
+            var s1 = el.Near(x1, y1, tol, 0, out q, out c1); var s2 = el.Near(x2, y2, tol, 0, out q, out c2);
+            if (s1 != null && s1 == s2)
+            {
+                bool along = dir == "h" ? s1.X1 - s1.X0 > 0.2 : s1.Y1 - s1.Y0 > 0.2;
+                if (along) { a = s1; ca = c1; }
+            }
+        }
+        if (a != null) { }
+        else if (dir == "h")
         {
             // both ends are the ends of one edge seen as a horizontal line (a circle edge-on): its length
             if (Math.Abs(y1 - y2) < 0.05) { a = el.Span(x1, x2, y1, tol, out ca); cb = ""; }
