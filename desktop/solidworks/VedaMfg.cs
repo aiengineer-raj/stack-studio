@@ -689,12 +689,33 @@ public static class VedaMfg
             double[] tg = new double[3];
             for (int k = 0; k < 3; k++) tg[k] = dirv[k] * drm;
             tg[UpAxis] = del;
-            var dv = VedaGA.DetailAt(doc, dd, mu, MainElev, tg, drd, Math.Max(1, (int)Math.Round(n)), px / 1000, py / 1000, "E", log);
+            var dv = VedaGA.DetailAt(doc, dd, mu, MainElev, tg, drd, n, px / 1000, py / 1000, "E", log);
             if (dv == null) { log.AppendLine("detail " + name + ": the detail view could not be made"); return null; }
-            try { dv.ScaleRatio = new double[] { 1, n }; } catch (Exception) { }
-            doc.EditRebuild3();
-            VedaGA.Move(dv, mu, tg, px / 1000, py / 1000);
-            doc.EditRebuild3();
+            // centred by its outline (the circle is filled by the shell and the rings), not by its transform, which a
+            // new detail view does not always have ready
+            var dol = dv.GetOutline() as double[];
+            if (dol != null && dol.Length >= 4)
+            {
+                var pos = (double[])dv.Position;
+                dv.Position = new double[] { pos[0] + px / 1000 - (dol[0] + dol[2]) / 2, pos[1] + py / 1000 - (dol[1] + dol[3]) / 2 };
+                doc.ForceRebuild3(false);
+            }
+            // SOLIDWORKS' own "DETAIL E / SCALE" label is hidden: the drawing carries Veda's title
+            try
+            {
+                var anns = dv.GetAnnotations() as object[];
+                if (anns != null)
+                    foreach (object ao in anns)
+                    {
+                        var an = ao as Annotation;
+                        if (an == null || an.GetType() != (int)swAnnotationType_e.swNote) continue;
+                        var nt = an.GetSpecificAnnotation() as Note;
+                        string tx = nt == null ? "" : (nt.GetText() ?? "");
+                        if (tx.IndexOf("DETAIL", StringComparison.OrdinalIgnoreCase) >= 0 || tx.IndexOf("SCALE", StringComparison.OrdinalIgnoreCase) >= 0)
+                            an.Visible = (int)swAnnotationVisibilityState_e.swAnnotationHidden;
+                    }
+            }
+            catch (Exception ex) { log.AppendLine("  label not hidden: " + ex.Message); }
             double[] chk = VedaGA.ToSheet(mu, dv, tg);
             el = new Elev(dv, doc, mu, MainElev.ReferencedDocument as ModelDoc2, log);
             el.Ax = px;

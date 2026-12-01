@@ -621,7 +621,7 @@ public static class VedaGA
     // A detail view of parent around model point t (radius r, model metres) at 1:n, centred on sheet point (x, y).
     // The circle is sketched in the parent view; the sketch coordinates of a view are tried in the likely forms and
     // the result checked: the detail view must show t near its middle.
-    internal static View DetailAt(ModelDoc2 doc, DrawingDoc dd, IMathUtility mu, View parent, double[] t, double r, int n, double x, double y, string label, System.Text.StringBuilder log)
+    internal static View DetailAt(ModelDoc2 doc, DrawingDoc dd, IMathUtility mu, View parent, double[] t, double r, double n, double x, double y, string label, System.Text.StringBuilder log)
     {
         double[] c = ToSheet(mu, parent, t);
         var sr = parent.ScaleRatio as double[];

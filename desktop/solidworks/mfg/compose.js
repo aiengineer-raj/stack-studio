@@ -156,7 +156,7 @@ class Sheet {
     const h = opt.h || TXT.dim, i = dir === 'h' ? 0 : 1, a = Math.min(p1[i], p2[i]), b = Math.max(p1[i], p2[i]);
     const tl = String(text).length * h * 0.62;
     // text along the dimension line: centred, or past the upper/right end when it does not fit between the arrows
-    const tp = b - a >= tl + 3 ? (a + b) / 2 : opt.low ? a - 4 - tl / 2 : b + 4 + tl / 2;
+    const tp = opt.tp != null ? opt.tp : b - a >= tl + 3 ? (a + b) / 2 : opt.low ? a - 4 - tl / 2 : b + 4 + tl / 2;
     const e = { t: 'D', dir, p1, p2, at, s: String(text), h, noExt: !!opt.noExt, sym: !!opt.sym, tp };
     if (this.ev && !this.ann && !this.btag) e.tag = 'ed';
     else if (this.mreg && !this.ann && !this.btag) e.tag = 'md:' + this.mreg;
@@ -479,8 +479,8 @@ function stage2(S, dd, report) {
       S.circle([c[0] + rp * Math.cos(a), c[1] + rp * Math.sin(a)], Math.max(0.5, f0.hole / 2 * kf), LW.thin);
     }
     S.annot(() => { S.line([c[0] - R - 4, c[1]], [c[0] + R + 4, c[1]], LW.thin, 'center'); S.line([c[0], c[1] - R - 4], [c[0], c[1] + R + 4], LW.thin, 'center'); });
-    S.dim([c[0], c[1] - R], [c[0], c[1] + R], 'v', c[0] - R - 9, 'FLG. OD.', { sym: true });
-    S.dim([c[0], c[1] - r], [c[0], c[1] + r], 'v', c[0] - R - 3, 'FLG. ID.', { sym: true });
+    S.dim([c[0], c[1] - R], [c[0], c[1] + R], 'v', c[0] - R - 9, 'FLG. OD.', { sym: true, tp: c[1] + R * 0.6 });
+    S.dim([c[0], c[1] - r], [c[0], c[1] + r], 'v', c[0] - R - 3, 'FLG. ID.', { sym: true, tp: c[1] - R * 0.6 });
     S.mreg = null;
     const hp = [c[0] + rp * Math.cos(Math.PI / 2 - Math.PI / n), c[1] + rp * Math.sin(Math.PI / 2 - Math.PI / n)];
     S.leader(hp, [c[0] - 22, c[1] + R + 9], ["'N' HOLES Ø'D2' FOR BOLTS", "AT 'D1' PCD."], TXT.label);
@@ -2206,7 +2206,7 @@ function arrange(S, regions, report) {
       for (const g of S.groups) {
         let b = null;
         for (let i = g.i0; i < g.i1; i++) { const q = itemBox(S.items[i]); if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q; }
-        if (b && g.name !== 'notes') scaleItems(S.items, g.i0, g.i1, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], f / report.detailShrink);
+        if (b && g.name !== 'notes' && g.name !== 'detailE') scaleItems(S.items, g.i0, g.i1, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], f / report.detailShrink);
       }
       report.detailShrink = f;
     }
