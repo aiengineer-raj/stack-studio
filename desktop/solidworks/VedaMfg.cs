@@ -672,6 +672,33 @@ public static class VedaMfg
         var dd = (DrawingDoc)doc;
         string name = p[1], file = Path.Combine(Path.GetDirectoryName(asmFile), Path.GetFileNameWithoutExtension(asmFile) + " - " + p[2]), orient = p[3];
         double px = D(p[4]), py = D(p[5]), n = D(p[7]);
+        if (p[2].StartsWith("@") && MainElev != null)
+        {
+            // a platform by its elevation (@P:el) or a ladder flight by its number (@L:n): found in the chimney assembly
+            file = "";
+            var top = MainElev.ReferencedDocument as AssemblyDoc;
+            var comps = top == null ? null : top.GetComponents(true) as object[];
+            if (comps != null)
+                foreach (object co in comps)
+                {
+                    var c = co as Component2;
+                    if (c == null) continue;
+                    string pn = c.GetPathName() ?? "", fn = Path.GetFileNameWithoutExtension(pn);
+                    if (p[2].StartsWith("@P:"))
+                    {
+                        if (!System.Text.RegularExpressions.Regex.IsMatch(fn, @" - P\d+$")) continue;
+                        var bx = c.GetBox(false, false) as double[];
+                        double pel = D(p[2].Substring(3));
+                        if (bx != null && pel >= bx[UpAxis] - 0.05 && pel <= bx[UpAxis + 3] + 0.05) { file = pn; break; }
+                    }
+                    else
+                    {
+                        string want = p[2].Substring(3);
+                        if (fn.EndsWith(" - Ladder " + want) || (want == "1" && fn.EndsWith(" - Ladder"))) { file = pn; break; }
+                    }
+                }
+            if (file == "") { log.AppendLine("detail " + name + ": nothing in the assembly for " + p[2]); return null; }
+        }
         if (orient == "detail")
         {
             // a detail view of the model elevation: around the point at elevation el, rm to the right of the axis
@@ -743,7 +770,8 @@ public static class VedaMfg
             if (!upright) continue;
             if (dy < 0) { v.Angle = Math.PI; doc.EditRebuild3(); }
             if (orient == "elev") { keep = v; kept = nm; break; }
-            // face: the view showing the part largest, its far side (from the stack axis) on the right
+            // face: the view showing the part largest, its far side (from the stack axis) on the right (face, faceflip)
+            // or on the left (face-)
             var md = v.ReferencedDocument as ModelDoc2;
             double[] pb = null;
             try { pb = ((PartDoc)md).GetPartBox(true) as double[]; } catch (Exception) { }
@@ -754,7 +782,8 @@ public static class VedaMfg
                 double[] q = VedaGA.ToSheet(mu, v, new[] { (k & 1) == 0 ? pb[0] : pb[3], (k & 2) == 0 ? pb[1] : pb[4], (k & 4) == 0 ? pb[2] : pb[5] });
                 x0 = Math.Min(x0, q[0]); x1 = Math.Max(x1, q[0]); y0 = Math.Min(y0, q[1]); y1 = Math.Max(y1, q[1]);
             }
-            double area = (x1 - x0) * (y1 - y0) * (((x0 + x1) / 2 > VedaGA.ToSheet(mu, v, o)[0]) ? 1 : 0.5);
+            bool farRight = (x0 + x1) / 2 > VedaGA.ToSheet(mu, v, o)[0];
+            double area = (x1 - x0) * (y1 - y0) * ((farRight == (orient != "face-")) ? 1 : 0.5);
             if (area > bestArea + 1e-9) { bestArea = area; keep = v; kept = nm; }
         }
         foreach (View v in made)
@@ -765,10 +794,46 @@ public static class VedaMfg
         }
         doc.ClearSelection2(true);
         if (keep == null) { log.AppendLine("detail " + name + ": no " + orient + " view of " + p[2]); return null; }
+        if (orient == "faceflip") { keep.Angle = keep.Angle + Math.PI; doc.EditRebuild3(); }   // a gusset hanging down, shown standing
         keep.UseSheetScale = 0;
         keep.ScaleRatio = new double[] { 1, n };
         doc.EditRebuild3();
         var model = keep.ReferencedDocument as ModelDoc2;
+        if (p.Length > 10 && p[10].Contains("hlv"))
+            try { keep.SetDisplayMode4(false, (int)swDisplayMode_e.swHIDDEN_GREYED, false, true, false); doc.EditRebuild3(); } catch (Exception) { }
+        if (orient == "plan" && p.Length > 8 && (p[8] == "elev" || p[8] == "out") && MainElev != null)
+        {
+            // turn the plan: 'elev' so a model direction runs across the sheet as on the elevation; 'out' so the part
+            // stands out from the axis to the right
+            double[] o0 = { 0, 0, 0 }, dirv = new double[3];
+            if (p[8] == "elev")
+            {
+                double best = 0;
+                for (int k = 0; k < 3; k++)
+                {
+                    if (k == UpAxis) continue;
+                    double[] q = { 0, 0, 0 }; q[k] = 1;
+                    double dx = VedaGA.ToSheet(mu, MainElev, q)[0] - VedaGA.ToSheet(mu, MainElev, o0)[0];
+                    if (Math.Abs(dx) > Math.Abs(best)) { best = dx; dirv = new double[3]; dirv[k] = Math.Sign(dx); }
+                }
+            }
+            else
+            {
+                double[] bx = model is PartDoc ? ((PartDoc)model).GetPartBox(true) as double[] : ((AssemblyDoc)model).GetBox(0) as double[];
+                for (int k = 0; k < 3; k++) dirv[k] = k == UpAxis ? 0 : (bx[k] + bx[k + 3]) / 2;
+            }
+            double[] a0 = VedaGA.ToSheet(mu, keep, o0), a1 = VedaGA.ToSheet(mu, keep, dirv);
+            double ang = Math.Atan2(a1[1] - a0[1], a1[0] - a0[0]);
+            if (Math.Abs(ang) > 1e-3)
+            {
+                keep.Angle = keep.Angle - ang;
+                doc.EditRebuild3();
+                double[] b0 = VedaGA.ToSheet(mu, keep, o0), b1 = VedaGA.ToSheet(mu, keep, dirv);
+                double ang2 = Math.Atan2(b1[1] - b0[1], b1[0] - b0[0]);
+                if (Math.Abs(ang2) > 0.01) { keep.Angle = keep.Angle + 2 * ang; doc.EditRebuild3(); }   // turned the wrong way
+                log.AppendLine(string.Format(IC, "  plan turned {0:0.0} deg ({1})", ang * 180 / Math.PI, p[8]));
+            }
+        }
         // parts not shown in this detail (e.g. the foundation bolts and nuts in the chair)
         if (p.Length > 9 && p[9] != "")
         {

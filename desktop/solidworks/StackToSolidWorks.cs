@@ -2789,6 +2789,95 @@ public static class StackToSolidWorks
         object[] bs = ((PartDoc)doc).GetBodies2((int)swBodyType_e.swSolidBody, true) as object[];
         return bs != null && bs.Length > 0 ? (Body2)bs[0] : null;
     }
+    // A flat gusset plate in the plane through the stack axis at 0 deg (thickness centred on it), corners (r, z) in
+    // model metres: sheet metal where SOLIDWORKS makes it cleanly (so it flattens), else a plain extrusion.
+    static ModelDoc2 BuildFlatGusset(ISldWorks sw, string template, Data d, double[][] rz, double t, string file, string name, string desc, string size, out double vol)
+    {
+        NewPartCtx c = NewPart(sw, template);
+        ModelDoc2 doc = c.Doc;
+        Func<double[][]> pts = delegate
+        {
+            var q = new double[rz.Length][];
+            for (int i = 0; i < rz.Length; i++) q[i] = At(c.Fr, rz[i][0], 0, rz[i][1]);
+            return q;
+        };
+        doc.ClearSelection2(true);
+        c.Planes[0].Select2(false, 0);
+        SketchManager sk = doc.SketchManager;
+        sk.InsertSketch(true);
+        sk.AddToDB = true;
+        PolyModel(sk, pts());
+        sk.AddToDB = false;
+        TryFullyDefine(sk);
+        Feature gsk = CloseSketch(doc, name);
+        Feature g = null;
+        doc.ClearSelection2(true);
+        gsk.Select2(false, 0);
+        g = doc.FeatureManager.InsertSheetMetalBaseFlange2(t, false, t, t, t, false, (int)swEndConditions_e.swEndCondMidPlane, (int)swEndConditions_e.swEndCondBlind,
+            0, null, true, (int)swSheetMetalReliefTypes_e.swSheetMetalReliefRectangular, 0, 0, 0.5, true, false, true, true);
+        string gseen = g == null ? "no feature" : "";
+        if (g != null)
+        {
+            PartSolidVolume(doc);
+            double[] sp = SpanAlong(c.Doc, g, c.Fr, c.Fr.En);
+            double off = sp == null ? 1 : Math.Abs((sp[0] + sp[1]) / 2);
+            if (off > 1e-4) { gseen = "off centre " + F(off * 1000, 1) + " mm"; Delete(doc, g); ClearSheetMetalLeftovers(doc); g = null; }
+        }
+        if (g == null)
+        {
+            Delete(doc, gsk);
+            g = GussetOffsetSheet(c, t, delegate (SketchManager s2) { PolyModel(s2, pts()); }, ref gseen);
+            if (g == null)
+            {
+                doc.ClearSelection2(true);
+                c.Planes[0].Select2(false, 0);
+                doc.SketchManager.InsertSketch(true);
+                doc.SketchManager.AddToDB = true;
+                PolyModel(doc.SketchManager, pts());
+                doc.SketchManager.AddToDB = false;
+                gsk = CloseSketch(doc, name);
+            }
+        }
+        if (g == null)
+        {
+            Log("  " + name + " sheet metal: " + gseen);
+            sheetNotes.Add(name + " solid (sheet metal: " + gseen + ")");
+            g = ExtrudeMid(doc, gsk, t, name);
+        }
+        g.Name = name; foreach (Body2 bb in BodiesOf(g)) bb.Name = name;
+        FinishPart(sw, doc, d, file, desc, size, out vol);
+        return doc;
+    }
+
+    // Flange gussets (Veda practice, A26 1071): one between each pair of bolts on every ring, standing on the ring's
+    // outer face against the shell: 150 high x 8 THK, 20 flat at the top, 10 x 45 chamfer at the root (clear of the
+    // shell-to-ring weld), 3 clear of the ring edge; inner edge following the shell. side +1: on the upper ring,
+    // standing up; -1: under the lower ring, hanging down. Modelled where they sit, one part per joint and side.
+    const double FgH = 0.150, FgT = 0.008, FgTop = 0.020, FgCh = 0.010, FgClr = 0.003;
+    static double[][] FlangeGussetShape(Data d, Flange fl, int side)
+    {
+        double T = fl.T / 1000.0, z0 = side > 0 ? fl.El + T : fl.El - T, zH = z0 + side * FgH, ro = fl.Od / 2000.0;
+        double r0 = OuterR(d.Zones, fl.El + side * 0.001), rH = OuterR(d.Zones, zH), rC = r0 + (rH - r0) * FgCh / FgH;
+        return new[] {
+            new[] { r0 + FgCh, z0 }, new[] { ro - FgClr, z0 }, new[] { ro - FgClr, z0 + side * FgCh },
+            new[] { rH + FgTop, zH }, new[] { rH, zH }, new[] { rC, z0 + side * FgCh } };
+    }
+    public static double FlangeGussetVolume(Data d, Flange fl, int side)
+    {
+        double[][] q = FlangeGussetShape(d, fl, side);
+        double a = 0;
+        for (int i = 0; i < q.Length; i++) { double[] p0 = q[i], p1 = q[(i + 1) % q.Length]; a += p0[0] * p1[1] - p1[0] * p0[1]; }
+        return Math.Abs(a) / 2 * FgT;
+    }
+    public static int FlangeGussetWidth(Data d, Flange fl, int side)
+    {
+        return (int)Math.Round((fl.Od / 2000.0 - FgClr - OuterR(d.Zones, fl.El + side * 0.001)) * 1000);
+    }
+    static string FlangeGussetFile(string dir, string stem, Flange fl, int side)
+    {
+        return Path.Combine(dir, stem + " - Flange gusset EL " + F(fl.El, 3) + (side > 0 ? " above" : " below") + ".SLDPRT");
+    }
+
     static List<Inst> BuildBaseParts(ISldWorks sw, string template, Data d, string dir, string stem, List<ModelDoc2> docs)
     {
         BaseChair b = d.Base; BaseLayout L = Layout(d);
@@ -4205,6 +4294,25 @@ public static class StackToSolidWorks
             }
             if (s.Bottom != null) inst.Add(new Inst(flangePart(s.Bottom), 0, 0));
             if (s.Top != null) inst.Add(new Inst(flangePart(s.Top), 0, -s.Top.T / 1000.0));
+            // flange gussets on this section's rings: above its bottom ring, under its top ring
+            double gussetVol = 0;
+            foreach (int side in new[] { 1, -1 })
+            {
+                Flange gf = side > 0 ? s.Bottom : s.Top;
+                if (gf == null || gf.N <= 0) continue;
+                try
+                {
+                    string gfile = FlangeGussetFile(dir, stem, gf, side);
+                    int w = FlangeGussetWidth(d, gf, side);
+                    double gv;
+                    docs.Add(BuildFlatGusset(sw, partTpl, d, FlangeGussetShape(d, gf, side), FgT, gfile, "Flange gusset",
+                        "Flange gusset", w + " x 150 x 8 THK (EL " + F(gf.El, 3) + (side > 0 ? ", above the joint)" : ", below the joint)"), out gv));
+                    for (int k = 0; k < gf.N; k++) inst.Add(new Inst(gfile, 2 * Math.PI * k / gf.N, 0));
+                    gussetVol += gf.N * FlangeGussetVolume(d, gf, side);
+                    Log("  flange gussets EL " + F(gf.El, 3) + (side > 0 ? " above" : " below") + ": " + gf.N + " x " + w + " wide");
+                }
+                catch (Exception ex) { Log("  flange gussets EL " + F(gf.El, 3) + " failed: " + ex.Message); sheetNotes.Add("Flange gussets at EL " + F(gf.El, 3) + " not modelled (" + ex.Message + ")"); }
+            }
             // the joint's bolts, washers and nuts go with the section below the joint
             double boltVol = 0;
             if (s.Top != null && s.Top.N > 0)
@@ -4217,7 +4325,7 @@ public static class StackToSolidWorks
             double mass;
             docs.Add(BuildSubAssembly(sw, asmTpl, inst, file, "Chimney shell section " + s.No + ", EL " + F(s.ElBottom, 3) + " to " + F(s.ElTop, 3) + " m", d, out mass));
             files.Add(file);
-            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + (SectionPartsVolume(s) + boltVol).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
+            output.AppendLine("PART|" + file + "|" + mass.ToString("R", IC) + "|" + (mass / d.Density).ToString("R", IC) + "|" + (SectionPartsVolume(s) + boltVol + gussetVol).ToString("R", IC) + "|" + s.No + "|" + F(s.ElBottom, 3) + "|" + F(s.ElTop, 3));
             release();
         }
 

@@ -81,7 +81,7 @@ function toText(doc) {
   for (const b of doc.items) if (b.t === 'BL' && finiteItem(b)) out.push(['B', b.k, f(b.target[0]), f(b.target[1]), f(b.c[0]), f(b.c[1]), f(b.r), b.nums.join(','), b.reg || 'elev'].join('|'));
   // model detail views (after the layout moved and scaled them)
   for (const e of doc.items) if (e.t === 'K' && finiteItem(e))
-    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : e.det ? 'det:' + f(e.el) + ',' + f(e.det[0]) + ',' + f(e.det[1]) : 'axis:' + f(e.el || 0), f(e.n), e.rot ? e.rot.map(f).join(',') : '', (e.hide || []).join(',')].join('|'));
+    out.push(['M', e.name, e.file, e.orient, f(e.p[0]), f(e.p[1]), e.box ? 'box:' + e.box.join(',') : e.det ? 'det:' + f(e.el) + ',' + f(e.det[0]) + ',' + f(e.det[1]) : 'axis:' + f(e.el || 0), f(e.n), Array.isArray(e.rot) ? e.rot.map(f).join(',') : (e.rot || ''), (e.hide || []).join(','), e.hlv ? 'hlv' : ''].join('|'));
   let tag = '';
   for (const e of doc.items) {
     if (!finiteItem(e)) continue;
@@ -535,7 +535,8 @@ function stage2(S, dd, report) {
     for (const side of [-1, 1]) {                                   // ring under (-1) and over (+1) the joint
       const r = outerRAt(dd.zones, f.el, side), w = Math.round(f.od / 2 - r - GCLR);
       const key = String(w);
-      const v = variants.get(key) || { w, qty: 0 };
+      const v = variants.get(key) || { w, qty: 0, el: f.el, side };
+      if (side > 0 && v.side < 0) { v.el = f.el; v.side = side; }   // a gusset standing up is drawn: prefer one
       v.qty += f.n; variants.set(key, v);
     }
   }
@@ -546,15 +547,17 @@ function stage2(S, dd, report) {
     [...variants.values()].forEach((v, i) => {
       S.group('fgusset' + i);
       const [x0, y0] = slots[i % 3], w = v.w * k, h = GH * k, tw = GTOP * k, ch = GCH * k, cl = GCLR * k;
-      // ring face on the right is the shell side? (Veda sketch: shell on the right, sloping edge outwards)
-      const pts = [[x0, y0 + ch], [x0 + ch, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0 + w - tw, y0 + h]];
-      S.poly([[x0 + w, y0], [x0 + w, y0 + h], [x0 + w - tw, y0 + h], [x0, y0 + ch + 0], [x0, y0]], true, LW.med);
-      S.line([x0, y0 + ch], [x0 + ch, y0], LW.med);
-      S.text([x0 + w * 0.55, y0 + h * 0.35], fmt(GT) + ' THK', TXT.label, 'C');
-      S.dim([x0, y0], [x0 + w, y0], 'h', y0 - 5, fmt(v.w));
-      S.dim([x0 + w, y0], [x0 + w, y0 + h], 'v', x0 + w + 6, fmt(GH));
+      // as modelled: shell side on the right (full height, 20 flat at the top, 10x45 chamfer at the root clear of the
+      // shell-to-ring weld), ring edge on the left (10 high), sloping edge between; in SOLIDWORKS the gusset part itself
+      S.mreg = 'fg' + i;
+      S.modelView({ name: 'fg' + i, file: 'Flange gusset EL ' + v.el.toFixed(3) + (v.side > 0 ? ' above' : ' below') + '.SLDPRT', orient: v.side > 0 ? 'face-' : 'faceflip', p: [x0, y0], box: [0, 0], n: 1 / k });
+      S.poly([[x0 + w - ch, y0], [x0 + w, y0 + ch], [x0 + w, y0 + h], [x0 + w - tw, y0 + h], [x0, y0 + ch], [x0, y0]], true, LW.med);
+      S.annot(() => S.text([x0 + w * 0.55, y0 + h * 0.35], fmt(GT) + ' THK', TXT.label, 'C'));
+      S.dim([x0, y0 + ch / 2], [x0 + w, y0 + h / 2], 'h', y0 - 5, fmt(v.w));
+      S.dim([x0 + w / 2, y0], [x0 + w - tw / 2, y0 + h], 'v', x0 + w + 6, fmt(GH));
       S.dim([x0 + w - tw, y0 + h], [x0 + w, y0 + h], 'h', y0 + h + 4, fmt(GTOP));
-      S.leader([x0 + ch / 2, y0 + ch / 2], [x0 - 4, y0 + ch + 10], [fmt(GCH) + 'x45°', 'CHAM.'], TXT.label, -1);
+      S.mreg = null;
+      S.leader([x0 + w - ch / 2, y0 + ch / 2], [x0 + w + 4, y0 + ch + 10], [fmt(GCH) + 'x45°', 'CHAM.'], TXT.label, 1);
       S.text([x0 + w / 2, y0 - 11], 'QTY :- ' + v.qty + ' Nos.', TXT.label, 'C');
       S.balloon(null, [x0 + w / 2 + 14, y0 - 10], S.pno('fg:' + v.w));
       S.title([x0 + w / 2, y0 - 17], 'DETAILS OF GUSSET', 3.5);
@@ -579,13 +582,11 @@ function stage2(S, dd, report) {
     // shell walls (below and above), rings (each T thick, meeting at the joint), gusset outline, bolt centre line
     S.rect(X(rsB - zB.t), Y(-hh), X(rsB), Y(-T), LW.med); S.rect(X(rsT - zT.t), Y(T), X(rsT), Y(hh), LW.med);
     S.rect(X(rsB - zB.t), Y(-T), X(ro), Y(0), LW.med); S.rect(X(rsT - zT.t), Y(0), X(ro), Y(T), LW.med);
-    S.annot(() => {
-      for (const sg of [-1, 1]) {                                                        // flange gussets (not in the model)
-        const rs = sg < 0 ? rsB : rsT;
-        S.poly([[X(rs), Y(sg * T)], [X(rs), Y(sg * (T + GH))], [X(rs + GTOP), Y(sg * (T + GH))], [X(ro - GCLR), Y(sg * (T + GCH))], [X(ro - GCLR), Y(sg * T)]], false, LW.thin);
-      }
-      S.line([X(f0.pcd / 2), Y(-T - 6)], [X(f0.pcd / 2), Y(T + 6)], LW.thin, 'center');
-    });
+    for (const sg of [-1, 1]) {                                                          // flange gussets (in the model)
+      const rs = sg < 0 ? rsB : rsT;
+      S.poly([[X(rs + GCH), Y(sg * T)], [X(ro - GCLR), Y(sg * T)], [X(ro - GCLR), Y(sg * (T + GCH))], [X(rs + GTOP), Y(sg * (T + GH))], [X(rs), Y(sg * (T + GH))], [X(rs), Y(sg * (T + GCH))]], true, LW.thin);
+    }
+    S.annot(() => S.line([X(f0.pcd / 2), Y(-T - 6)], [X(f0.pcd / 2), Y(T + 6)], LW.thin, 'center'));
     S.dim([X(ro), Y(0)], [X(ro), Y(T)], 'v', X(ro) + 6, 'T/2', { sym: true });
     S.dim([X(ro), Y(-T)], [X(ro), Y(T)], 'v', X(ro) + 12, 'T THK', { sym: true });
     S.mreg = null;
@@ -874,19 +875,24 @@ function stage3(S, dd, report, opts, elev) {
       S.group('pplan' + planPlats.indexOf(PP));
       const c = [295, 798];
       const op = opening ? ladderOpening(dd, Lp.rout) : null;
-      if (Lp.part) partPlan(c, op); else {
+      // in SOLIDWORKS: the platform sub-assembly seen from above, turned as the elevation is seen (0 deg on the left),
+      // hidden members shown dashed
+      const pv = 'pp' + planPlats.indexOf(PP);
+      S.mreg = pv;
+      S.modelView({ name: pv, file: '@P:' + fmt(p.el, 3), orient: 'plan', p: c, el: p.el * 1000, n, rot: 'elev', hlv: true });
+      if (Lp.part) { S.mreg = null; partPlan(c, op); } else {
       if (op && op.gap) S.arc(c, Lp.rout * k, math(aL) + op.gap[1], math(aL) + op.gap[0] + 360, LW.med);
       else S.circle(c, Lp.rout * k, LW.med);
       if (op) for (const run of op.runs) S.poly(run.map((q) => polar(c, k, aL, q[0], q[1])), !op.gap, LW.med);
       S.circle(c, (Lp.rout - PLT.chB) * k, LW.thin, 'hidden');                     // ring channel flange
-      S.circle(c, Lp.rs * k, LW.thick);                                            // shell
       S.poly(radAngles.map((d) => polar(c, k, d, Lp.rh)), true, LW.thin, 'hidden');  // hexagon, corners on the radials
       for (const d of radAngles) {
         for (const s of [-PLT.chB / 2, PLT.chB / 2]) S.line(polar(c, k, d, Lp.rs + 2, s), polar(c, k, d, Lp.rout - PLT.chTw, s), LW.thin, 'hidden');
         S.circle(polar(c, k, d, Lp.rpost), Math.max(0.5, PLT.p32 / 2 * k), LW.med);      // handrail post
       }
       const e = Lp.rout * k + 7;
-      for (const d of [0, 90]) S.line(polar(c, 1, d, -e), polar(c, 1, d, e), LW.thin, 'center');
+      S.annot(() => { for (const d of [0, 90]) S.line(polar(c, 1, d, -e), polar(c, 1, d, e), LW.thin, 'center'); });
+      S.annot(() => S.circle(c, Lp.rs * k, LW.thick));                          // the shell (not part of the platform)
       for (const d of [0, 90, 180, 270]) { const q = polar(c, 1, d, e + 3.5); S.text([q[0], q[1] - 1.2], d + '°', TXT.label, 'C'); }
       // angles between the radials: the two beside the ladder and one more
       const r1 = (Lp.rh + Lp.rout) / 2 * k;
@@ -901,6 +907,7 @@ function stage3(S, dd, report, opts, elev) {
       }
       S.dim([c[0] - Lp.rs * k, c[1]], [c[0] + Lp.rs * k, c[1]], 'h', c[1] - 3, 'Ø' + fmt(Math.round(Lp.rs * 2)) + ' OD', { noExt: true });
       S.dim([c[0] - Lp.rout * k, c[1]], [c[0] + Lp.rout * k, c[1]], 'h', c[1] - Lp.rout * k - 16, 'Ø' + fmt(p.od));
+      S.mreg = null;
       const rq = polar(c, k, (radAngles[4] + radAngles[5]) / 2, (Lp.rh + Lp.rout) / 2);
       S.leader(polar(c, k, radAngles[1], (Lp.rh + Lp.rout) / 2 + 60), [c[0] + Lp.rout * k + 2, c[1] + Lp.rout * k * 0.85],
         [PLT.radials + ' NOS. ISMC 100 RADIAL', 'ISMC 100 HEXAGON & RING'], TXT.label, 1, [S.pno('radial:' + p.el.toFixed(3)), S.pno('hex:' + p.el.toFixed(3)), S.pno('ring')]);
@@ -961,7 +968,11 @@ function stage3(S, dd, report, opts, elev) {
       S.group('pelev');
       const ne = pickScale(p.od + 300, 140), ke = 1 / ne, cx = 660, yd = 808, X = (r) => cx + r * ke, Yv = (v) => yd + v * ke;
       const top = Yv(PLT.railH) + 12, bot = Yv(Lp.yL) - 8;
-      S.line([cx, bot - 2], [cx, top + 2], LW.thin, 'center');
+      // in SOLIDWORKS: the platform sub-assembly seen as the elevation is (deck top on the drawn line); the knee braces
+      // and their cleats are not in the model and stay drawn
+      S.mreg = 'pe';
+      S.modelView({ name: 'pe', file: '@P:' + fmt(p.el, 3), orient: 'elev', p: [cx, yd], el: p.el * 1000, n: ne });
+      S.annot(() => S.line([cx, bot - 2], [cx, top + 2], LW.thin, 'center'));
       for (const sg of [-1, 1]) {
         S.line([X(sg * Lp.rs), bot], [X(sg * Lp.rs), Yv(-PLT.deckT - PLT.chD)], LW.thin, 'hidden');
         S.line([X(sg * Lp.rs), Yv(0)], [X(sg * Lp.rs), top], LW.thin, 'hidden');
@@ -969,7 +980,8 @@ function stage3(S, dd, report, opts, elev) {
         S.line([X(sg * Lp.rs), Yv(-PLT.deckT - PLT.chD)], [X(sg * (Lp.rout - PLT.chB)), Yv(-PLT.deckT - PLT.chD)], LW.thin);   // radial
         for (const o of [-1, 1]) S.line([X(sg * Lp.rpost) + o * PLT.p32 / 2 * ke, Yv(0)], [X(sg * Lp.rpost) + o * PLT.p32 / 2 * ke, Yv(PLT.railH - PLT.p32 / 2)], LW.thin);
         S.rect(X(sg * Lp.rout), Yv(0), X(sg * (Lp.rout + PLT.toeT)), Yv(PLT.toeH), LW.thin);   // toe flat
-        // knee brace (centre line and the angle's edges), cleats
+        // knee brace (centre line and the angle's edges), cleats: not modelled, kept drawn
+        S.ann++;
         const a = [X(sg * Lp.rL), Yv(Lp.yL)], b2 = [X(sg * Lp.rU), Yv(Lp.yU)], ux = (b2[0] - a[0]), uy = (b2[1] - a[1]), ln = Math.hypot(ux, uy);
         const u = [ux / ln, uy / ln], nn = [-u[1], u[0]], ex = B.end * ke, hw = 37.5 * ke;
         const A0 = [a[0] - u[0] * ex, a[1] - u[1] * ex], A1 = [b2[0] + u[0] * ex, b2[1] + u[1] * ex];
@@ -977,23 +989,27 @@ function stage3(S, dd, report, opts, elev) {
         S.poly([[A0[0] + nn[0] * hw, A0[1] + nn[1] * hw], [A1[0] + nn[0] * hw, A1[1] + nn[1] * hw], [A1[0] - nn[0] * hw, A1[1] - nn[1] * hw], [A0[0] - nn[0] * hw, A0[1] - nn[1] * hw]], true, LW.med);
         S.rect(X(sg * Lp.rs), Yv(Lp.yL - B.cleatH / 2), X(sg * (Lp.rs + B.padT + B.cleatW)), Yv(Lp.yL + B.cleatH / 2), LW.thin);
         S.rect(X(sg * (Lp.rout - PLT.chB - B.cleatW)), Yv(-PLT.deckT - PLT.chD - B.cleatH), X(sg * (Lp.rout - PLT.chB)), Yv(-PLT.deckT - PLT.chD), LW.thin);
+        S.ann--;
       }
       S.line([X(-Lp.rout), Yv(0)], [X(Lp.rout), Yv(0)], LW.med); S.line([X(-Lp.rout), Yv(-PLT.deckT)], [X(Lp.rout), Yv(-PLT.deckT)], LW.thin);
       for (const [v, d] of [[PLT.railH - PLT.p32 / 2, PLT.p32], [PLT.midH, PLT.p20]]) for (const o of [-1, 1]) S.line([X(-Lp.rpost), Yv(v + o * d / 2)], [X(Lp.rpost), Yv(v + o * d / 2)], LW.thin);
       // markers X and Z on the right brace
       const mX = [X(Lp.rL), Yv(Lp.yL)], mZ = [X(Lp.rU), Yv(Lp.yU)];
+      S.ann++;
       S.circle(mX, 4, LW.thin, 'hidden'); S.text([mX[0] + 5, mX[1] - 6], 'X', 3.2, 'L');
       S.circle(mZ, 4, LW.thin, 'hidden'); S.text([mZ[0] - 6, mZ[1] - 9], 'Z', 3.2, 'R');
       S.angleMark(mX, 10, 0, PLT.brace.angle, PLT.brace.angle + '°');
       const mY = [X(-Lp.rs) - 1.5, Yv(-PLT.deckT - PLT.chD / 2)];
       S.circle(mY, 4, LW.thin, 'hidden'); S.text([mY[0] - 5, mY[1] + 5], 'Y', 3.2, 'R');
       S.line(mX, [mX[0] + 12, mX[1]], LW.thin);
+      S.ann--;
       // dimensions
       S.dim([X(-Lp.rs), top - 4], [X(Lp.rs), top - 4], 'h', top + 2, 'Ø' + fmt(Math.round(Lp.rs * 2)) + ' OD', { noExt: true });
       const xl = X(-Lp.rout) - 6;
       S.dim([X(-Lp.rout), Yv(0)], [X(-Lp.rout), Yv(PLT.railH)], 'v', xl - 7, fmt(PLT.railH));
       S.dim([X(-Lp.rout), Yv(0)], [X(-Lp.rout), Yv(PLT.midH)], 'v', xl, fmt(PLT.midH));
       S.dim([X(Lp.rout), Yv(-PLT.deckT - PLT.chD)], [X(Lp.rout), Yv(0)], 'v', X(Lp.rout) + 6, fmt(PLT.deckT + PLT.chD), { low: true });
+      S.mreg = null;
       const mb = [(mX[0] + mZ[0]) / 2, (mX[1] + mZ[1]) / 2];
       S.leader(mb, [X(Lp.rout) + 4, Yv(Lp.yL) - 4], ['ISA 75X75X5 KNEE BRACE', fmt(Lp.braceL) + ' C/C HOLES'], TXT.label, 1, [S.pno('brace:' + p.el.toFixed(3))]);
       S.leader([X(Lp.rpost) + PLT.p32 / 2 * ke, Yv(PLT.railH * 0.75)], [X(Lp.rout) + 8, Yv(PLT.railH * 0.85)], ['32 NB POST & TOP RAIL', '20 NB MID RAIL'], TXT.label, 1, [S.pno('post'), S.pno('toprail'), S.pno('midrail')]);
@@ -1142,7 +1158,11 @@ function stage3(S, dd, report, opts, elev) {
     S.group('lplan');
     const L = STD.ladder, { rmax, Rl } = ladderRl(dd), kk = 1 / 10, x0 = 236, y0 = 545, xs = (r) => x0 + (r - rmax) * kk, ys = (s) => y0 + s * kk;
     const rc = Rl + L.hoopLeg, LegT = 5;
-    S.arc([xs(0), y0], rmax * kk, -9, 9, LW.thick);                                     // shell
+    // in SOLIDWORKS: the lowest ladder flight seen from above (hoops, stiles, rungs and brackets lie over each other),
+    // turned so the ladder stands out to the right as drawn
+    S.annot(() => S.arc([xs(0), y0], rmax * kk, -9, 9, LW.thick));                     // shell (not part of the ladder)
+    S.mreg = 'lp';
+    S.modelView({ name: 'lp', file: '@L:1', orient: 'plan', p: [xs(0), y0], el: 0, n: 10, rot: 'out' });
     for (const sg of [-1, 1]) {
       const t0 = sg * L.rungL / 2, t2 = sg * (L.rungL / 2 + L.legL), r1 = Rl - L.legL / 2, r2 = Rl + L.legL / 2;
       S.poly([[xs(r1), ys(t0)], [xs(r2), ys(t0)], [xs(r2), ys(t2)], [xs(r2 - LegT), ys(t2)], [xs(r2 - LegT), ys(sg * (L.rungL / 2 + LegT))], [xs(r1), ys(sg * (L.rungL / 2 + LegT))]], true, LW.med);
@@ -1156,12 +1176,13 @@ function stage3(S, dd, report, opts, elev) {
       const t = a * Math.PI / 180, r = L.hoopR - L.flatT, p = [xs(rc) + r * kk * Math.cos(t), y0 + r * kk * Math.sin(t)];
       S.line([p[0] - Math.sin(t) * 2.5, p[1] + Math.cos(t) * 2.5], [p[0] + Math.sin(t) * 2.5, p[1] - Math.cos(t) * 2.5], LW.med);
     }
-    S.line([xs(rmax) - 4, y0], [xs(rc + L.hoopR) + 4, y0], LW.thin, 'center');
+    S.annot(() => S.line([xs(rmax) - 4, y0], [xs(rc + L.hoopR) + 4, y0], LW.thin, 'center'));
     const yt = ys(L.hoopR) + 6;
     S.dim([xs(rmax), y0], [xs(Rl), y0], 'h', yt, fmt(L.standOff));
     S.dim([xs(Rl), y0], [xs(rc), y0], 'h', yt, fmt(L.hoopLeg));
     S.dim([xs(rc + L.hoopR), ys(-L.hoopR)], [xs(rc + L.hoopR), ys(L.hoopR)], 'v', xs(rc + L.hoopR) + 6, fmt(2 * L.hoopR));
     S.dim([xs(Rl), ys(-L.rungL / 2)], [xs(Rl), ys(L.rungL / 2)], 'v', xs(Rl) + 9, fmt(L.rungL));
+    S.mreg = null;
     S.leader([xs(rc) + L.hoopR * kk * Math.cos(-0.6), y0 + L.hoopR * kk * Math.sin(-0.6)], [xs(rc + L.hoopR) + 8, ys(-L.hoopR) - 8], ['R' + fmt(L.hoopR) + ' HOOP ISF 50 X 6', 'CAGE VERTICAL ISF 50 X 6 (3 NOS.)'], TXT.label, 1, [S.pno('hoop'), S.pno('vertical')]);
     S.leader([xs(Rl - L.legL / 2 - 30), ys(-L.rungL / 2 - L.legL + 3)], [xs(Rl - L.legL / 2), ys(-L.hoopR) - 8], ['BRACKET ISA 75X75X5 @ ' + fmt(L.bracketPitch)], TXT.label, 1, [S.pno('bracket')]);
     S.leader([xs(Rl + L.legL / 2), ys(L.rungL / 2 + L.legL - 3)], [xs(rmax) - 2, ys(L.hoopR) + 4], ['STILE ISA 75X75X5'], TXT.label, -1, [S.pno('stile')]);
@@ -1799,10 +1820,13 @@ function stage5(S, dd, report, opts, elev) {
   S.group('manhole');
   {
     const k = 1 / 10, c = [0, 0], X = (v) => c[0] + v * k, Yv = (v) => c[1] + v * k;
+    // in SOLIDWORKS: the manhole sub-assembly seen from the front (as on the elevation), centred where it is drawn
+    S.mreg = 'mh';
+    S.modelView({ name: 'mh', file: 'Manhole.SLDASM', orient: 'elev', p: c, box: [0.5, 0.5], n: 10 });
     S.rect(X(-M.fw / 2), Yv(-M.fh / 2), X(M.fw / 2), Yv(M.fh / 2), LW.med);
     S.rect(X(-M.w / 2), Yv(-M.h / 2), X(M.w / 2), Yv(M.h / 2), LW.thin, 'hidden');
     for (const hx of [-M.px, 0, M.px]) for (const hy of [-M.py, 0, M.py]) if (hx || hy) S.circle([X(hx), Yv(hy)], M.hole / 2 * k, LW.thin);
-    S.line([X(0), Yv(-M.fh / 2) - 3], [X(0), Yv(M.fh / 2) + 3], LW.thin, 'center'); S.line([X(-M.fw / 2) - 3, Yv(0)], [X(M.fw / 2) + 3, Yv(0)], LW.thin, 'center');
+    S.annot(() => { S.line([X(0), Yv(-M.fh / 2) - 3], [X(0), Yv(M.fh / 2) + 3], LW.thin, 'center'); S.line([X(-M.fw / 2) - 3, Yv(0)], [X(M.fw / 2) + 3, Yv(0)], LW.thin, 'center'); });
     S.dim([X(-M.fw / 2), Yv(M.fh / 2)], [X(M.fw / 2), Yv(M.fh / 2)], 'h', Yv(M.fh / 2) + 11, fmt(M.fw));
     S.dim([X(-M.w / 2), Yv(M.h / 2)], [X(M.w / 2), Yv(M.h / 2)], 'h', Yv(M.fh / 2) + 5, M.w + ' I/S');
     S.dim([X(-M.fw / 2), Yv(-M.fh / 2)], [X(-M.fw / 2), Yv(M.fh / 2)], 'v', X(-M.fw / 2) - 11, fmt(M.fh));
@@ -1811,6 +1835,7 @@ function stage5(S, dd, report, opts, elev) {
     S.dim([X(M.fw / 2), Yv(-M.py)], [X(M.fw / 2), Yv(M.py)], 'v', X(M.fw / 2) + 5, M.py + ' X 2 = ' + 2 * M.py);
     S.leader([X(M.px), Yv(-M.py)], [X(M.fw / 2) + 4, Yv(-M.fh / 2) - 9], ['8 NOS Ø' + M.hole + ' HOLES'], TXT.label, 1, [P('m16bolt'), P('pnut'), P('pwasher')]);
     S.balloon([X(-M.fw / 2 + 40), Yv(M.fh / 2 - 40)], [X(-M.fw / 2) - 4, Yv(M.fh / 2) + 8], [P('mhcover')]);
+    S.mreg = null;
     // section beside it: shell, frame plates projecting 150, door 12 THK
     const sx = X(M.fw / 2) + 34;
     S.line([sx, Yv(-M.fh / 2) - 4], [sx, Yv(-M.h / 2)], LW.med); S.line([sx, Yv(M.h / 2)], [sx, Yv(M.fh / 2) + 4], LW.med);
@@ -1928,6 +1953,9 @@ function stage5(S, dd, report, opts, elev) {
   {
     const k = 1 / 20, x = (r) => r * k, tg = Math.tan(ACC.canopy.angle * Math.PI / 180);
     const yr = cg.rim * k, ya = cg.apex * k;
+    // in SOLIDWORKS: the canopy sub-assembly seen as on the elevation, the top of the shell on the drawn line
+    S.mreg = 'cn';
+    S.modelView({ name: 'cn', file: 'Canopy.SLDASM', orient: 'elev', p: [0, 0], el: dd.totalHeight * 1000, n: 20 });
     S.poly([[x(-cg.D / 2), yr], [0, ya], [x(cg.D / 2), yr]], false, LW.med);
     S.line([x(-cg.D / 2), yr], [x(cg.D / 2), yr], LW.thin, 'hidden');
     for (const sg of [-1, 1]) {
@@ -1935,13 +1963,14 @@ function stage5(S, dd, report, opts, elev) {
       S.line([x(sg * (cg.rs - 6)), -ACC.canopy.legDown * k - 15], [x(sg * (cg.rs - 6)), 0], LW.thin, 'hidden');
       S.rect(x(sg * cg.rs), -ACC.canopy.legDown * k, x(sg * (cg.rs + 8)), yr + (cg.D / 2 - cg.rs) * tg * k, LW.thin);
     }
-    S.line([x(-cg.rs), 0], [x(cg.rs), 0], LW.med);
-    S.line([0, -ACC.canopy.legDown * k - 18], [0, ya + 4], LW.thin, 'center');
+    S.annot(() => S.line([0, -ACC.canopy.legDown * k - 18], [0, ya + 4], LW.thin, 'center'));
+    S.annot(() => S.line([x(-cg.rs), 0], [x(cg.rs), 0], LW.med));   // top of the shell (not part of the canopy)
     S.dim([x(-cg.D / 2), yr], [x(cg.D / 2), yr], 'h', yr - 6, fmt(cg.D));
     S.dim([x(cg.D / 2), 0], [x(cg.D / 2), yr], 'v', x(cg.D / 2) + 6, fmt(cg.rim));
     S.dim([x(cg.D / 2), -ACC.canopy.legDown * k], [x(cg.D / 2), 0], 'v', x(cg.D / 2) + 6, fmt(ACC.canopy.legDown), { low: true });
     S.dim([x(-cg.rs), 0], [x(cg.rs), 0], 'h', -5, fmt(cg.id) + ' ID', { noExt: true });
     S.angleMark([x(cg.D / 2), yr], 14, 180 - ACC.canopy.angle, 180, ACC.canopy.angle + '°');
+    S.mreg = null;
     S.leader([x(-cg.D / 4), (yr + ya) / 2], [x(-cg.D / 2) - 4, ya], ['SLANT ' + cg.slant, ACC.canopy.t + ' THK'], TXT.label, -1, [P('canopy')]);
     S.leader([x(cg.rs + 4), yr * 0.5], [x(cg.D / 2) + 14, yr + 10], [ACC.canopy.legs + ' NOS. FLAT 75 x 8', cg.legL + ' LG.'], TXT.label, 1, [P('canleg')]);
     S.title([0, -ACC.canopy.legDown * k - 26], "DETAILS-F (CANOPY)", 4.5);
