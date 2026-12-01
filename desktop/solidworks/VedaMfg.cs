@@ -1005,9 +1005,12 @@ public static class VedaMfg
             return false;
         }
         try { dim.SetPrecision3(m.Groups[2].Value.Contains(".") ? 1 : 0, 0, 0, 0); } catch (Exception) { }
-        // Veda's words round the linked value; SOLIDWORKS' own diameter sign on a circle seen edge-on is turned off
-        try { if (dim.Diametric) dim.Diametric = false; } catch (Exception) { }
-        dim.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, m.Groups[1].Value);
+        // Veda's words round the linked value (a diameter dimension brings its own sign: Veda's is left off)
+        bool diaDim = false;
+        try { diaDim = dim.Type2 == (int)swDimensionType_e.swDiameterDimension; } catch (Exception) { }
+        string pre = m.Groups[1].Value;
+        if (diaDim) pre = pre.Replace("Ø", "").TrimStart();
+        dim.SetText((int)swDimensionTextParts_e.swDimensionTextPrefix, pre);
         dim.SetText((int)swDimensionTextParts_e.swDimensionTextSuffix, m.Groups[3].Value);
         // a diameter sign SOLIDWORKS put into any text part of an edge-on circle's dimension is taken out
         try

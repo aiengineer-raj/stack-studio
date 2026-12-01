@@ -1162,11 +1162,11 @@ function stage3(S, dd, report, opts, elev) {
     // turned so the ladder stands out to the right as drawn
     S.annot(() => S.arc([xs(0), y0], rmax * kk, -9, 9, LW.thick));                     // shell (not part of the ladder)
     S.mreg = 'lp';
-    S.modelView({ name: 'lp', file: '@L:1', orient: 'plan', p: [xs(0), y0], el: 0, n: 10, rot: 'out' });
+    S.modelView({ name: 'lp', file: '@L:1', orient: 'plan', p: [xs(0), y0], el: 0, n: 10, rot: 'out', hide: ['Ladder bracket'] });
     for (const sg of [-1, 1]) {
       const t0 = sg * L.rungL / 2, t2 = sg * (L.rungL / 2 + L.legL), r1 = Rl - L.legL / 2, r2 = Rl + L.legL / 2;
       S.poly([[xs(r1), ys(t0)], [xs(r2), ys(t0)], [xs(r2), ys(t2)], [xs(r2 - LegT), ys(t2)], [xs(r2 - LegT), ys(sg * (L.rungL / 2 + LegT))], [xs(r1), ys(sg * (L.rungL / 2 + LegT))]], true, LW.med);
-      S.rect(xs(rmax + 1), ys(t0 + sg * (L.legL - LegT)), xs(r1), ys(t2), LW.thin);   // bracket
+      S.annot(() => S.rect(xs(rmax + 1), ys(t0 + sg * (L.legL - LegT)), xs(r1), ys(t2), LW.thin));   // bracket (one drawn: the model's lie over each other at every length)
       S.line([xs(Rl), ys(sg * L.hoopR)], [xs(rc), ys(sg * L.hoopR)], LW.med);       // hoop legs
       S.line([xs(Rl), ys(sg * (L.hoopR - L.flatT))], [xs(rc), ys(sg * (L.hoopR - L.flatT))], LW.thin);
     }
