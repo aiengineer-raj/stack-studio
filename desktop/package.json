@@ -10,7 +10,8 @@
     "prepare-app": "node prepare.js",
     "start": "node prepare.js && electron .",
     "test": "node prepare.js && node test-desktop.js",
-    "dist": "node prepare.js && electron-builder --win nsis --x64 --publish never"
+    "dist": "node prepare.js && electron-builder --win nsis --x64 --publish never",
+    "dist-mac": "node prepare.js && electron-builder --mac dmg --arm64 --x64 --publish never"
   },
   "devDependencies": {
     "@fontsource/archivo": "5.3.0",
@@ -31,11 +32,21 @@
       "preload.js",
       "app/**/*",
       "package.json",
-      "build/icon.png"
+      "build/icon.png",
+      "build/icon-mac.png"
     ],
     "win": {
       "target": "nsis",
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "fileAssociations": [
+        {
+          "ext": "stack",
+          "name": "StackStudio.Design",
+          "description": "Stack Studio design",
+          "role": "Editor",
+          "icon": "build/icon.ico"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -48,15 +59,6 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
     },
-    "fileAssociations": [
-      {
-        "ext": "stack",
-        "name": "StackStudio.Design",
-        "description": "Stack Studio design",
-        "role": "Editor",
-        "icon": "build/icon.ico"
-      }
-    ],
     "publish": null,
     "extraResources": [
       {
@@ -71,6 +73,35 @@
           "mfg/accessories.js"
         ]
       }
-    ]
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon-mac.png",
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "fileAssociations": [
+        {
+          "ext": "stack",
+          "name": "Stack Studio design",
+          "description": "Stack Studio design",
+          "role": "Editor"
+        }
+      ]
+    },
+    "dmg": {
+      "artifactName": "Stack-Studio-${version}-mac-${arch}.${ext}",
+      "title": "Stack Studio ${version}"
+    },
+    "afterPack": "build/after-pack.js"
   }
 }

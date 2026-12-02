@@ -1,0 +1,36 @@
+# Stack Studio for macOS: builds the .dmg installers (Apple Silicon and Intel) on a GitHub Mac.
+# Run from the Actions tab (Run workflow) or by pushing a tag mac-v*. The installers are attached to the run.
+name: Mac build
+on:
+  workflow_dispatch:
+  push:
+    tags: ['mac-v*']
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Assemble the page
+        run: python3 assemble.py
+      - name: Install
+        working-directory: desktop
+        run: npm ci
+      - name: Build the desktop page
+        working-directory: desktop
+        run: node prepare.js
+      - name: Package (dmg, arm64 and x64)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stack-studio-mac
+          path: desktop/dist/*.dmg
+          retention-days: 30

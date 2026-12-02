@@ -738,9 +738,33 @@ async function hostCall(name, arg) {
 
 /* ---------- Menu ---------- */
 
+const IS_MAC = process.platform === 'darwin';
+
 function buildMenu() {
   const recent = recentFiles();
+  // SOLIDWORKS runs on Windows only: on a Mac the menu says so instead of offering a build that cannot run
+  const swMenu = process.platform === 'win32'
+    ? [
+        { id: 'sw-model', label: 'Build chimney model in SOLIDWORKS...', enabled: !swBusy, click: buildSolidWorksModel },
+        { id: 'sw-templates', label: 'Install Veda drawing templates in SOLIDWORKS...', enabled: !swBusy, click: installVedaTemplates }
+      ]
+    : [
+        { label: 'SOLIDWORKS runs on Windows only', enabled: false },
+        { label: 'How to build this design in SOLIDWORKS...', click: solidWorksElsewhere }
+      ];
   const template = [
+    // macOS: the first menu is the application menu (About, Hide, Quit)
+    ...(IS_MAC ? [{
+      label: app.name,
+      submenu: [
+        { label: 'About Stack Studio', click: about },
+        { type: 'separator' },
+        { role: 'services' }, { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    }] : []),
     {
       label: '&File',
       submenu: [
@@ -760,8 +784,7 @@ function buildMenu() {
         { type: 'separator' },
         { id: 'word', label: 'Export &Word report...', click: () => askPage('word').catch(() => {}) },
         { id: 'print', label: '&Print report...', accelerator: 'CmdOrCtrl+P', click: () => win && pageReady && win.webContents.send('page-command', 'print', 0) },
-        { type: 'separator' },
-        { label: 'E&xit', role: 'quit' }
+        ...(IS_MAC ? [] : [{ type: 'separator' }, { label: 'E&xit', role: 'quit' }])
       ]
     },
     { role: 'editMenu' },
@@ -774,10 +797,7 @@ function buildMenu() {
     },
     {
       label: 'Solid&Works',
-      submenu: [
-        { id: 'sw-model', label: 'Build chimney model in SOLIDWORKS...', enabled: !swBusy, click: buildSolidWorksModel },
-        { id: 'sw-templates', label: 'Install Veda drawing templates in SOLIDWORKS...', enabled: !swBusy, click: installVedaTemplates }
-      ]
+      submenu: swMenu
     },
     {
       label: '&View',
@@ -800,6 +820,18 @@ function buildMenu() {
 }
 
 /* ---------- Window ---------- */
+
+// On a Mac: how a design made here gets its SOLIDWORKS model and drawings
+function solidWorksElsewhere() {
+  dialog.showMessageBox(win || undefined, {
+    type: 'info',
+    title: 'SOLIDWORKS',
+    message: 'SOLIDWORKS runs on Windows only.',
+    detail: 'Save this design (File > Save), then open the .stack.json file in Stack Studio on a Windows PC that has ' +
+      'SOLIDWORKS and use SolidWorks > Build chimney model in SOLIDWORKS. The design, checks and reports are the same ' +
+      'on both. Stack Studio for Windows can also run inside Windows on this Mac (for example under Parallels Desktop).'
+  });
+}
 
 function fileFromArgs(argv) {
   return argv.slice(1).find((a) => !a.startsWith('-') && /\.(stack|json)$/i.test(a) && fs.existsSync(a)) || null;
@@ -851,6 +883,13 @@ function createWindow() {
 }
 
 /* ---------- Start-up ---------- */
+
+// macOS: a design double-clicked in Finder (or dropped on the Dock icon) comes as an event, not in argv
+app.on('open-file', (e, file) => {
+  e.preventDefault();
+  if (win && pageReady) openRecent(file);
+  else pendingOpen = file;
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -918,7 +957,7 @@ if (!app.requestSingleInstanceLock()) {
       if (w) { waiting.delete(id); w.resolve(payload); }
     });
 
-    pendingOpen = fileFromArgs(process.argv);
+    pendingOpen = pendingOpen || fileFromArgs(process.argv);
     buildMenu();
     createWindow();
   });

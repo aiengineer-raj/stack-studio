@@ -257,10 +257,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 6b. SOLIDWORKS link: the page hands over the analysed shell and flanges; data file, material library and the
   //     expected masses are right (expected shell + rings + holes must equal the engine's own bill of materials)
-  const swMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-model'); return m ? m.label : ''; });
-  check('SolidWorks menu has "Build chimney model"', /Build chimney model/.test(swMenu), swMenu);
-  const tplMenu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu().getMenuItemById('sw-templates'); return m ? m.label : ''; });
-  check('SolidWorks menu has "Install Veda drawing templates"', /Veda drawing templates/.test(tplMenu), tplMenu);
+  // Windows: the build and template items; elsewhere (Mac, Linux test machine): a note that SOLIDWORKS is Windows only
+  const swItems = await app.evaluate(({ Menu }) => {
+    const top = Menu.getApplicationMenu().items.find((i) => /Solid/.test(i.label));
+    return top ? top.submenu.items.map((i) => i.label).join(' | ') : '';
+  });
+  if (process.platform === 'win32') {
+    check('SolidWorks menu has "Build chimney model"', /Build chimney model/.test(swItems), swItems);
+    check('SolidWorks menu has "Install Veda drawing templates"', /Veda drawing templates/.test(swItems), swItems);
+  } else {
+    check('SolidWorks menu says it runs on Windows only (this system: ' + process.platform + ')', /Windows only/.test(swItems) && !/Build chimney model/.test(swItems), swItems);
+    check('SolidWorks menu explains how to build elsewhere', /How to build this design in SOLIDWORKS/.test(swItems), swItems);
+  }
   const sw = await app.evaluate(async () => {
     const t = global.__stackDesktopTest;
     const cad = await t.askPage('shell-for-cad');
