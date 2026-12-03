@@ -4305,6 +4305,13 @@ public static class StackToSolidWorks
     static Frame eqFr;
     static readonly Dictionary<int, Feature> eqBase = new Dictionary<int, Feature>();   // axis (0 x, 1 y, 2 z) -> standard plane square to it
     static readonly List<string> eqLog = new List<string>();
+    static string eqGroup = "General";   // assembly group the next items belong to
+    static readonly Dictionary<string, object[]> eqInfo = new Dictionary<string, object[]>();   // body name -> group, base name, colour
+    static string EqUnique(string baseName)
+    {
+        if (!eqInfo.ContainsKey(baseName)) return baseName;
+        for (int k = 2; ; k++) if (!eqInfo.ContainsKey(baseName + " " + k)) return baseName + " " + k;
+    }
     static double[] EqAxis(int ax) { return ax == 0 ? eqFr.Ex : ax == 1 ? eqFr.Up : eqFr.En; }
     static double[] EqM(double x, double y, double z)
     {
@@ -4409,7 +4416,9 @@ public static class StackToSolidWorks
                     List<Body2> bodies = BodiesOf(ext);
                     for (int i = 0; i < bodies.Count; i++)
                     {
-                        try { bodies[i].Name = bodies.Count == 1 ? name : name + " " + (i + 1); } catch (Exception) { }
+                        string bn = EqUnique(name);
+                        try { bodies[i].Name = bn; } catch (Exception) { }
+                        eqInfo[bodies[i].Name ?? bn] = new object[] { eqGroup, name, color };
                         if (color != null)
                             try { bodies[i].MaterialPropertyValues2 = new double[] { color[0], color[1], color[2], 1, 1, 0.3, 0.3, color.Length > 3 ? color[3] : 0, 0 }; } catch (Exception) { }
                     }
@@ -4462,6 +4471,8 @@ public static class StackToSolidWorks
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         try { sw.CloseDoc(file); } catch (Exception) { }
         eqLog.Clear();
+        eqInfo.Clear();
+        eqGroup = "General";
         sw.CommandInProgress = true;
         NewPartCtx c;
         try
@@ -4490,11 +4501,128 @@ public static class StackToSolidWorks
             throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + ").");
         int nb = 0;
         try { object[] bs = ((PartDoc)md).GetBodies2((int)swBodyType_e.swSolidBody, false) as object[]; nb = bs == null ? 0 : bs.Length; } catch (Exception) { }
+        string asmFile = "";
+        try { asmFile = EqAssemble(sw, partTpl, md, file); }
+        catch (Exception ex) { eqLog.Add("ASSEMBLY NOT MADE: " + ex.Message + " | " + ex.StackTrace); }
         var o = new StringBuilder();
         foreach (string l in eqLog) o.AppendLine("NOTE|" + l);
         try { File.WriteAllText(Path.ChangeExtension(file, ".log.txt"), string.Join(System.Environment.NewLine, eqLog.ToArray()) + System.Environment.NewLine + nb + " bodies"); } catch (Exception) { }
-        o.Append("OK|Equipment model " + file + ", " + nb + " bodies" + (eqLog.Count > 0 ? ", " + eqLog.Count + " item(s) not made" : ""));
+        o.Append("OK|Equipment model " + (asmFile != "" ? asmFile + " (from " + file + ")" : file) + ", " + nb + " bodies" + (eqLog.Count > 0 ? ", " + eqLog.Count + " item(s) not made" : ""));
         return o.ToString();
+    }
+
+
+    // Every body of the many-body layout part becomes its own part (bodies that are the same piece moved straight share
+    // one part file), grouped into sub-assemblies (Foundation, Heater, ...) under one top assembly named after the part
+    // file without " - envelope". Parts keep the model's coordinates, so every component sits at the origin, fixed.
+    static string EqAssemble(ISldWorks sw, string partTpl, ModelDoc2 multi, string multiFile)
+    {
+        string asmTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
+        if (string.IsNullOrEmpty(asmTpl) || !File.Exists(asmTpl)) asmTpl = FindTemplate(sw, "asmdot");
+        if (asmTpl == null) throw new Exception("SOLIDWORKS has no assembly template.");
+        string dir = Path.GetDirectoryName(multiFile);
+        string stem = Path.GetFileNameWithoutExtension(multiFile).Replace(" - envelope", "");
+        string partsDir = Path.Combine(dir, "Parts");
+        Directory.CreateDirectory(partsDir);
+        var d = new Data(); d.Name = stem;
+        Frame fr = eqFr;
+        var groups = new List<string>();
+        var byGroup = new Dictionary<string, List<Inst>>();
+        var masters = new List<object[]>();   // body, file, base name
+        double[] probe = Unit(new[] { 0.37, 0.61, 0.70 }), probe2 = Unit(new[] { -0.52, 0.18, 0.83 });
+        var bodies = new List<Body2>();
+        foreach (object ob in (object[])((PartDoc)multi).GetBodies2((int)swBodyType_e.swSolidBody, false)) bodies.Add((Body2)ob);
+        char[] bad = Path.GetInvalidFileNameChars();
+        sw.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
+        sw.CommandInProgress = true;
+        try
+        {
+            foreach (Body2 b in bodies)
+            {
+                string bn = b.Name ?? "";
+                object[] info = eqInfo.ContainsKey(bn) ? eqInfo[bn] : new object[] { "General", bn, null };
+                string grp = (string)info[0], baseName = (string)info[1];
+                var color = info[2] as double[];
+                if (!byGroup.ContainsKey(grp)) { byGroup[grp] = new List<Inst>(); groups.Add(grp); }
+                double[] mp = (double[])b.GetMassProperties(1);
+                double[] c = new[] { mp[0], mp[1], mp[2] };
+                Inst found = null;
+                foreach (object[] m in masters)
+                {
+                    if ((string)m[2] != baseName) continue;
+                    var b0 = (Body2)m[0];
+                    double[] m0 = (double[])b0.GetMassProperties(1);
+                    if (Math.Abs(m0[3] / mp[3] - 1) > 1e-6) continue;
+                    double[] tr = null; bool ok = true;
+                    foreach (double[] dv in new[] { probe, probe2 })
+                    {
+                        double[] dd = Sub(Ext(b, dv), Ext(b0, dv));
+                        if (tr == null) tr = dd; else if (Math.Sqrt(Dot(Sub(dd, tr), Sub(dd, tr))) > 5e-4) ok = false;
+                    }
+                    double[] dc = Sub(c, new[] { m0[0], m0[1], m0[2] });
+                    if (!ok || Math.Sqrt(Dot(Sub(dc, tr), Sub(dc, tr))) > 5e-4) continue;
+                    found = new Inst((string)m[1], 0, Dot(dc, Unit(fr.Up)));
+                    found.Ta = Dot(dc, Unit(fr.Ex)); found.Tb = Dot(dc, Unit(fr.En));
+                    break;
+                }
+                if (found != null) { byGroup[grp].Add(found); continue; }
+                int same = 0;
+                foreach (object[] m in masters) if ((string)m[2] == baseName) same++;
+                string label = same == 0 ? baseName : baseName + " " + (same + 1);
+                string safe = new string(Array.ConvertAll(label.ToCharArray(), delegate (char ch) { return Array.IndexOf(bad, ch) >= 0 ? '-' : ch; }));
+                string pf = Path.Combine(partsDir, stem + " - " + safe + ".SLDPRT");
+                if (masters.Count > 0 && masters.Count % 12 == 0) Breathe(sw);
+                NewPartCtx pc = NewPart(sw, partTpl, fr);
+                var copy = (Body2)b.Copy();
+                Feature imp = ((PartDoc)pc.Doc).CreateFeatureFromBody3(copy, false, 0) as Feature;
+                if (imp == null) throw new Exception("SOLIDWORKS could not copy " + label + " into its own part.");
+                imp.Name = label;
+                foreach (Body2 nb2 in BodiesOf(imp)) { try { nb2.Name = label; } catch (Exception) { } }
+                if (color != null)
+                    try { pc.Doc.MaterialPropertyValues = new double[] { color[0], color[1], color[2], 1, 1, 0.3, 0.3, color.Length > 3 ? color[3] : 0, 0 }; } catch (Exception) { }
+                if (grp != "Foundation" && grp != "Clear spaces")
+                    try { ((PartDoc)pc.Doc).SetMaterialPropertyName2(pc.Doc.ConfigurationManager.ActiveConfiguration.Name, "SOLIDWORKS Materials", "Plain Carbon Steel"); } catch (Exception) { }
+                CustomPropertyManager pp = pc.Doc.Extension.get_CustomPropertyManager("");
+                Prop(pp, "Description", label);
+                Prop(pp, "Group", grp);
+                Prop(pp, "Source", "Thermax GA PZ C781 DG01-1 rev 1");
+                Prop(pp, "Made by", "Stack Studio");
+                pc.Doc.ForceRebuild3(false);
+                Quiet(pc.Doc, false);
+                int errors = 0, warnings = 0;
+                if (!pc.Doc.Extension.SaveAs3(pf, (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+                    throw new Exception("SOLIDWORKS could not save " + pf + " (error code " + errors + ").");
+                try { sw.CloseDoc(pc.Doc.GetTitle()); } catch (Exception) { }
+                masters.Add(new object[] { b, pf, baseName });
+                byGroup[grp].Add(new Inst(pf, 0, 0));
+            }
+        }
+        finally { sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART); }
+        // sub-assemblies, then the top assembly
+        var top = new List<Inst>();
+        var subDocs = new List<ModelDoc2>();
+        int n = 0;
+        foreach (string g in groups)
+        {
+            n++;
+            string gf = Path.Combine(dir, stem + " - " + n.ToString("00") + " " + g + ".SLDASM");
+            try { sw.CloseDoc(gf); } catch (Exception) { }
+            double gm;
+            subDocs.Add(BuildSubAssembly(sw, asmTpl, byGroup[g], gf, stem + " - " + g, d, out gm));
+            top.Add(new Inst(gf, 0, 0));
+        }
+        string tf = Path.Combine(dir, stem + ".SLDASM");
+        try { sw.CloseDoc(tf); } catch (Exception) { }
+        double tm;
+        ModelDoc2 ta = BuildSubAssembly(sw, asmTpl, top, tf, "Thermic fluid heater TPGi 20/8 - layout model (Thermax GA PZ C781 DG01-1 rev 1)", d, out tm);
+        foreach (ModelDoc2 sd in subDocs) { try { sw.CloseDoc(sd.GetTitle()); } catch (Exception) { } }
+        try { sw.CloseDoc(multi.GetTitle()); } catch (Exception) { }
+        try { ta.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swDisplayPlanes, false); } catch (Exception) { }
+        int e1 = 0; sw.ActivateDoc3(ta.GetTitle(), false, 0, ref e1);
+        ta.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        ta.ViewZoomtofit2();
+        eqLog.Add(masters.Count + " part files, " + groups.Count + " sub-assemblies: " + string.Join(", ", groups.ToArray()));
+        return tf;
     }
 
     static void EqHeater(ModelDoc2 doc)
@@ -4506,6 +4634,7 @@ public static class StackToSolidWorks
         const double R = 1.884 / 2;      // outer shell OD 1884
         double top = B + H;
 
+        eqGroup = "Foundation";
         // ---- Foundation (GA foundation plan; pads 200 high, blower pad 261) ----
         EqPrism(doc, 1, 0, B, "Foundation pad 1-3 (heater, OPH)", delegate (SketchManager sk, double v)
         {
@@ -4525,6 +4654,7 @@ public static class StackToSolidWorks
             foreach (double px in new[] { -2.351, -1.771 }) foreach (double pz in new[] { 3.345, 3.545 }) EqRect(sk, 1, v, px - 0.04, px + 0.04, pz - 0.04, pz + 0.04);
         }, concrete);
 
+        eqGroup = "Heater";
         // ---- Heater shell: OD 1884, 4579 high; plates 6 / 10 thk assumed (not on GA) ----
         EqCyl(doc, "Bottom plate (thk approx)", 1, 0, 0, 2 * R, 0, B, B + 0.010, steel);
         EqCyl(doc, "Outer shell OD 1884", 1, 0, 0, 2 * R, 2 * R - 0.012, B + 0.010, top - 0.010, shellC);
@@ -4543,6 +4673,7 @@ public static class StackToSolidWorks
                 EqCircle(sk, 2, v, 0, top + 0.120, 0.025);
             }, yellow);
 
+        eqGroup = "Handrail and ladder";
         // ---- Roof handrail 1000 high (GA 1004.6), posts 32 NB; rails as rings at the rail centre ----
         const double Rr = 0.980;
         for (int i = 0; i < 8; i++)
@@ -4564,6 +4695,7 @@ public static class StackToSolidWorks
         foreach (double yb in new[] { B + 1.5, B + 3.0, top - 0.3 })
             EqBox(doc, "Ladder bracket (approx)", Lx + 0.0325, -R + 0.020, yb - 0.030, yb + 0.030, -0.2575 - 0.005, -0.2575 + 0.005, yellow);
 
+        eqGroup = "Heater";
         // ---- Thermic fluid connections N1 / N2: coil header box, coil ends, headers, 150 NB CL 300 flanges ----
         double yN = B + 4.016;   // GA: 563 below the top of the shell
         EqBox(doc, "Coil header box (approx)", 0.750, 1.122, B + 3.741, B + 4.275, -0.600, 0.590, shellC);
@@ -4571,6 +4703,7 @@ public static class StackToSolidWorks
         {
             foreach (double zc in new[] { -0.428, -0.280, -0.132, 0.132, 0.280, 0.428 }) EqCircle(sk, 0, v, yN, zc, 0.0603 / 2);
         }, steel);
+        eqGroup = "Nozzles";
         EqCyl(doc, "N2 header 150 NB (TF outlet)", 2, 1.400, yN, 0.1683, 0, -0.714, -0.040, steel);
         EqCyl(doc, "N1 header 150 NB (TF inlet)", 2, 1.400, yN, 0.1683, 0, 0.040, 0.714, steel);
         EqFlange(doc, "N2 flange 150 NB CL300 SORF - TF outlet", 2, 1.400, yN, 0.318, 0, 0.2699, 12, 0.022, -0.750, -0.714, blue);
@@ -4591,6 +4724,7 @@ public static class StackToSolidWorks
             foreach (double zc in new[] { -0.370, 0.370 }) { EqCircle(sk, 0, v, yF - 0.065, zc, 0.007); EqCircle(sk, 0, v, yF + 0.065, zc, 0.007); }
         }, red);
 
+        eqGroup = "Gas train";
         // ---- Gas train at 1350 above the heater base, 1149 south of the centre; N13 main gas inlet 50 NB CL150 ----
         double yG = B + 1.350, zG = 1.149;
         EqCyl(doc, "Gas train pipe 50 NB", 0, yG, zG, 0.0603, 0, -0.850, 1.024, yellow);
@@ -4602,6 +4736,7 @@ public static class StackToSolidWorks
         EqBox(doc, "Gas filter / PRS (approx)", 0.495, 0.645, yG - 0.100, yG + 0.100, zG - 0.075, zG + 0.075, yellow);
         EqCyl(doc, "Gas line to burner (route approx)", 1, -0.850, zG, 0.0603, 0, yG - 0.030, top + 0.200, yellow);
 
+        eqGroup = "Blower";
         // ---- Combustion air blower on pad 2 (C/L of blower 885 west of the heater centre), motor, ARG assembly ----
         double yA = 0.261 + 0.480;
         EqCyl(doc, "Blower casing (approx)", 0, yA, 1.753, 0.840, 0, -1.010, -0.730, blue);
@@ -4609,6 +4744,7 @@ public static class StackToSolidWorks
         EqBox(doc, "Blower base frame (approx)", -1.100, -0.400, 0.261, 0.321, 1.380, 2.160, steel);
         EqBox(doc, "ARG assembly (approx)", -1.700, -1.340, B, B + 0.500, 1.570, 1.900, blue);
 
+        eqGroup = "OPH skid";
         // ---- OPH assembly (oil pre-heater) on pad 3: 1695 x 890 skid, 970 high (ref) ----
         EqPrism(doc, 1, B, B + 0.100, "OPH skid frame", delegate (SketchManager sk, double v)
         {
@@ -4619,11 +4755,13 @@ public static class StackToSolidWorks
         EqBox(doc, "OPH pump and motor (approx)", -2.718, -2.318, B + 0.100, B + 0.450, 2.509, 2.847, green);
         EqBox(doc, "OPH envelope 970 high (ref)", -2.963, -2.073, B + 0.100, B + 0.970, 1.152, 2.847, ghost);
 
+        eqGroup = "Fuel filter skid";
         // ---- Fuel filter on pad 6: two filters at 460 centres, 913 high ----
         EqBox(doc, "Fuel filter frame", -2.496, -1.626, B, B + 0.100, 3.325, 3.565, steel);
         foreach (double xf in new[] { -2.291, -1.831 })
             EqCyl(doc, "Fuel filter body (approx)", 1, xf, 3.445, 0.219, 0, B + 0.100, B + 0.913, green);
 
+        eqGroup = "Clear spaces";
         // ---- Clear spaces (transparent): coil removal above the roof (4980) and the coil lay-down space ----
         EqCyl(doc, "Coil removal space above heater 4980", 1, 0, 0, 2 * R, 0, top, top + 4.980, ghost);
         EqCyl(doc, "Coil removal lay-down space dia 1884", 1, -2.450, -0.428, 2 * R, 0, B, B + 0.050, ghost);
