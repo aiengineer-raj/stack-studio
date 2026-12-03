@@ -4297,8 +4297,341 @@ public static class StackToSolidWorks
         return l;
     }
 
+    // ---------------- Equipment envelope models (other than chimneys) ----------------
+    // Run when only.txt next to this source holds "equipment:<part file>": builds the Thermax TPGi 20/8 thermic fluid
+    // heater layout model from Thermax GA PZ C781 DG01-1 rev 1 as one multi-body part. Coordinates in metres: x east
+    // (right on the GA elevation), y up from FFL (0), z south (towards the viewer of the GA elevation); heater centre
+    // at x = z = 0. Dimensions from the GA; items the GA does not dimension are scaled from it and named "(approx)".
+    static Frame eqFr;
+    static readonly Dictionary<int, Feature> eqBase = new Dictionary<int, Feature>();   // axis (0 x, 1 y, 2 z) -> standard plane square to it
+    static readonly List<string> eqLog = new List<string>();
+    static double[] EqAxis(int ax) { return ax == 0 ? eqFr.Ex : ax == 1 ? eqFr.Up : eqFr.En; }
+    static double[] EqM(double x, double y, double z)
+    {
+        double[] r = new double[3];
+        for (int k = 0; k < 3; k++) r[k] = eqFr.O[k] + x * eqFr.Ex[k] + y * eqFr.Up[k] + z * eqFr.En[k];
+        return r;
+    }
+    // point with coordinate 'ax' = v, the other two (a, b) in x-y-z order
+    static double[] EqP(int ax, double v, double a, double b)
+    {
+        if (ax == 0) return EqM(v, a, b);
+        if (ax == 1) return EqM(a, v, b);
+        return EqM(a, b, v);
+    }
+    static void EqRect(SketchManager sk, int ax, double v, double a0, double a1, double b0, double b1)
+    {
+        PolyModel(sk, new[] { EqP(ax, v, a0, b0), EqP(ax, v, a1, b0), EqP(ax, v, a1, b1), EqP(ax, v, a0, b1) });
+    }
+    static void EqCircle(SketchManager sk, int ax, double v, double a, double b, double r)
+    {
+        double[] p = ToSketch(sk, EqP(ax, v, a, b));
+        sk.CreateCircleByRadius(p[0], p[1], 0, r);
+    }
+    static void EqPoly(SketchManager sk, int ax, double v, double[][] ab)
+    {
+        var m = new double[ab.Length][];
+        for (int i = 0; i < ab.Length; i++) m[i] = EqP(ax, v, ab[i][0], ab[i][1]);
+        PolyModel(sk, m);
+    }
+    // the standard plane square to each model axis, found by probing a sketch on each
+    static void EqFindPlanes(ModelDoc2 doc, List<Feature> planes)
+    {
+        eqBase.Clear();
+        foreach (Feature p in planes)
+        {
+            doc.ClearSelection2(true);
+            SelectPlane(doc, p);
+            SketchManager sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            if (sk.ActiveSketch != null)
+            {
+                for (int ax = 0; ax < 3; ax++)
+                {
+                    double[] o = ToSketch(sk, EqM(0, 0, 0)), u = ToSketch(sk, EqP(ax, 1, 0, 0));
+                    if (Math.Abs(Math.Abs(u[2] - o[2]) - 1) < 1e-6 && !eqBase.ContainsKey(ax)) eqBase[ax] = p;
+                }
+                sk.InsertSketch(true);
+                Feature e0 = Last(doc);
+                if (e0 != null && e0.GetTypeName2() == "ProfileFeature") Delete(doc, e0);
+            }
+        }
+        if (eqBase.Count != 3) throw new Exception("Could not find the three standard planes of the part template.");
+    }
+    // A prism square to axis 'ax' from lo to hi, its profile drawn by 'draw' (model coordinates, at v = lo). Separate
+    // bodies (no merge). The extent along the axis is checked on the body; the other plane side / direction is tried
+    // if it is wrong. 'color' = r, g, b (0..1) and transparency.
+    static Feature EqPrism(ModelDoc2 doc, int ax, double lo, double hi, string name, Action<SketchManager, double> draw, double[] color)
+    {
+        Feature basePl = eqBase[ax];
+        double[] dir = EqAxis(ax);
+        string tried = "";
+        foreach (int flip in new[] { 0, (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip })
+        {
+            Feature plane = basePl;
+            if (Math.Abs(lo) > 1e-9)
+            {
+                doc.ClearSelection2(true);
+                SelectPlane(doc, basePl);
+                doc.FeatureManager.InsertRefPlane((int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Distance | flip, Math.Abs(lo), 0, 0, 0, 0);
+                plane = Last(doc);
+                if (plane == null || plane.GetTypeName2() != "RefPlane") { tried += " [no plane]"; continue; }
+                plane.Name = name + " plane";
+            }
+            doc.ClearSelection2(true);
+            SelectPlane(doc, plane);
+            SketchManager sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            if (sk.ActiveSketch == null || Math.Abs(ToSketch(sk, EqP(ax, lo, 0, 0))[2]) > 1e-6)
+            {
+                if (sk.ActiveSketch != null) { sk.InsertSketch(true); Feature e1 = Last(doc); if (e1 != null && e1.GetTypeName2() == "ProfileFeature") Delete(doc, e1); }
+                if (plane != basePl) Delete(doc, plane);
+                tried += " [plane side]";
+                continue;
+            }
+            sk.AddToDB = true;
+            draw(sk, lo);
+            sk.AddToDB = false;
+            sk.InsertSketch(true);
+            Feature sketch = Last(doc);
+            sketch.Name = name + " sketch";
+            foreach (bool d2 in new[] { false, true })
+            {
+                doc.ClearSelection2(true);
+                sketch.Select2(false, 0);
+                Feature ext = doc.FeatureManager.FeatureExtrusion3(true, false, d2, (int)swEndConditions_e.swEndCondBlind, 0, hi - lo, 0,
+                    false, false, false, false, 0, 0, false, false, false, false, false, true, true, 0, 0, false);
+                if (ext == null) { tried += " [no extrusion]"; continue; }
+                double[] s = SpanAlong(doc, ext, eqFr, dir);
+                if (s != null && Math.Abs(s[0] - lo) < 5e-4 && Math.Abs(s[1] - hi) < 5e-4)
+                {
+                    ext.Name = name;
+                    List<Body2> bodies = BodiesOf(ext);
+                    for (int i = 0; i < bodies.Count; i++)
+                    {
+                        try { bodies[i].Name = bodies.Count == 1 ? name : name + " " + (i + 1); } catch (Exception) { }
+                        if (color != null)
+                            try { bodies[i].MaterialPropertyValues2 = new double[] { color[0], color[1], color[2], 1, 1, 0.3, 0.3, color.Length > 3 ? color[3] : 0, 0 }; } catch (Exception) { }
+                    }
+                    return ext;
+                }
+                tried += s == null ? " [no body]" : " [" + F(s[0], 3) + ".." + F(s[1], 3) + "]";
+                Delete(doc, ext);
+            }
+            Delete(doc, sketch);
+            if (plane != basePl) Delete(doc, plane);
+        }
+        eqLog.Add("NOT MADE: " + name + tried);
+        return null;
+    }
+    static Feature EqBox(ModelDoc2 doc, string name, double x0, double x1, double y0, double y1, double z0, double z1, double[] color)
+    {
+        return EqPrism(doc, 1, y0, y1, name, delegate (SketchManager sk, double v) { EqRect(sk, 1, v, x0, x1, z0, z1); }, color);
+    }
+    // cylinder (or tube when id > 0) along axis ax, centre (a, b) in the other two coordinates (x-y-z order)
+    static Feature EqCyl(ModelDoc2 doc, string name, int ax, double a, double b, double od, double id, double lo, double hi, double[] color)
+    {
+        return EqPrism(doc, ax, lo, hi, name, delegate (SketchManager sk, double v)
+        {
+            EqCircle(sk, ax, v, a, b, od / 2);
+            if (id > 0) EqCircle(sk, ax, v, a, b, id / 2);
+        }, color);
+    }
+    // flange with bolt holes on a pcd, square to axis ax
+    static Feature EqFlange(ModelDoc2 doc, string name, int ax, double a, double b, double od, double bore, double pcd, int n, double hole, double lo, double hi, double[] color)
+    {
+        return EqPrism(doc, ax, lo, hi, name, delegate (SketchManager sk, double v)
+        {
+            EqCircle(sk, ax, v, a, b, od / 2);
+            if (bore > 0) EqCircle(sk, ax, v, a, b, bore / 2);
+            for (int i = 0; i < n; i++)
+            {
+                double t = Math.PI / n + 2 * Math.PI * i / n;
+                EqCircle(sk, ax, v, a + pcd / 2 * Math.Cos(t), b + pcd / 2 * Math.Sin(t), hole / 2);
+            }
+        }, color);
+    }
+
+    public static string BuildEquipment(string file)
+    {
+        ISldWorks sw = Connect();
+        mathUtil = (IMathUtility)sw.GetMathUtility();
+        string partTpl = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
+        if (string.IsNullOrEmpty(partTpl) || !File.Exists(partTpl)) partTpl = FindTemplate(sw, "prtdot");
+        if (partTpl == null) throw new Exception("SOLIDWORKS has no part template.");
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        try { sw.CloseDoc(file); } catch (Exception) { }
+        eqLog.Clear();
+        sw.CommandInProgress = true;
+        NewPartCtx c;
+        try
+        {
+            c = NewPart(sw, partTpl);
+            eqFr = c.Fr;
+            ModelDoc2 doc = c.Doc;
+            EqFindPlanes(doc, c.Planes);
+            EqHeater(doc);
+        }
+        finally { sw.CommandInProgress = false; }
+        ModelDoc2 md = c.Doc;
+        CustomPropertyManager pp = md.Extension.get_CustomPropertyManager("");
+        Prop(pp, "Description", "Thermic fluid heater TPGi 20/8 - layout (envelope) model");
+        Prop(pp, "Source", "Thermax GA PZ C781 DG01-1 rev 1 (G.A.T.P. & foundation plan)");
+        Prop(pp, "Made by", "Stack Studio");
+        md.ForceRebuild3(false);
+        md.ClearSelection2(true);
+        Quiet(md, false);
+        md.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
+        md.ViewZoomtofit2();
+        int errors = 0, warnings = 0;
+        if (!md.Extension.SaveAs3(file, (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
+            throw new Exception("SOLIDWORKS could not save " + file + " (error code " + errors + ").");
+        int nb = 0;
+        try { object[] bs = ((PartDoc)md).GetBodies2((int)swBodyType_e.swSolidBody, false) as object[]; nb = bs == null ? 0 : bs.Length; } catch (Exception) { }
+        var o = new StringBuilder();
+        foreach (string l in eqLog) o.AppendLine("NOTE|" + l);
+        try { File.WriteAllText(Path.ChangeExtension(file, ".log.txt"), string.Join(System.Environment.NewLine, eqLog.ToArray()) + System.Environment.NewLine + nb + " bodies"); } catch (Exception) { }
+        o.Append("OK|Equipment model " + file + ", " + nb + " bodies" + (eqLog.Count > 0 ? ", " + eqLog.Count + " item(s) not made" : ""));
+        return o.ToString();
+    }
+
+    static void EqHeater(ModelDoc2 doc)
+    {
+        double[] concrete = { 0.72, 0.72, 0.70 }, shellC = { 0.80, 0.80, 0.78 }, steel = { 0.45, 0.47, 0.50 }, red = { 0.75, 0.20, 0.15 },
+            yellow = { 0.95, 0.75, 0.10 }, blue = { 0.20, 0.40, 0.75 }, green = { 0.25, 0.55, 0.35 }, ghost = { 0.55, 0.75, 1.00, 0.85 };
+        const double B = 0.200;          // heater base = top of pad (+200 from FFL)
+        const double H = 4.579;          // base to top of shell (GA 4579 +/- 15)
+        const double R = 1.884 / 2;      // outer shell OD 1884
+        double top = B + H;
+
+        // ---- Foundation (GA foundation plan; pads 200 high, blower pad 261) ----
+        EqPrism(doc, 1, 0, B, "Foundation pad 1-3 (heater, OPH)", delegate (SketchManager sk, double v)
+        {
+            EqPoly(sk, 1, v, new[] { new[] { -2.970, -1.100 }, new[] { 1.200, -1.100 }, new[] { 1.200, 2.200 }, new[] { -2.080, 2.200 }, new[] { -2.080, 2.852 }, new[] { -2.970, 2.852 } });
+            foreach (double[] q in new[] { new[] { R, 0.0 }, new[] { -R, 0.0 }, new[] { 0.0, R }, new[] { 0.0, -R } }) EqRect(sk, 1, v, q[0] - 0.05, q[0] + 0.05, q[1] - 0.05, q[1] + 0.05);   // heater pockets 100 x 100
+            foreach (double px in new[] { -1.658, -1.354 }) foreach (double pz in new[] { 1.606, 1.868 }) EqRect(sk, 1, v, px - 0.04, px + 0.04, pz - 0.04, pz + 0.04);   // ARG frame pockets 80 x 80
+        }, concrete);
+        EqPrism(doc, 1, B, 0.261, "Foundation pad 2 (blower)", delegate (SketchManager sk, double v)
+        {
+            EqRect(sk, 1, v, -1.138, -0.288, 1.351, 2.192);
+            foreach (double[] q in new[] { new[] { -0.998, 1.439 }, new[] { -0.775, 1.439 }, new[] { -0.998, 2.038 }, new[] { -0.775, 2.038 }, new[] { -0.468, 1.528 }, new[] { -0.468, 1.947 } })
+                EqRect(sk, 1, v, q[0] - 0.05, q[0] + 0.05, q[1] - 0.05, q[1] + 0.05);
+        }, concrete);
+        EqPrism(doc, 1, 0, B, "Foundation pad 6 (fuel filter)", delegate (SketchManager sk, double v)
+        {
+            EqRect(sk, 1, v, -2.511, -1.611, 3.295, 3.595);
+            foreach (double px in new[] { -2.351, -1.771 }) foreach (double pz in new[] { 3.345, 3.545 }) EqRect(sk, 1, v, px - 0.04, px + 0.04, pz - 0.04, pz + 0.04);
+        }, concrete);
+
+        // ---- Heater shell: OD 1884, 4579 high; plates 6 / 10 thk assumed (not on GA) ----
+        EqCyl(doc, "Bottom plate (thk approx)", 1, 0, 0, 2 * R, 0, B, B + 0.010, steel);
+        EqCyl(doc, "Outer shell OD 1884", 1, 0, 0, 2 * R, 2 * R - 0.012, B + 0.010, top - 0.010, shellC);
+        EqCyl(doc, "Roof plate (thk approx)", 1, 0, 0, 2 * R, 0, top - 0.010, top, steel);
+        foreach (double h in new[] { 0.891, 2.483, 3.634 })   // stiffening bands, scaled from the GA elevation
+            EqCyl(doc, "Shell band EL " + F(B + h, 3) + " (approx)", 1, 0, 0, 1.960, 2 * R, B + h - 0.030, B + h + 0.030, steel);
+
+        // ---- On the roof: burner mounting (centre), explosion door, lifting lugs (approx) ----
+        EqCyl(doc, "Burner mounting flange (approx)", 1, 0, 0, 0.593, 0, top, top + 0.030, steel);
+        EqCyl(doc, "Burner (approx)", 1, 0, 0, 0.300, 0, top + 0.030, top + 0.380, red);
+        EqCyl(doc, "Explosion door (approx)", 1, 0.448, -0.451, 0.250, 0, top, top + 0.100, steel);
+        foreach (double zl in new[] { -0.820, 0.820 })
+            EqPrism(doc, 2, zl - 0.0125, zl + 0.0125, "Lifting lug (approx)", delegate (SketchManager sk, double v)
+            {
+                EqRect(sk, 2, v, -0.150, 0.150, top, top + 0.200);
+                EqCircle(sk, 2, v, 0, top + 0.120, 0.025);
+            }, yellow);
+
+        // ---- Roof handrail 1000 high (GA 1004.6), posts 32 NB; rails as rings at the rail centre ----
+        const double Rr = 0.980;
+        for (int i = 0; i < 8; i++)
+        {
+            double t = Math.PI / 8 + Math.PI / 4 * i;
+            EqCyl(doc, "Handrail post", 1, Rr * Math.Cos(t), Rr * Math.Sin(t), 0.0424, 0.0424 - 0.0064, top - 0.300, top + 1.0046, yellow);
+        }
+        EqCyl(doc, "Top rail", 1, 0, 0, 2 * Rr + 0.0424, 2 * Rr - 0.0424, top + 1.0046 - 0.0424, top + 1.0046, yellow);
+        EqCyl(doc, "Mid rail", 1, 0, 0, 2 * Rr + 0.0424, 2 * Rr - 0.0424, top + 0.480, top + 0.520, yellow);
+
+        // ---- Cat ladder on the west side, base to 1 m above the roof (stiles 65 x 10, rungs 20 dia at 300) ----
+        const double Lx = -1.235;
+        foreach (double zs in new[] { -0.2575, 0.2575 })
+            EqBox(doc, "Ladder stile", Lx - 0.0325, Lx + 0.0325, B, top + 1.0046, zs - 0.005, zs + 0.005, yellow);
+        EqPrism(doc, 2, -0.2525, 0.2525, "Ladder rungs", delegate (SketchManager sk, double v)
+        {
+            for (double y = B + 0.300; y < top + 0.95; y += 0.300) EqCircle(sk, 2, v, Lx, y, 0.010);
+        }, yellow);
+        foreach (double yb in new[] { B + 1.5, B + 3.0, top - 0.3 })
+            EqBox(doc, "Ladder bracket (approx)", Lx + 0.0325, -R + 0.020, yb - 0.030, yb + 0.030, -0.2575 - 0.005, -0.2575 + 0.005, yellow);
+
+        // ---- Thermic fluid connections N1 / N2: coil header box, coil ends, headers, 150 NB CL 300 flanges ----
+        double yN = B + 4.016;   // GA: 563 below the top of the shell
+        EqBox(doc, "Coil header box (approx)", 0.750, 1.122, B + 3.741, B + 4.275, -0.600, 0.590, shellC);
+        EqPrism(doc, 0, 1.122, 1.400, "Coil ends to headers (approx)", delegate (SketchManager sk, double v)
+        {
+            foreach (double zc in new[] { -0.428, -0.280, -0.132, 0.132, 0.280, 0.428 }) EqCircle(sk, 0, v, yN, zc, 0.0603 / 2);
+        }, steel);
+        EqCyl(doc, "N2 header 150 NB (TF outlet)", 2, 1.400, yN, 0.1683, 0, -0.714, -0.040, steel);
+        EqCyl(doc, "N1 header 150 NB (TF inlet)", 2, 1.400, yN, 0.1683, 0, 0.040, 0.714, steel);
+        EqFlange(doc, "N2 flange 150 NB CL300 SORF - TF outlet", 2, 1.400, yN, 0.318, 0, 0.2699, 12, 0.022, -0.750, -0.714, blue);
+        EqFlange(doc, "N1 flange 150 NB CL300 SORF - TF inlet", 2, 1.400, yN, 0.318, 0, 0.2699, 12, 0.022, 0.714, 0.750, red);
+
+        // ---- N11 flue gas outlet: 700 x 350 duct, flange 780 x 430 with 16 holes 14 dia, face 1050 from the heater centre ----
+        double yF = B + 0.435;
+        EqPrism(doc, 0, 0.850, 1.038, "Flue gas outlet duct", delegate (SketchManager sk, double v)
+        {
+            EqRect(sk, 0, v, yF - 0.181, yF + 0.181, -0.356, 0.356);
+            EqRect(sk, 0, v, yF - 0.175, yF + 0.175, -0.350, 0.350);
+        }, steel);
+        EqPrism(doc, 0, 1.038, 1.050, "N11 flue gas outlet flange 780 x 430", delegate (SketchManager sk, double v)
+        {
+            EqRect(sk, 0, v, yF - 0.215, yF + 0.215, -0.390, 0.390);
+            EqRect(sk, 0, v, yF - 0.175, yF + 0.175, -0.350, 0.350);
+            for (int k = 0; k < 6; k++) { double zc = -0.370 + 0.148 * k; EqCircle(sk, 0, v, yF - 0.195, zc, 0.007); EqCircle(sk, 0, v, yF + 0.195, zc, 0.007); }
+            foreach (double zc in new[] { -0.370, 0.370 }) { EqCircle(sk, 0, v, yF - 0.065, zc, 0.007); EqCircle(sk, 0, v, yF + 0.065, zc, 0.007); }
+        }, red);
+
+        // ---- Gas train at 1350 above the heater base, 1149 south of the centre; N13 main gas inlet 50 NB CL150 ----
+        double yG = B + 1.350, zG = 1.149;
+        EqCyl(doc, "Gas train pipe 50 NB", 0, yG, zG, 0.0603, 0, -0.850, 1.024, yellow);
+        EqCyl(doc, "Gas inlet riser 50 NB", 1, 1.024, zG, 0.0603, 0, yG, yG + 0.200, yellow);
+        EqFlange(doc, "N13 flange 50 NB CL150 SORF - main gas inlet", 1, 1.024, zG, 0.152, 0, 0.1207, 4, 0.019, yG + 0.200, yG + 0.219, red);
+        EqBox(doc, "Gas pressure regulator (approx)", -0.320, -0.120, yG - 0.100, yG + 0.150, zG - 0.100, zG + 0.100, yellow);
+        EqCyl(doc, "Gas butterfly valve (approx)", 0, yG, zG, 0.250, 0, 0.030, 0.090, yellow);
+        EqBox(doc, "Gas multibloc valve (approx)", 0.140, 0.440, yG - 0.125, yG + 0.175, zG - 0.150, zG + 0.150, yellow);
+        EqBox(doc, "Gas filter / PRS (approx)", 0.495, 0.645, yG - 0.100, yG + 0.100, zG - 0.075, zG + 0.075, yellow);
+        EqCyl(doc, "Gas line to burner (route approx)", 1, -0.850, zG, 0.0603, 0, yG - 0.030, top + 0.200, yellow);
+
+        // ---- Combustion air blower on pad 2 (C/L of blower 885 west of the heater centre), motor, ARG assembly ----
+        double yA = 0.261 + 0.480;
+        EqCyl(doc, "Blower casing (approx)", 0, yA, 1.753, 0.840, 0, -1.010, -0.730, blue);
+        EqCyl(doc, "Blower motor (approx)", 0, yA, 1.737, 0.280, 0, -0.730, -0.450, green);
+        EqBox(doc, "Blower base frame (approx)", -1.100, -0.400, 0.261, 0.321, 1.380, 2.160, steel);
+        EqBox(doc, "ARG assembly (approx)", -1.700, -1.340, B, B + 0.500, 1.570, 1.900, blue);
+
+        // ---- OPH assembly (oil pre-heater) on pad 3: 1695 x 890 skid, 970 high (ref) ----
+        EqPrism(doc, 1, B, B + 0.100, "OPH skid frame", delegate (SketchManager sk, double v)
+        {
+            EqRect(sk, 1, v, -2.963, -2.073, 1.152, 2.847);
+            EqRect(sk, 1, v, -2.913, -2.123, 1.202, 2.797);
+        }, steel);
+        EqCyl(doc, "OPH heater body (approx)", 2, -2.518, B + 0.525, 0.350, 0, 1.302, 2.509, green);
+        EqBox(doc, "OPH pump and motor (approx)", -2.718, -2.318, B + 0.100, B + 0.450, 2.509, 2.847, green);
+        EqBox(doc, "OPH envelope 970 high (ref)", -2.963, -2.073, B + 0.100, B + 0.970, 1.152, 2.847, ghost);
+
+        // ---- Fuel filter on pad 6: two filters at 460 centres, 913 high ----
+        EqBox(doc, "Fuel filter frame", -2.496, -1.626, B, B + 0.100, 3.325, 3.565, steel);
+        foreach (double xf in new[] { -2.291, -1.831 })
+            EqCyl(doc, "Fuel filter body (approx)", 1, xf, 3.445, 0.219, 0, B + 0.100, B + 0.913, green);
+
+        // ---- Clear spaces (transparent): coil removal above the roof (4980) and the coil lay-down space ----
+        EqCyl(doc, "Coil removal space above heater 4980", 1, 0, 0, 2 * R, 0, top, top + 4.980, ghost);
+        EqCyl(doc, "Coil removal lay-down space dia 1884", 1, -2.450, -0.428, 2 * R, 0, B, B + 0.050, ghost);
+    }
+
     public static string Build(string dataFile)
     {
+        // only.txt "equipment:<part file>": build an equipment layout model instead of the chimney (see BuildEquipment)
+        string eqArg = (System.Environment.GetEnvironmentVariable("STACK_SW_ONLY") ?? "").Trim();
+        if (eqArg.StartsWith("equipment:", StringComparison.OrdinalIgnoreCase)) return BuildEquipment(eqArg.Substring(10).Trim());
         Data d = Read(dataFile);
         List<Section> sections = Sections(d);
         WriteMaterialDb(d);
