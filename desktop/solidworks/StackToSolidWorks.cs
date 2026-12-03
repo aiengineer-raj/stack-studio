@@ -1158,7 +1158,8 @@ public static class StackToSolidWorks
         Revolve(doc, front, axis, "Outer ring", delegate (SketchManager sk) { Poly(sk, Channel(L.Rout, L.Ycb, -1)); });
         // the ladder flight that comes up through this platform (staggered ladders): an opening in the deck at it
         double[] thru = null;
-        foreach (double[] fl in LadderFlights(d)) if (fl[0] < p.El - 0.5 && fl[1] > p.El + 0.5) thru = fl;
+        // a flight that comes up through this deck, or ends at it (the top platform: the ladder lands on the deck)
+        foreach (double[] fl in LadderFlights(d)) if (fl[0] < p.El - 0.5 && fl[1] > p.El - 0.05) thru = fl;
         double openHw = HoopR + FlatT + 0.05, openR0 = 0, openTh = 0, openGap = 0;
         if (thru != null)
         {
@@ -3966,7 +3967,7 @@ public static class StackToSolidWorks
     // outside the largest shell radius on the ladder run; stiles' radial legs on the rung ends (450 apart); hoops
     // = two 425 legs + a half circle of 350 radius (1950 developed length, the A23 1067 hoop), first hoop 2400 above
     // the ladder bottom, then at most 900 apart up to the top; verticals at the hoop front and +/- 60 deg.
-    // EL from Stack Studio (ladder bottom and top). Not modelled: openings in the platform decks for the ladder.
+    // EL from Stack Studio (ladder bottom and top); at a top platform the stiles go on 1.1 m above its deck as hand-holds.
     const double LegL = 0.075, LegT = 0.005, RungL = 0.450, RungPitch = 0.300, BrPitch = 1.5, StandOff = 0.300;
     const double HoopLeg = 0.425, HoopR = 0.350, FlatW = 0.050, FlatT = 0.006, CageStart = 2.4, HoopMax = 0.9;
     public class LadderLayout { public double Rl, H; public List<double> Rungs = new List<double>(), Brackets = new List<double>(), Hoops = new List<double>(); public double CageBottom; }
@@ -3982,12 +3983,18 @@ public static class StackToSolidWorks
         var decks = new List<double>();
         foreach (Platform p in d.Platforms) if (!IsPart(p) && p.El > l.Bottom + 2.0 && p.El < l.Top - 1.0) decks.Add(p.El);
         decks.Sort();
-        if (decks.Count == 0) { res.Add(new[] { l.Bottom, l.Top, l.Top, 0.0 }); return res; }
+        // the deck the ladder lands on at its top (within 1 m below the ladder top): the last flight's cage stops at that
+        // deck and its stiles go on 1.1 m above it as hand-holds, as at the intermediate decks
+        double land = double.NaN;
+        foreach (Platform p in d.Platforms)
+            if (!IsPart(p) && p.El >= l.Top - 1.0 && p.El <= l.Top + 0.05 && p.El > l.Bottom + 2.0) land = double.IsNaN(land) ? p.El : Math.Max(land, p.El);
+        double lastTop = double.IsNaN(land) ? l.Top : Math.Max(l.Top, land + HandHold), lastCage = double.IsNaN(land) ? l.Top : land;
+        if (decks.Count == 0) { res.Add(new[] { l.Bottom, lastTop, lastCage, 0.0 }); return res; }
         double b = l.Bottom;
         for (int i = 0; i <= decks.Count; i++)
         {
             bool last = i == decks.Count;
-            double top = last ? l.Top : decks[i] + HandHold, cage = last ? l.Top : decks[i];
+            double top = last ? lastTop : decks[i] + HandHold, cage = last ? lastCage : decks[i];
             var tmp = new Data(); tmp.Zones = d.Zones; tmp.Ladder = new Ladder { Bottom = b, Top = top, CageTop = cage };
             double rl = LLayout(tmp).Rl;
             res.Add(new[] { b, top, cage, (i % 2 == 0 ? -1 : 1) * FlightOff / rl });
