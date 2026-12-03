@@ -4480,6 +4480,8 @@ public static class StackToSolidWorks
         Prop(pp, "Made by", "Stack Studio");
         md.ForceRebuild3(false);
         md.ClearSelection2(true);
+        // one reference plane per item: hidden, so the model is not buried under ~80 planes
+        try { md.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swDisplayPlanes, false); } catch (Exception) { }
         Quiet(md, false);
         md.ShowNamedView2("", (int)swStandardViews_e.swIsometricView);
         md.ViewZoomtofit2();
