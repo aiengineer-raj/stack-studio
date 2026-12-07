@@ -1,0 +1,61 @@
+# Stack Studio for Windows: builds the installer (with the owner lock) on every push to main that touches the program,
+# tests the lock, and publishes the installer as a GitHub release (Releases page -> download the .exe).
+name: Windows build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'stack-studio.html', 'assemble.py', 'tools/make_licence.py', '.github/workflows/windows.yml']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Assemble the page
+        run: python assemble.py
+      - name: Install
+        working-directory: desktop
+        run: npm ci
+      - name: Build the desktop page
+        working-directory: desktop
+        run: node prepare.js
+      - name: Owner lock attack-path tests
+        working-directory: desktop
+        run: node test-lock.js
+      - name: Package (NSIS installer)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis --x64 --publish never
+      - name: The owner tool and tests are not in the program
+        shell: pwsh
+        run: |
+          npx --prefix desktop asar list "desktop/dist/win-unpacked/resources/app.asar" | Out-File asar.txt
+          $hits = Select-String -Path asar.txt -Pattern 'make_licence|test-lock|/tools/'
+          if ($hits) { throw "owner tool shipped: $hits" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stack-studio-windows
+          path: desktop/dist/*.exe
+          retention-days: 30
+      - name: Publish as a GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Get-Content desktop/package.json | ConvertFrom-Json).version
+          $exe = (Get-ChildItem desktop\dist\Stack-Studio-Setup-*.exe).FullName
+          $out = "desktop\dist\Stack-Studio-Setup-$v-owner-lock-$env:GITHUB_RUN_NUMBER.exe"
+          Copy-Item $exe $out
+          gh release create "desktop-v$v-$env:GITHUB_RUN_NUMBER" $out --title "Stack Studio $v (Windows, owner lock) build $env:GITHUB_RUN_NUMBER" --notes "Windows installer with the owner-only lock. Install, activate with the key in OWNER-LICENCES.md, then a setup code from tools/make_licence.py --reset. Commit $env:GITHUB_SHA."
