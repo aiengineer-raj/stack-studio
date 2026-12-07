@@ -12,6 +12,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'          # assemble.py reads UTF-8 files; Windows Python would default to cp1252
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
