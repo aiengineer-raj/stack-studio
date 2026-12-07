@@ -34,17 +34,26 @@ jobs:
       - name: Owner lock attack-path tests
         working-directory: desktop
         run: node test-lock.js
-      - name: Package (NSIS installer)
+      - name: Package (bake secret, obfuscate, flip fuses, NSIS installer)
         working-directory: desktop
+        shell: pwsh
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win nsis --x64 --publish never
-      - name: The owner tool and tests are not in the program
+          STACK_LOCK_SECRET: ${{ secrets.STACK_LOCK_SECRET }}
+        run: |
+          if (-not $env:STACK_LOCK_SECRET) { throw "Add the repository secret STACK_LOCK_SECRET (Settings -> Secrets and variables -> Actions) before building a release." }
+          node build-win.js
+      - name: The owner tool, tests and plain secret are not in the program
         shell: pwsh
         run: |
           npx --prefix desktop asar list "desktop/dist/win-unpacked/resources/app.asar" | Out-File asar.txt
-          $hits = Select-String -Path asar.txt -Pattern 'make_licence|test-lock|/tools/'
+          $hits = Select-String -Path asar.txt -Pattern 'make_licence|test-lock|bake-secret|/tools/'
           if ($hits) { throw "owner tool shipped: $hits" }
+          # the obfuscated secret module must not contain the raw production hex
+          npx --prefix desktop asar extract-file "desktop/dist/win-unpacked/resources/app.asar" lock-secret.js | Out-Null
+          if (Select-String -Path lock-secret.js -Pattern $env:STACK_LOCK_SECRET -Quiet) { throw "plain secret found in the packaged app" }
+        env:
+          STACK_LOCK_SECRET: ${{ secrets.STACK_LOCK_SECRET }}
       - uses: actions/upload-artifact@v4
         with:
           name: stack-studio-windows

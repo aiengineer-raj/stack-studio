@@ -10,14 +10,17 @@
     "prepare-app": "node prepare.js",
     "start": "node prepare.js && electron .",
     "test": "node prepare.js && node test-desktop.js",
-    "dist": "node prepare.js && electron-builder --win nsis --x64 --publish never",
-    "dist-mac": "node prepare.js && electron-builder --mac dmg --arm64 --x64 --publish never"
+    "dist": "node prepare.js && node build-win.js",
+    "dist-mac": "node prepare.js && electron-builder --mac dmg --arm64 --x64 --publish never",
+    "dist-plain": "node prepare.js && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@fontsource/archivo": "5.3.0",
     "@fontsource/ibm-plex-mono": "5.3.0",
     "electron": "45.2.3",
-    "electron-builder": "26.18.1"
+    "electron-builder": "26.18.1",
+    "javascript-obfuscator": "^5.11.0"
   },
   "build": {
     "appId": "com.vedaengg.stackstudio",
@@ -106,6 +109,16 @@
       "artifactName": "Stack-Studio-${version}-mac-${arch}.${ext}",
       "title": "Stack Studio ${version}"
     },
-    "afterPack": "build/after-pack.js"
+    "afterPack": "build/after-pack.js",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "loadBrowserProcessSpecificV8Snapshot": false,
+      "grantFileProtocolExtraPrivileges": false
+    }
   }
 }

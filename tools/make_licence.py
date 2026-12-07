@@ -10,8 +10,15 @@ Uses Stack Studio's own secret (desktop/lock-secret.js), not vedafem's. Same alg
 import base64, datetime, hashlib, hmac, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_src = open(os.path.join(HERE, "..", "desktop", "lock-secret.js"), encoding="utf-8").read()
-SECRET = bytes.fromhex(re.search(r"Buffer\.from\('([0-9a-f]{64})'", _src).group(1))
+_env = (os.environ.get("STACK_LOCK_SECRET") or "").strip()
+if _env:
+    SECRET = bytes.fromhex(_env)
+else:
+    # dev fallback for self-tests: evaluate the committed dev lock-secret.js through node
+    import subprocess
+    _js = os.path.join(HERE, "..", "desktop", "lock-secret.js")
+    _hex = subprocess.check_output(["node", "-e", f"process.stdout.write(require({_js!r}).toString('hex'))"], text=True).strip()
+    SECRET = bytes.fromhex(_hex)
 MID = re.compile(r"^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$")
 
 
