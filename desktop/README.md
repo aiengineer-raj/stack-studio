@@ -57,6 +57,21 @@ node patch-builder.js
 SS_NO_WINE=1 npm run dist
 ```
 
+## Owner lock
+
+Only the owner can open the program. Before any Stack Studio window, a sign-in window shows one of four pages
+(`ownerlock.js` `state()`): **activate** (Machine ID + licence key), **setup** (owner from the licence, setup code,
+password), **login**, or **denied** (another Windows user, or an expired licence - this one offers a new-key box).
+
+- Licence key (owner only): `python tools/make_licence.py "Raj Patil" <machine-id> NEVER` (or `YYYY-MM-DD`)
+- Setup code for creating the owner / resetting the password (this PC, today only): `python tools/make_licence.py --reset <machine-id>`
+- Files: `%APPDATA%\Stack Studio\licence.json`, `users.json` (HMAC-sealed per machine; PBKDF2-SHA256 250 000 rounds)
+  and `%ProgramData%\Stack Studio\owner.json` (the Windows account the program is locked to).
+- 5 wrong passwords or setup codes lock for 5 minutes. A new licence key wipes the owner account.
+- The secret (`lock-secret.js`) is Stack Studio's own. `tools/` is outside `desktop/` and never packed.
+- Tests: `node test-lock.js` (attack paths), `xvfb-run -a node test-lock-ui.js` (the sign-in window).
+  `test-desktop.js` runs the source folder with the lock off (`STACK_DESKTOP_TEST_NO_LOCK=1`, ignored by the installed program).
+
 ## Run and test without installing
 
 ```

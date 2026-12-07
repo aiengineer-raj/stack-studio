@@ -30,6 +30,10 @@
     "files": [
       "main.js",
       "preload.js",
+      "ownerlock.js",
+      "lock-secret.js",
+      "lock-preload.js",
+      "lock/lock.html",
       "app/**/*",
       "package.json",
       "build/icon.png",

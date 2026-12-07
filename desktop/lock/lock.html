@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'">
+<title>APPNAME - owner sign-in</title>
+<style>
+:root{--ink:#1c2228;--mute:#5b6670;--line:#cdd3da;--bg:#eef1f4;--card:#fff;--navy:#0b2a5b;--err:#b3261e;--ok:#1f7a45}
+*{box-sizing:border-box}
+body{font:14px "Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--ink);margin:0;min-height:100vh;display:grid;place-items:center;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px 28px;width:100%;max-width:470px;box-shadow:0 4px 18px rgba(0,0,0,.08)}
+.logo{height:56px;display:block;margin:0 0 8px}
+h1{font-size:19px;margin:0 0 4px}
+p{color:var(--mute);margin:4px 0 14px;line-height:1.45}
+label{display:block;font-weight:600;font-size:12.5px;margin:12px 0 4px}
+input,textarea{width:100%;font:14px "Segoe UI",Arial,sans-serif;padding:8px 10px;border:1px solid #b8c0c8;border-radius:5px;background:#fff;color:var(--ink)}
+input[readonly]{background:#f4f6f8;color:var(--mute)}
+textarea{height:78px;font:13px Consolas,monospace;resize:vertical}
+.mid{display:flex;gap:8px;align-items:stretch}
+.code{flex:1;font:600 20px Consolas,monospace;letter-spacing:.08em;background:#f4f6f8;border:1px dashed #9aa5b1;padding:9px;text-align:center;border-radius:6px;user-select:all}
+button{font:600 14px "Segoe UI",Arial,sans-serif;padding:9px 18px;border:0;border-radius:5px;background:var(--navy);color:#fff;cursor:pointer;margin-top:16px}
+button.sec{background:#5a6673;margin-top:0}
+button.link{background:none;color:var(--navy);padding:0;margin-top:14px;font-weight:600;text-decoration:underline}
+button:disabled{opacity:.55;cursor:default}
+.msg{min-height:20px;margin-top:10px;color:var(--err)}
+.msg.ok{color:var(--ok)}
+.foot{font-size:12px;color:#6b7580;margin-top:16px}
+.denied h1{color:var(--err)}
+[hidden]{display:none!important}
+</style></head><body>
+<div class="card">
+<img class="logo" src="data:image/png;base64,LOGO" alt="Veda Engineering" id="logo">
+
+<section id="activate" hidden>
+  <h1>APPNAME &ndash; activate</h1>
+  <p>This copy is locked to its owner. Send the Machine ID below to get a licence key for this PC.</p>
+  <label>Machine ID</label>
+  <div class="mid"><div class="code" data-machine></div><button class="sec" data-copy>Copy</button></div>
+  <label for="key">Licence key</label>
+  <textarea id="key" spellcheck="false" autocomplete="off"></textarea>
+  <button id="activateBtn">Activate</button>
+</section>
+
+<section id="setup" hidden>
+  <h1>APPNAME &ndash; owner account</h1>
+  <p>Set the owner's password. You need today's setup code for this PC.</p>
+  <label>Machine ID</label>
+  <div class="mid"><div class="code" data-machine></div><button class="sec" data-copy>Copy</button></div>
+  <label for="owner">Owner</label><input id="owner" readonly>
+  <label for="code">Setup code</label><input id="code" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX">
+  <label for="pw1">Password</label><input id="pw1" type="password" autocomplete="new-password">
+  <label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password">
+  <button id="setupBtn">Create owner account</button>
+  <button class="link" id="backLogin" hidden>Back to sign-in</button>
+</section>
+
+<section id="login" hidden>
+  <h1>APPNAME &ndash; sign in</h1>
+  <p>Only the owner can open this program.</p>
+  <label for="user">User name</label><input id="user" autocomplete="username">
+  <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password">
+  <button id="loginBtn">Sign in</button>
+  <button class="link" id="resetLink">Forgot password? Reset with a setup code</button>
+</section>
+
+<section id="denied" class="denied" hidden>
+  <h1>Access denied</h1>
+  <p id="deniedText"></p>
+  <div id="renew" hidden>
+    <label>Machine ID</label>
+    <div class="mid"><div class="code" data-machine></div><button class="sec" data-copy>Copy</button></div>
+    <label for="key2">New licence key</label>
+    <textarea id="key2" spellcheck="false" autocomplete="off"></textarea>
+    <button id="renewBtn">Activate</button>
+  </div>
+  <button class="sec" id="closeBtn" style="margin-top:16px">Close</button>
+</section>
+
+<div class="msg" id="msg"></div>
+<div class="foot">APPNAME VERSION &middot; Veda Engineering Pvt. Ltd.</div>
+</div>
+<script>
+'use strict';
+// Transport: Stack Studio (Electron) exposes window.ownerLock; vedafem (local server) answers /desktop/lock/*.
+const call = window.ownerLock
+  ? (name, body) => window.ownerLock.call(name, body || {})
+  : async (name, body) => {
+      const r = await fetch('/desktop/lock/' + name, body === undefined ? {} :
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return r.json();
+    };
+const $ = (id) => document.getElementById(id);
+const msg = (t, ok) => { $('msg').textContent = t || ''; $('msg').className = 'msg' + (ok ? ' ok' : ''); };
+let S = {}, resetMode = false, timer = null;
+
+function show(page) {
+  for (const id of ['activate', 'setup', 'login', 'denied']) $(id).hidden = id !== page;
+  const f = { activate: 'key', setup: 'code', login: S.owner ? 'pw' : 'user' }[page];
+  if (f) setTimeout(() => $(f).focus(), 30);
+}
+function closeApp() {
+  if (window.ownerLock) window.ownerLock.quit();
+  else if (window.pywebview && window.pywebview.api) window.pywebview.api.quit();
+  else window.close();
+}
+async function refresh(note, ok) {
+  S = await call('state');
+  document.querySelectorAll('[data-machine]').forEach((e) => { e.textContent = S.machine || ''; });
+  let page = S.page;
+  if (page === 'login' && resetMode) page = 'setup';
+  $('owner').value = S.owner || '';
+  $('backLogin').hidden = !(S.page === 'login');
+  if (page === 'login' && S.owner && !$('user').value) $('user').value = S.owner;
+  if (page === 'denied') {
+    $('deniedText').textContent = S.reason || 'Access denied.';
+    $('renew').hidden = !S.expired;
+    if (!S.expired) setTimeout(closeApp, 6000);
+  }
+  show(page);
+  msg(note !== undefined ? note : (page === 'denied' ? '' : S.reason), ok);
+  lockTimer();
+}
+function lockTimer() {
+  clearInterval(timer);
+  const btns = [$('loginBtn'), $('setupBtn')];
+  let left = S.locked_for || 0;
+  const tick = () => {
+    btns.forEach((b) => { b.disabled = left > 0; });
+    if (left > 0) msg('Too many wrong attempts. Locked for ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + '.');
+    else if (timer) { clearInterval(timer); timer = null; msg(''); }
+    left--;
+  };
+  if (left > 0) { tick(); timer = setInterval(tick, 1000); } else btns.forEach((b) => { b.disabled = false; });
+}
+async function busy(btn, fn) {
+  btn.disabled = true; msg('Checking...', true);
+  try { await fn(); } catch (e) { msg('Error: ' + e); } finally { if (!S.locked_for) btn.disabled = false; }
+}
+async function activate(field, btn) {
+  await busy(btn, async () => {
+    const r = await call('activate', { key: $(field).value });
+    if (!r.ok) return msg(r.reason);
+    resetMode = false;
+    await refresh('Licence for ' + r.owner + (r.expiry === 'NEVER' ? ' (no expiry)' : ' (valid to ' + r.expiry + ')') + ' installed. Now set the owner password.', true);
+  });
+}
+$('activateBtn').onclick = () => activate('key', $('activateBtn'));
+$('renewBtn').onclick = () => activate('key2', $('renewBtn'));
+$('setupBtn').onclick = () => busy($('setupBtn'), async () => {
+  const r = await call('setup', { code: $('code').value, password: $('pw1').value, confirm: $('pw2').value });
+  if (!r.ok) { if (/Locked/.test(r.reason)) return refresh(r.reason); return msg(r.reason); }
+  resetMode = false; $('pw1').value = $('pw2').value = $('code').value = '';
+  await refresh('Owner account ready. Sign in.', true);
+});
+$('loginBtn').onclick = () => busy($('loginBtn'), async () => {
+  const r = await call('login', { user: $('user').value, password: $('pw').value });
+  $('pw').value = '';
+  if (!r.ok) return r.locked_for ? refresh(r.reason) : msg(r.reason);
+  msg('Signed in. Opening...', true);
+  if (window.ownerLock) return;                                   // Electron opens the main window itself
+  if (window.pywebview && window.pywebview.api && await window.pywebview.api.open_main(r.entry)) return;
+  location.href = r.entry;
+});
+$('resetLink').onclick = () => { resetMode = true; refresh(''); };
+$('backLogin').onclick = () => { resetMode = false; refresh(''); };
+$('closeBtn').onclick = closeApp;
+document.querySelectorAll('[data-copy]').forEach((b) => {
+  b.onclick = async () => {
+    const t = S.machine || '';
+    try { if (window.ownerLock) await window.ownerLock.copy(t); else await navigator.clipboard.writeText(t); msg('Machine ID copied.', true); }
+    catch { msg('Select the Machine ID and press Ctrl+C.'); }
+  };
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA') return;
+  const sec = ['activate', 'setup', 'login'].find((id) => !$(id).hidden);
+  if (sec) $(sec + 'Btn').click();
+});
+refresh();
+</script>
+</body></html>

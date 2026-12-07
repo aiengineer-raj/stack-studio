@@ -42,7 +42,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     executablePath: process.env.STACK_EXE || require('electron'),
     args: [...(process.env.STACK_EXE ? [] : [here]), '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     cwd: here,
-    env: Object.assign({}, process.env, { ELECTRON_ENABLE_LOGGING: '0' })
+    env: Object.assign({}, process.env, { ELECTRON_ENABLE_LOGGING: '0', STACK_DESKTOP_TEST_NO_LOCK: '1' })
   });
   const page = await app.firstWindow();
   const pageErrors = [];

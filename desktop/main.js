@@ -15,8 +15,9 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const {
-  app, BrowserWindow, Menu, dialog, ipcMain, protocol, net, session, shell
+  app, BrowserWindow, Menu, dialog, ipcMain, protocol, net, session, shell, clipboard
 } = require('electron');
+const ownerlock = require('./ownerlock');
 
 const APP_DIR = path.join(__dirname, 'app');
 const SCHEME = 'app';
@@ -36,6 +37,9 @@ let savedSig = null;              // design signature at last open/save
 let currentSig = null;
 let designName = 'Untitled design';
 let allowClose = false;
+let lockWin = null;               // owner sign-in window (shown before anything else)
+let unlocked = false;             // true only after the owner signed in (or in the source-folder test run)
+let LOCK = null;
 const blockedRequests = [];       // anything that tried to reach the internet (kept for the test)
 
 /* ---------- small helpers ---------- */
@@ -667,6 +671,7 @@ function recentInfo() {
 }
 
 async function hostCall(name, arg) {
+  if (!unlocked) throw new Error('Stack Studio is locked');
   if (name === 'start-info') {
     const s = settings();
     return { recent: recentInfo(), lastDir: lastDir(), preparedBy: s.preparedBy || '', checkedBy: s.checkedBy || '', version: app.getVersion() };
@@ -741,6 +746,7 @@ async function hostCall(name, arg) {
 const IS_MAC = process.platform === 'darwin';
 
 function buildMenu() {
+  if (!unlocked) { Menu.setApplicationMenu(null); return; }
   const recent = recentFiles();
   // SOLIDWORKS runs on Windows only: on a Mac the menu says so instead of offering a build that cannot run
   const swMenu = process.platform === 'win32'
@@ -882,6 +888,51 @@ function createWindow() {
   wc.loadURL(START_URL);
 }
 
+/* ---------- Owner lock (ownerlock.js): nothing opens until the owner signs in ---------- */
+
+function lockPage() {
+  let logo = '';
+  try { logo = fs.readFileSync(path.join(__dirname, 'build', 'icon.png')).toString('base64'); } catch { /* no logo */ }
+  return fs.readFileSync(path.join(__dirname, 'lock', 'lock.html'), 'utf8')
+    .replace(/APPNAME/g, 'Stack Studio').replace('LOGO', logo).replace('VERSION', app.getVersion());
+}
+
+function openLockWindow() {
+  lockWin = new BrowserWindow({
+    width: 540, height: 780, minWidth: 460, minHeight: 600, show: false, backgroundColor: '#eef1f4',
+    icon: path.join(__dirname, 'build', 'icon.png'), title: 'Stack Studio - owner sign-in', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'lock-preload.js'), contextIsolation: true, sandbox: true,
+      nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }
+  });
+  lockWin.setMenu(null);
+  lockWin.once('ready-to-show', () => lockWin.show());
+  lockWin.on('closed', () => { lockWin = null; if (!unlocked) app.quit(); });
+  lockWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  lockWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  lockWin.loadURL(`${SCHEME}://lock/index.html`);
+}
+
+function unlock() {
+  unlocked = true;
+  buildMenu();
+  createWindow();
+  if (lockWin) { const w = lockWin; lockWin = null; w.close(); }
+}
+
+function lockCall(e, name, body) {
+  if (!lockWin || e.sender !== lockWin.webContents) throw new Error('not the sign-in window');
+  const b = body || {};
+  if (name === 'state') return LOCK.state();
+  if (name === 'activate') return LOCK.activate(String(b.key || ''));
+  if (name === 'setup') return LOCK.setup(String(b.code || ''), String(b.password || ''), String(b.confirm || ''));
+  if (name === 'login') {
+    const r = LOCK.login(String(b.user || ''), String(b.password || ''));
+    if (r.ok) setTimeout(unlock, 300);
+    return r;
+  }
+  throw new Error('unknown lock call ' + name);
+}
+
 /* ---------- Start-up ---------- */
 
 // macOS: a design double-clicked in Finder (or dropped on the Dock icon) comes as an event, not in argv
@@ -905,8 +956,12 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     app.setAppUserModelId('com.vedaengg.stackstudio');
 
-    // Serve the packed page. Only files inside app/ can be reached.
+    // Serve the packed page. Only files inside app/ can be reached (plus the sign-in page at app://lock/).
     protocol.handle(SCHEME, (req) => {
+      if (new URL(req.url).host === 'lock') {
+        return new Response(lockPage(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
+      if (!unlocked) return new Response('Locked', { status: 403 });
       const rel = decodeURIComponent(new URL(req.url).pathname).replace(/^\/+/, '');
       const file = path.normalize(path.join(APP_DIR, rel));
       if (!file.startsWith(APP_DIR + path.sep)) return new Response('Not found', { status: 404 });
@@ -958,8 +1013,15 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     pendingOpen = pendingOpen || fileFromArgs(process.argv);
-    buildMenu();
-    createWindow();
+    LOCK = ownerlock.create({ app: 'Stack Studio', secret: require('./lock-secret'), testing: !app.isPackaged });
+    ipcMain.handle('lock-call', lockCall);
+    ipcMain.handle('lock-copy', (e, text) => {
+      if (lockWin && e.sender === lockWin.webContents) clipboard.writeText(String(text).slice(0, 64));
+    });
+    ipcMain.on('lock-quit', (e) => { if (lockWin && e.sender === lockWin.webContents) app.quit(); });
+    // The automated test (test-desktop.js) runs the source folder with the lock off; the installed program never can.
+    if (!app.isPackaged && process.env.STACK_DESKTOP_TEST_NO_LOCK === '1') { unlocked = true; buildMenu(); createWindow(); }
+    else { buildMenu(); openLockWindow(); }
   });
 
   app.on('window-all-closed', () => app.quit());
