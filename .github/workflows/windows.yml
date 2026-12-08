@@ -55,6 +55,7 @@ jobs:
         env:
           STACK_LOCK_SECRET: ${{ secrets.STACK_LOCK_SECRET }}
       - uses: actions/upload-artifact@v4
+        continue-on-error: true            # artifact storage can be full; the GitHub release below is the deliverable
         with:
           name: stack-studio-windows
           path: desktop/dist/*.exe
