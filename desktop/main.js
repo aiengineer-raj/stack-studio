@@ -41,6 +41,8 @@ try {
   throw e;
 }
 
+const engineHost = require('./engine-host');   // loads the compiled engine (engine.jsc) in this main process
+
 const APP_DIR = path.join(__dirname, 'app');
 const SCHEME = 'app';
 const START_URL = `${SCHEME}://stack-studio/index.html`;
@@ -993,6 +995,11 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     startupLog('whenReady');
     app.setAppUserModelId('com.vedaengg.stackstudio');
+
+    // Load the compiled engine before any window opens; the page reaches it through the preload bridge (sync IPC).
+    engineHost.load(APP_DIR);
+    engineHost.register(ipcMain);
+    startupLog('engine (bytecode) loaded, ' + Object.keys(engineHost.Engine).length + ' exports');
 
     // Serve the packed page. Only files inside app/ can be reached (plus the sign-in page at app://lock/).
     protocol.handle(SCHEME, (req) => {

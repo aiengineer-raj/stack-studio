@@ -2,3 +2,7 @@ node_modules/
 dist/
 app/
 test-out/
+
+# generated engine bytecode (build artifacts)
+build/engine.jsc
+build/_engine*.js

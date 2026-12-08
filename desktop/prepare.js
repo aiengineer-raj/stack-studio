@@ -11,6 +11,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
 const out = path.join(__dirname, 'app');
@@ -27,6 +28,9 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(fontOut, { recursive: true });
 
 let html = fs.readFileSync(path.join(root, 'stack-studio.html'), 'utf8');
+
+// The engine version is declared inside the engine block, which we strip below - capture it first.
+const engineVer = (html.match(/ENGINE_VERSION = "([^"]+)"/) || [])[1];
 
 // 1. three.js from the bundled copy
 html = replaceOnce(html,
@@ -72,7 +76,32 @@ html = replaceOnce(html,
 fs.copyFileSync(path.join(__dirname, 'desktop-host.js'), path.join(out, 'desktop-host.js'));
 fs.copyFileSync(path.join(__dirname, 'start-screen.js'), path.join(out, 'start-screen.js'));
 
-// 4. Nothing may still load from the internet
+// 4. Move the calculation engine to compiled bytecode.
+//    The engine is script block #1 (a self-contained `var Engine = (()=>{...})()`). Shipping it as readable source
+//    lets anyone unpack the app and read - or clone with an LLM - the whole engine. Instead: extract it, compile it
+//    to V8 bytecode (app/engine.jsc, loaded by the main process), and replace the inline source with nothing. The
+//    page gets `Engine` from the preload bridge instead (see preload.js / engine-host.js), so the UI is unchanged.
+{
+  const at = html.indexOf('var Engine = (() =>');
+  if (at < 0) fail('engine block not found in stack-studio.html');
+  if (html.split('var Engine = (() =>').length - 1 !== 1) fail('expected exactly one engine block');
+  const open = html.lastIndexOf('<script', at);
+  const openEnd = html.indexOf('>', open) + 1;
+  const close = html.indexOf('</script>', at);
+  if (open < 0 || close < 0) fail('engine <script> boundaries not found');
+  const engineSrc = html.slice(openEnd, close);                       // exactly what was inline, byte for byte
+  const srcFile = path.join(__dirname, 'build', '_engine.extracted.js');
+  fs.mkdirSync(path.dirname(srcFile), { recursive: true });
+  fs.writeFileSync(srcFile, engineSrc);
+  execFileSync(process.execPath, [path.join(__dirname, 'compile-engine.js'), srcFile, path.join(out, 'engine.jsc')],
+    { stdio: 'inherit' });
+  fs.unlinkSync(srcFile);
+  html = html.slice(0, openEnd) +
+    '/* engine runs in the main process as compiled bytecode (app/engine.jsc); the page gets Engine from preload */' +
+    html.slice(close);
+}
+
+// 5. Nothing may still load from the internet
 const external = [];
 const re = /<(script|link|img|iframe)\b[^>]*\b(src|href)="(https?:)?\/\/[^"]+"/gi;
 let m;
@@ -83,9 +112,12 @@ if (external.length) fail('still loads from the internet:\n  ' + external.join('
 
 fs.writeFileSync(path.join(out, 'index.html'), html);
 
-const ver = (html.match(/ENGINE_VERSION = "([^"]+)"/) || [])[1];
+const ver = engineVer;
 const pkg = require('./package.json');
 if (ver !== pkg.version) {
   fail(`engine version ${ver} does not match desktop/package.json version ${pkg.version}; update package.json`);
 }
-console.log(`prepare: app/ ready (engine ${ver}, ${fs.readdirSync(fontOut).length - 1} font files, offline)`);
+if (/var Engine = \(\(\) =>/.test(fs.readFileSync(path.join(out, 'index.html'), 'utf8')))
+  fail('engine source still present in app/index.html after strip');
+if (!fs.existsSync(path.join(out, 'engine.jsc'))) fail('app/engine.jsc was not produced');
+console.log(`prepare: app/ ready (engine ${ver} as bytecode, ${fs.readdirSync(fontOut).length - 1} font files, offline)`);

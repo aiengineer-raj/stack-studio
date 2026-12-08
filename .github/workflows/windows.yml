@@ -31,6 +31,8 @@ jobs:
       - name: Build the desktop page
         working-directory: desktop
         run: node prepare.js
+      - name: Compiled engine must compute identically to the source
+        run: node verify-bytecode.js
       - name: Owner lock attack-path tests
         working-directory: desktop
         run: node test-lock.js
@@ -54,6 +56,15 @@ jobs:
           if (Select-String -Path lock-secret.js -Pattern $env:STACK_LOCK_SECRET -Quiet) { throw "plain secret found in the packaged app" }
         env:
           STACK_LOCK_SECRET: ${{ secrets.STACK_LOCK_SECRET }}
+      - name: No readable engine source in the shipped app (engine must be compiled bytecode)
+        shell: pwsh
+        run: |
+          $asar = "desktop/dist/win-unpacked/resources/app.asar"
+          $files = npx --prefix desktop asar list $asar
+          if (-not ($files -match '/app/engine\.jsc')) { throw "engine.jsc (compiled engine) is not in the packaged app" }
+          $idx = npx --prefix desktop asar extract-file $asar app/index.html
+          if ($idx -match 'var Engine = \(\(\) =>') { throw "readable engine source is still present in app/index.html" }
+          Write-Host "engine ships only as compiled bytecode (engine.jsc present, no readable source): OK"
       - name: Smoke-test that the packaged app actually launches (catches a bad fuse/asar before release)
         shell: pwsh
         run: |
