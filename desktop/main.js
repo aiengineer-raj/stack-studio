@@ -49,12 +49,15 @@ if (process.env.STACK_FORCE_GPU !== '1') {
 }
 
 // Startup log so a blank/black window or a launch failure can be diagnosed without a console on the user's PC.
+// Uses %APPDATA%\Stack Studio directly (app.getPath('userData') can throw before 'ready'), with a temp-dir fallback.
 function startupLog(msg) {
-  try {
-    const dir = app.getPath('userData');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, 'startup.log'), `${new Date().toISOString()}  ${msg}\n`);
-  } catch { /* logging must never break startup */ }
+  const line = `${new Date().toISOString()}  ${msg}\n`;
+  const targets = [];
+  if (process.env.APPDATA) targets.push(path.join(process.env.APPDATA, 'Stack Studio', 'startup.log'));
+  targets.push(path.join(require('os').tmpdir(), 'stackstudio-startup.log'));
+  for (const f of targets) {
+    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line); return; } catch { /* try next */ }
+  }
 }
 process.on('uncaughtException', (e) => startupLog('uncaughtException: ' + (e && e.stack || e)));
 app.on('gpu-process-crashed', (_e, killed) => startupLog('gpu-process-crashed killed=' + killed));
@@ -979,6 +982,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    startupLog('whenReady');
     app.setAppUserModelId('com.vedaengg.stackstudio');
 
     // Serve the packed page. Only files inside app/ can be reached (plus the sign-in page at app://lock/).
@@ -1046,8 +1050,8 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('lock-quit', (e) => { if (lockWin && e.sender === lockWin.webContents) app.quit(); });
     // The automated test (test-desktop.js) runs the source folder with the lock off; the installed program never can.
     if (!app.isPackaged && process.env.STACK_DESKTOP_TEST_NO_LOCK === '1') { unlocked = true; buildMenu(); createWindow(); }
-    else { buildMenu(); openLockWindow(); }
-  });
+    else { buildMenu(); startupLog('opening lock window'); openLockWindow(); }
+  }).catch((e) => startupLog('whenReady error: ' + (e && e.stack || e)));
 
   app.on('window-all-closed', () => app.quit());
 }
