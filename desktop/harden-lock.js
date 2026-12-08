@@ -9,13 +9,18 @@ const path = require('path');
 const JO = require('javascript-obfuscator');
 
 const DIR = __dirname;
-const FILES = ['ownerlock.js', 'lock-secret.js', 'lock-preload.js'];
+// Obfuscate ONLY the secret module. ownerlock.js is the standard HMAC/PBKDF2 algorithm (public by design, not
+// sensitive) and obfuscating it made require('./ownerlock') hang the Electron main process on launch. lock-preload.js
+// is a tiny contextBridge. The secret itself lives in lock-secret.js (scattered + obfuscated here), which is what matters.
+const FILES = ['lock-secret.js'];
+// Safe-but-strong: hides the secret bytes, strings and identifier names (string-array + RC4 + rename), WITHOUT the
+// transforms that break at runtime in Electron's main process (controlFlowFlattening, deadCodeInjection,
+// selfDefending, transformObjectKeys all caused require('./ownerlock') to throw on launch).
 const OPTS = {
-  compact: true, controlFlowFlattening: true, controlFlowFlatteningThreshold: 0.75,
-  deadCodeInjection: true, deadCodeInjectionThreshold: 0.4, numbersToExpressions: true,
-  simplify: true, stringArray: true, stringArrayEncoding: ['rc4'], stringArrayThreshold: 1,
-  stringArrayWrappersCount: 3, stringArrayWrappersType: 'function', splitStrings: true, splitStringsChunkLength: 4,
-  identifierNamesGenerator: 'mangled', selfDefending: true, transformObjectKeys: true, target: 'node'
+  compact: true, simplify: true, numbersToExpressions: true,
+  stringArray: true, stringArrayEncoding: ['rc4'], stringArrayThreshold: 1,
+  stringArrayWrappersCount: 2, stringArrayWrappersType: 'variable', splitStrings: true, splitStringsChunkLength: 5,
+  identifierNamesGenerator: 'mangled', target: 'node'
 };
 const obf = (file) => JO.obfuscate(fs.readFileSync(path.join(DIR, file), 'utf8'), OPTS).getObfuscatedCode();
 

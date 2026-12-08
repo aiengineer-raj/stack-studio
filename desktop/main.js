@@ -17,7 +17,29 @@ const { pathToFileURL } = require('url');
 const {
   app, BrowserWindow, Menu, dialog, ipcMain, protocol, net, session, shell, clipboard
 } = require('electron');
-const ownerlock = require('./ownerlock');
+
+// Startup log FIRST (before any other require can throw), so a load failure is always captured. Writes to
+// %APPDATA%\Stack Studio directly (app.getPath can throw before 'ready'), with a temp-dir fallback.
+function startupLog(msg) {
+  const line = `${new Date().toISOString()}  ${msg}\n`;
+  const targets = [];
+  if (process.env.APPDATA) targets.push(path.join(process.env.APPDATA, 'Stack Studio', 'startup.log'));
+  targets.push(path.join(require('os').tmpdir(), 'stackstudio-startup.log'));
+  for (const f of targets) {
+    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line); return; } catch { /* next */ }
+  }
+}
+process.on('uncaughtException', (e) => { startupLog('uncaughtException: ' + (e && e.stack || e)); });
+startupLog('main start');
+
+let ownerlock;
+try {
+  ownerlock = require('./ownerlock');
+  startupLog('ownerlock loaded');
+} catch (e) {
+  startupLog('ownerlock require FAILED: ' + (e && e.stack || e));
+  throw e;
+}
 
 const APP_DIR = path.join(__dirname, 'app');
 const SCHEME = 'app';
@@ -47,23 +69,10 @@ const blockedRequests = [];       // anything that tried to reach the internet (
 if (process.env.STACK_FORCE_GPU !== '1') {
   app.disableHardwareAcceleration();
 }
-
-// Startup log so a blank/black window or a launch failure can be diagnosed without a console on the user's PC.
-// Uses %APPDATA%\Stack Studio directly (app.getPath('userData') can throw before 'ready'), with a temp-dir fallback.
-function startupLog(msg) {
-  const line = `${new Date().toISOString()}  ${msg}\n`;
-  const targets = [];
-  if (process.env.APPDATA) targets.push(path.join(process.env.APPDATA, 'Stack Studio', 'startup.log'));
-  targets.push(path.join(require('os').tmpdir(), 'stackstudio-startup.log'));
-  for (const f of targets) {
-    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line); return; } catch { /* try next */ }
-  }
-}
-process.on('uncaughtException', (e) => startupLog('uncaughtException: ' + (e && e.stack || e)));
 app.on('gpu-process-crashed', (_e, killed) => startupLog('gpu-process-crashed killed=' + killed));
 app.on('child-process-gone', (_e, d) => startupLog('child-process-gone ' + JSON.stringify(d)));
 app.on('render-process-gone', (_e, _wc, d) => startupLog('render-process-gone ' + JSON.stringify(d)));
-startupLog('main start; hwaccel=' + (process.env.STACK_FORCE_GPU === '1' ? 'on' : 'off'));
+startupLog('hwaccel=' + (process.env.STACK_FORCE_GPU === '1' ? 'on' : 'off'));
 
 /* ---------- small helpers ---------- */
 
