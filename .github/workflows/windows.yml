@@ -65,7 +65,13 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           # also kill any child Electron processes it spawned
           Get-Process | Where-Object { $_.Path -like "*win-unpacked*" } | Stop-Process -Force -ErrorAction SilentlyContinue
-          Write-Host "packaged app stayed alive for 15s: launch OK"
+          $log = Join-Path $env:APPDATA "Stack Studio\startup.log"
+          if (Test-Path $log) {
+            $txt = Get-Content $log -Raw
+            Write-Host "startup.log:`n$txt"
+            if ($txt -notmatch 'lock did-finish-load') { throw "lock window never finished loading (blank/black window)" }
+          } else { throw "no startup.log written - app did not reach startup" }
+          Write-Host "packaged app launched and the lock window rendered: OK"
       - uses: actions/upload-artifact@v4
         continue-on-error: true            # artifact storage can be full; the GitHub release below is the deliverable
         with:

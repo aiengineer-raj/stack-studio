@@ -42,6 +42,26 @@ let unlocked = false;             // true only after the owner signed in (or in 
 let LOCK = null;
 const blockedRequests = [];       // anything that tried to reach the internet (kept for the test)
 
+// Some workstation GPUs/drivers paint an all-black Electron window (compositing fails) while the page has loaded fine.
+// Turning off GPU compositing fixes that, with no real downside for this UI. Set STACK_FORCE_GPU=1 to keep the GPU on.
+if (process.env.STACK_FORCE_GPU !== '1') {
+  app.disableHardwareAcceleration();
+}
+
+// Startup log so a blank/black window or a launch failure can be diagnosed without a console on the user's PC.
+function startupLog(msg) {
+  try {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'startup.log'), `${new Date().toISOString()}  ${msg}\n`);
+  } catch { /* logging must never break startup */ }
+}
+process.on('uncaughtException', (e) => startupLog('uncaughtException: ' + (e && e.stack || e)));
+app.on('gpu-process-crashed', (_e, killed) => startupLog('gpu-process-crashed killed=' + killed));
+app.on('child-process-gone', (_e, d) => startupLog('child-process-gone ' + JSON.stringify(d)));
+app.on('render-process-gone', (_e, _wc, d) => startupLog('render-process-gone ' + JSON.stringify(d)));
+startupLog('main start; hwaccel=' + (process.env.STACK_FORCE_GPU === '1' ? 'on' : 'off'));
+
 /* ---------- small helpers ---------- */
 
 function userFile(name) { return path.join(app.getPath('userData'), name); }
@@ -905,11 +925,16 @@ function openLockWindow() {
       nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }
   });
   lockWin.setMenu(null);
-  lockWin.once('ready-to-show', () => lockWin.show());
+  lockWin.once('ready-to-show', () => { startupLog('lock ready-to-show'); lockWin.show(); });
+  lockWin.webContents.on('did-finish-load', () => startupLog('lock did-finish-load'));
+  lockWin.webContents.on('did-fail-load', (_e, code, desc, url) => startupLog(`lock did-fail-load ${code} ${desc} ${url}`));
   lockWin.on('closed', () => { lockWin = null; if (!unlocked) app.quit(); });
   lockWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   lockWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  startupLog('lock loadURL');
   lockWin.loadURL(`${SCHEME}://lock/index.html`);
+  // Fallback: if the window hasn't shown shortly after load (some drivers never fire ready-to-show), show it anyway.
+  setTimeout(() => { try { if (lockWin && !lockWin.isVisible()) { startupLog('lock force-show'); lockWin.show(); } } catch { /* window gone */ } }, 2500);
 }
 
 function unlock() {
