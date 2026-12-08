@@ -13,7 +13,7 @@ function loadSource() {
 // --- compiled engine (what the shipped app will load) ---
 function loadCompiled() {
   require(path.join(__dirname, 'desktop', 'node_modules', 'bytenode'));
-  return require(path.join(__dirname, 'desktop', 'build', 'engine.jsc'));
+  return require(path.join(__dirname, 'desktop', 'app', 'engine.jsc'));   // where prepare.js writes it
 }
 
 const S = loadSource(), C = loadCompiled();
