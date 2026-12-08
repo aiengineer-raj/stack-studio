@@ -54,6 +54,18 @@ jobs:
           if (Select-String -Path lock-secret.js -Pattern $env:STACK_LOCK_SECRET -Quiet) { throw "plain secret found in the packaged app" }
         env:
           STACK_LOCK_SECRET: ${{ secrets.STACK_LOCK_SECRET }}
+      - name: Smoke-test that the packaged app actually launches (catches a bad fuse/asar before release)
+        shell: pwsh
+        run: |
+          $exe = "desktop/dist/win-unpacked/Stack Studio.exe"
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 15
+          $alive = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+          if (-not $alive) { throw "packaged app exited within 15s of launch (fuse/asar integrity or a runtime error)" }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          # also kill any child Electron processes it spawned
+          Get-Process | Where-Object { $_.Path -like "*win-unpacked*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "packaged app stayed alive for 15s: launch OK"
       - uses: actions/upload-artifact@v4
         continue-on-error: true            # artifact storage can be full; the GitHub release below is the deliverable
         with:
