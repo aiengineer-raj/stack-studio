@@ -28,11 +28,9 @@ jobs:
       - name: Install
         working-directory: desktop
         run: npm ci
-      - name: Build the desktop page
+      - name: Build the desktop page (compiles the engine to bytecode and verifies it matches the source)
         working-directory: desktop
         run: node prepare.js
-      - name: Compiled engine must compute identically to the source
-        run: node verify-bytecode.js
       - name: Owner lock attack-path tests
         working-directory: desktop
         run: node test-lock.js
@@ -60,13 +58,15 @@ jobs:
         shell: pwsh
         run: |
           $asar = "desktop/dist/win-unpacked/resources/app.asar"
-          $files = (npx --prefix desktop asar list $asar) -join "`n"
-          Write-Host "app entries in the asar:"
-          ($files -split "`n") | Where-Object { $_ -match 'engine|index\.html' } | ForEach-Object { Write-Host "  $_" }
-          if ($files -notmatch 'engine\.jsc') { throw "engine.jsc (compiled engine) is not in the packaged app" }
+          $unpacked = "desktop/dist/win-unpacked/resources/app.asar.unpacked/app"
+          if (-not (Test-Path "$unpacked/engine.jsc")) { throw "engine.jsc (compiled engine) is not in the packaged app" }
+          # the page must not carry the engine as readable source
           $idx = (npx --prefix desktop asar extract-file $asar app/index.html) -join "`n"
           if ($idx -match 'var Engine = \(\(\) =>') { throw "readable engine source is still present in app/index.html" }
-          Write-Host "engine ships only as compiled bytecode (engine.jsc present, no readable source): OK"
+          # and the shipped engine.jsc must be bytecode, not readable source
+          $jsc = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes("$unpacked/engine.jsc"))
+          if ($jsc -match 'var Engine = \(\(\) =>') { throw "engine.jsc contains readable engine source" }
+          Write-Host "engine ships only as compiled bytecode (engine.jsc present and binary, no readable source): OK"
       - name: Smoke-test that the packaged app actually launches (catches a bad fuse/asar before release)
         shell: pwsh
         run: |

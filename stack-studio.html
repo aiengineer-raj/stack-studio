@@ -12584,11 +12584,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
       });
       return Engine.solve(converged);
     }
-    // Didn't converge within the iteration budget (the function's own doc
-    // comment expects this to be rare, given a weak feedback loop) -- fall
-    // back to the user's own stated assumption rather than an unconverged
-    // guess, and let the existing validation warning do its job of
-    // flagging the drift.
+    // Didn't converge within the iteration budget -- fall back to the user's own stated assumption rather than an
+    // unconverged guess, and let the existing validation warning flag the drift.
     return Engine.solve(input);
   }
   var result = solve(STATE.input);
@@ -12835,88 +12832,45 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
   function manualRun(inp) { return isStructUI(inp) && lsGet('ss-autorun') !== '1'; }
   // the current result now belongs to the current inputs
   function adopt() { STATE.resultSig = JSON.stringify(STATE.input); STATE.stale = false; STATE.calcError = null; }
-  /* Background calculation. The analysis runs in a Web Worker built from this page's own engine script, so the
-     screen stays usable, a progress panel shows the stage, and Cancel stops it. The worker runs exactly what
-     solve() above runs (base-parts weight iteration, then the converged run) on a copy of the inputs and sends the
-     result back as plain data; the three helper functions a tower result carries are rebuilt here (the STAAD text is
-     prepared in the worker). If a worker cannot be started, the analysis runs here as before. */
-  var CALC = { worker: null, busy: false, id: 0, sig: null, input: null, noWorker: false, t0: 0 };
-  var WORKER_GLUE = [
-    'var lastStage = null, run = 0, id = 0;',
-    'Engine.setProgress(function (stage, frac) {',
-    '  if (frac === 0) run++;',
-    '  var key = run + "|" + stage; if (key === lastStage) return; lastStage = key;',
-    '  postMessage({ type: "progress", id: id, run: run, stage: stage, frac: frac });',
-    '});',
-    'onmessage = function (ev) {',
-    '  var m = ev.data; if (!m || m.type !== "solve") return;',
-    '  id = m.id; run = 0; lastStage = null;',
-    '  try {',
-    '    var input = m.input, resolution = Engine.resolveBasePartsWeight(input), r;',
-    '    if (resolution.converged) r = Engine.solve(Object.assign({}, input, { assumptions: Object.assign({}, input.assumptions, { assumedBasePartsKg: resolution.resolved }) }));',
-    '    else r = Engine.solve(input);',
-    '    var staad = null, staadError = null;',
-    '    if (r.tower && typeof r.tower.staadFile === "function") { try { staad = r.tower.staadFile(); } catch (e) { staadError = String(e && e.message || e); } }',
-    '    var ms = r.tower && r.tower.modes;',
-    '    if (ms && typeof ms.dofOf === "function") {',
-    '      var n = ms.Md ? ms.Md.length : 0, dof = new Int8Array(n), node = new Array(n);',
-    '      for (var a = 0; a < n; a++) { dof[a] = ms.dofOf(a); node[a] = ms.nodeOf(a); }',
-    '      delete ms.dofOf; delete ms.nodeOf; ms.__dof = dof; ms.__node = node;',
-    '    }',
-    '    postMessage({ type: "done", id: id, result: r, resolution: resolution, staad: staad, staadError: staadError });',
-    '  } catch (e) { postMessage({ type: "error", id: id, message: String(e && e.message || e) }); }',
-    '};'
-  ].join("\n");
-  function calcWorker() {
-    if (CALC.worker || CALC.noWorker) return CALC.worker;
-    try {
-      var src = Array.prototype.find.call(document.scripts, function (sc) { return /^\s*"use strict";\s*var Engine = /.test(sc.textContent); });
-      if (!src || typeof Worker === 'undefined') throw new Error('no worker support');
-      var url = URL.createObjectURL(new Blob([src.textContent, '\n;\n', WORKER_GLUE], { type: 'text/javascript' }));
-      CALC.worker = new Worker(url);
-      CALC.worker.onmessage = onCalcMessage;
-      CALC.worker.onerror = function (e) { e.preventDefault && e.preventDefault(); calcFailed('The background calculation stopped: ' + (e.message || 'unknown error')); };
-    } catch (e) { CALC.noWorker = true; CALC.worker = null; }
-    return CALC.worker;
-  }
-  // the tower result's helper functions, rebuilt from the plain data the worker sends
+  /* Background calculation. The analysis runs against the compiled engine in the app's core process (a separate OS
+     process from this window), so the screen stays usable, a progress panel shows the stage, and Cancel stops
+     listening. The engine runs exactly what solve() above runs (base-parts weight iteration, then the converged run)
+     and sends the result back as plain data; the helper functions a tower result carries are rebuilt here by
+     reviveResult (the STAAD text is prepared in the core process). If the desktop bridge is absent, it falls back to
+     running on this thread. */
+  var CALC = { busy: false, id: 0, sig: null, input: null, t0: 0 };
+  var hasEngineBridge = !!(window.stackEngine && window.stackEngine.solveAsync);
+  // the tower result's helper functions, rebuilt from the plain data the engine sends
   function reviveResult(r, msg) {
     if (r && r.tower) {
       var ms = r.tower.modes;
       if (ms && ms.__dof) { var dof = ms.__dof, node = ms.__node; ms.dofOf = function (a) { return dof[a]; }; ms.nodeOf = function (a) { return node[a]; }; }
-      if (msg.staad != null || msg.staadError) {
-        var txt = msg.staad, err = msg.staadError;
+      var txt = msg && msg.staad != null ? msg.staad : r.tower.__staad;
+      var err = msg && msg.staadError ? msg.staadError : r.tower.__staadError;
+      if (txt != null || err) {
         Object.defineProperty(r.tower, 'staadFile', { enumerable: false, configurable: true, value: function () { if (err) throw new Error(err); return txt; } });
       }
     }
     return r;
   }
-  function onCalcMessage(ev) {
-    var m = ev.data; if (!m || m.id !== CALC.id) return;
-    if (m.type === 'progress') { showProgress(m); return; }
+  function onCalcDone(out, sentSig) {
     CALC.busy = false; showProgress(null);
-    var sentSig = CALC.sig, sentInput = CALC.input;
-    if (m.type === 'done') {
-      result = reviveResult(m.result, m);
-      STATE.basePartsResolution = m.resolution;
-      STATE.resultSig = sentSig; STATE.calcError = null;
-      STATE.stale = JSON.stringify(STATE.input) !== sentSig;   // edited while it ran: still out of date
-    } else {
-      STATE.stale = false;
-      STATE.calcError = { message: m.message, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : sentInput };
-    }
+    result = reviveResult(out.result);
+    STATE.basePartsResolution = out.resolution;
+    STATE.resultSig = sentSig; STATE.calcError = null;
+    STATE.stale = JSON.stringify(STATE.input) !== sentSig;   // edited while it ran: still out of date
     render(); rebuildModel(); showCalcError(); showStale();
   }
-  function calcFailed(msg) {
-    if (CALC.worker) { try { CALC.worker.terminate(); } catch (e) {} CALC.worker = null; }
+  function onCalcErr(message, sentInput) {
     CALC.busy = false; showProgress(null);
-    STATE.calcError = { message: msg, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : STATE.input };
-    render(); showCalcError(); showStale();
+    STATE.stale = false;
+    STATE.calcError = { message: message, goodInput: STATE.resultSig ? JSON.parse(STATE.resultSig) : sentInput };
+    render(); rebuildModel(); showCalcError(); showStale();
   }
   function cancelAnalysis() {
     if (!CALC.busy) return;
-    if (CALC.worker) { try { CALC.worker.terminate(); } catch (e) {} CALC.worker = null; }
-    CALC.busy = false; CALC.id++; showProgress(null);
+    CALC.busy = false; CALC.id++; showProgress(null);          // bumping id makes any in-flight result be ignored
+    if (window.stackEngine) window.stackEngine.onProgress(null);
     STATE.stale = JSON.stringify(STATE.input) !== STATE.resultSig;
     render(); showCalcError(); showStale();
   }
@@ -12925,11 +12879,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
     if (!STATE.stale && !STATE.calcError) return;
     var sig = JSON.stringify(STATE.input);
     if (CALC.busy) { if (sig === CALC.sig) return; cancelAnalysis(); }   // inputs changed since this run started: restart
-    var w = calcWorker();
-    if (!w) return runAnalysisHere();
+    if (!hasEngineBridge) return runAnalysisHere();
     CALC.busy = true; CALC.id++; CALC.sig = sig; CALC.input = JSON.parse(sig); CALC.t0 = Date.now();
+    var myId = CALC.id, sentInput = CALC.input;
     showProgress({ run: 1, stage: 'Starting', frac: 0 });
-    w.postMessage({ type: 'solve', id: CALC.id, input: CALC.input });
+    window.stackEngine.onProgress(function (m) { if (CALC.id === myId && CALC.busy) showProgress({ run: m.run, stage: m.stage, frac: m.frac }); });
+    window.stackEngine.solveAsync(CALC.input).then(function (out) {
+      if (CALC.id !== myId) return;                              // superseded or cancelled
+      window.stackEngine.onProgress(null);
+      onCalcDone(out, sig);
+    }).catch(function (e) {
+      if (CALC.id !== myId) return;
+      window.stackEngine.onProgress(null);
+      onCalcErr(String((e && e.message) || e), sentInput);
+    });
   }
   // fallback: the same calculation on this thread (the screen waits)
   function runAnalysisHere() {
@@ -18988,7 +18951,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
           .map(function (x) { return { item: x.item, totalMass: x.totalMass }; })
       };
     },
-    calcMode: function () { return CALC.noWorker ? 'screen' : (CALC.worker ? 'worker' : 'not started'); },
+    calcMode: function () { return hasEngineBridge ? 'worker' : 'screen'; },
     signature: function () { return (STATE.designName || '') + '\n' + JSON.stringify(STATE.input); },
     fileText: function () {
       return JSON.stringify(Engine.toFile(STATE.input, STATE.designName), null, 2);

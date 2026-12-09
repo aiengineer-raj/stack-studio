@@ -93,9 +93,16 @@ fs.copyFileSync(path.join(__dirname, 'start-screen.js'), path.join(out, 'start-s
   const srcFile = path.join(__dirname, 'build', '_engine.extracted.js');
   fs.mkdirSync(path.dirname(srcFile), { recursive: true });
   fs.writeFileSync(srcFile, engineSrc);
-  execFileSync(process.execPath, [path.join(__dirname, 'compile-engine.js'), srcFile, path.join(out, 'engine.jsc')],
-    { stdio: 'inherit' });
+  // Compile the engine to bytecode inside a hidden Electron renderer (build-engine.js), because the app loads it in a
+  // renderer and V8 cached data is not portable between renderer and node-mode V8. The same step also verifies the
+  // compiled engine computes identically to the source across every reference design, and fails the build if not.
+  // (Needs a display: the CI runner has one; on a headless Linux box run `xvfb-run node prepare.js`.)
+  const electronBin = require('electron');
+  execFileSync(electronBin, ['--no-sandbox', path.join(__dirname, 'build-engine.js'), srcFile, path.join(out, 'engine.jsc'), root],
+    { stdio: 'inherit', env: Object.assign({}, process.env, { ELECTRON_DISABLE_SANDBOX: '1' }) });
   fs.unlinkSync(srcFile);
+  // the background analysis thread loads engine.jsc from next to itself
+  fs.copyFileSync(path.join(__dirname, 'engine-worker.js'), path.join(out, 'engine-worker.js'));
   html = html.slice(0, openEnd) +
     '/* engine runs in the main process as compiled bytecode (app/engine.jsc); the page gets Engine from preload */' +
     html.slice(close);

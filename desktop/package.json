@@ -41,11 +41,14 @@
       "lock-preload.js",
       "lock/lock.html",
       "app/**/*",
-      "engine-host.js",
       "node_modules/bytenode/**/*",
       "package.json",
       "build/icon.png",
       "build/icon-mac.png"
+    ],
+    "asarUnpack": [
+      "app/engine.jsc",
+      "app/engine-worker.js"
     ],
     "win": {
       "target": "nsis",

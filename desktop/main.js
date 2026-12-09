@@ -41,8 +41,6 @@ try {
   throw e;
 }
 
-const engineHost = require('./engine-host');   // loads the compiled engine (engine.jsc) in this main process
-
 const APP_DIR = path.join(__dirname, 'app');
 const SCHEME = 'app';
 const START_URL = `${SCHEME}://stack-studio/index.html`;
@@ -889,8 +887,12 @@ function createWindow() {
     title: 'Stack Studio',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      sandbox: true,
+      // The calculation engine is compiled bytecode and must run inside this window (the UI calls it for every number
+      // it formats), so the preload loads it into the page world. That needs context isolation and the sandbox off
+      // for THIS window only. It only ever loads our own packaged pages (app:// scheme) and all network is blocked,
+      // so there is no untrusted/remote content here. The owner-lock window (below) stays fully hardened.
+      contextIsolation: false,
+      sandbox: false,
       nodeIntegration: false,
       spellcheck: false
     }
@@ -995,11 +997,6 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     startupLog('whenReady');
     app.setAppUserModelId('com.vedaengg.stackstudio');
-
-    // Load the compiled engine before any window opens; the page reaches it through the preload bridge (sync IPC).
-    engineHost.load(APP_DIR);
-    engineHost.register(ipcMain);
-    startupLog('engine (bytecode) loaded, ' + Object.keys(engineHost.Engine).length + ' exports');
 
     // Serve the packed page. Only files inside app/ can be reached (plus the sign-in page at app://lock/).
     protocol.handle(SCHEME, (req) => {
